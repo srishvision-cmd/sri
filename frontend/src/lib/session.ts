@@ -2,10 +2,12 @@
 // duty is wiping the react-query cache so one account's data never renders for the next.
 import { queryClient } from "./queryClient";
 import { apiPost } from "./api";
+import { clearUploadState } from "./uploadBatch";
 
 // Call after every successful login/signup.
 export function beginSession(): void {
   queryClient.clear();
+  clearUploadState();
 }
 
 export const IDLE_MINUTES = 15; // mirrors backend lib/auth.SESSION_MINUTES
@@ -39,6 +41,7 @@ export async function endSession(redirectTo: string = "/login"): Promise<void> {
     await apiPost("/auth/logout");
   } finally {
     queryClient.clear();
+    clearUploadState();
     window.location.assign(redirectTo);
   }
 }

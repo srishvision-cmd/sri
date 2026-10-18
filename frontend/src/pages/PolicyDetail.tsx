@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { ArrowLeft, CheckCircle2, Download, Flag, History, Lock, RefreshCw, Save, ScanLine, Trash2 } from "lucide-react";
@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { BrokerPaymentPanel, PaymentPanel } from "@/components/PaymentPanel";
+import { getBatch, subscribeBatch } from "@/lib/uploadBatch";
 import { UploadPaymentApproval } from "@/components/UploadPaymentApproval";
 import { CommissionPanel } from "@/components/CommissionPanel";
 import { ReassignAgent } from "@/components/ReassignAgent";
@@ -382,7 +383,9 @@ function VerificationForm({ policy, me }: { policy: Policy; me: User }) {
 }
 
 export default function PolicyDetail() {
-  const fromUpload = (useLocation().state as { from?: string } | null)?.from === "upload";
+  // Show the way back whenever an upload batch is active — however this policy was opened (batch Review link, Policy MIS, saved link, refresh).
+  const hasBatch = useSyncExternalStore(subscribeBatch, () => getBatch().length > 0);
+  const fromUpload = (useLocation().state as { from?: string } | null)?.from === "upload" || hasBatch;
   const { id = "" } = useParams();
   const me = useOutletContext<User>();
   const { data, isLoading, isError } = useQuery({

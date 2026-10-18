@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { FileStack, FileText, ImageIcon, Loader2, RotateCcw, ScanLine, Trash2, UploadCloud, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -12,17 +12,8 @@ import { useBrokers, useAgentOptions } from "@/lib/auth";
 import { BROKER_PAY_MODES, errorMessage, money, PAYMENT_MODES } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { Policy, UploadBatchIn, UploadBatchPayment, User } from "@/lib/types";
-
-interface QueueItem {
-  key: string;
-  uploadId: string; // stable per file — a retry sends the same id, so the server never creates a second policy
-  name: string;
-  size: number;
-  isPdf: boolean;
-  state: "queued" | "uploading" | "uploaded" | "error";
-  policyId?: string;
-  error?: string;
-}
+import { getBatch, setBatch, subscribeBatch, useSessionState } from "@/lib/uploadBatch";
+import type { QueueItem } from "@/lib/uploadBatch";
 
 const UPLOAD_TRIES = 3; // automatic retries on network errors / 429 / 5xx (same upload id → safe)
 const transient = (err: unknown) => !(err instanceof ApiError) || err.status === 429 || err.status >= 500;
@@ -109,25 +100,18 @@ async function runPool<T>(items: T[], limit: number, worker: (item: T) => Promis
   await Promise.all(lanes);
 }
 
-// The batch list lives outside the page so "Review" → "Back to Upload & OCR" finds it intact (uploads still running keep updating it).
-let batchItems: QueueItem[] = [];
-const batchListeners = new Set<() => void>();
+// The batch list itself lives in lib/uploadBatch (kept across Review → Back and refresh); the File forms for retries only exist while the page is open.
 const batchForms = new Map<string, FormData>();
-const subscribeBatch = (l: () => void) => { batchListeners.add(l); return () => { batchListeners.delete(l); }; };
-const getBatch = () => batchItems;
-function setBatch(next: QueueItem[] | ((q: QueueItem[]) => QueueItem[])) {
-  batchItems = typeof next === "function" ? next(batchItems) : next;
-  batchListeners.forEach((l) => l());
-}
 
 export default function Upload() {
   const me = useOutletContext<User>();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const canAssign = me.role !== "agent";
   const isAgent = !canAssign;
   const agents = useAgentOptions(canAssign);
-  const [agentId, setAgentId] = useState("");
-  const [pickedBroker, setBrokerId] = useState("");
+  const [agentId, setAgentId] = useSessionState(me.id, "agent", "");
+  const [pickedBroker, setBrokerId] = useSessionState(me.id, "broker", "");
   const brokers = useBrokers();
   const activeBrokers = (brokers.data ?? []).filter((b) => b.active);
   // backoffice with rights to a single broker: fixed, no choice
@@ -140,14 +124,14 @@ export default function Upload() {
     const def = agents.data?.find((a) => a.id === id)?.broker_id;
     if (def) setBrokerId(def); // agent's default broker pre-fills
   };
-  const [paymentMode, setPaymentMode] = useState(isAgent ? "Online" : "");
+  const [paymentMode, setPaymentMode] = useSessionState(me.id, "paymentMode", isAgent ? "Online" : "");
   const modeChoices = isAgent ? (["Online"] as const) : PAYMENT_MODES; // agents upload Online-paid policies only
-  const [amountPaid, setAmountPaid] = useState("");
-  const [paymentRef, setPaymentRef] = useState("");
+  const [amountPaid, setAmountPaid] = useSessionState(me.id, "amountPaid", "");
+  const [paymentRef, setPaymentRef] = useSessionState(me.id, "paymentRef", "");
   const isPartial = paymentMode === "Partial Payment";
-  const [brokerMode, setBrokerMode] = useState("");
-  const [brokerAmount, setBrokerAmount] = useState("");
-  const [brokerRef, setBrokerRef] = useState("");
+  const [brokerMode, setBrokerMode] = useSessionState(me.id, "brokerMode", "");
+  const [brokerAmount, setBrokerAmount] = useSessionState(me.id, "brokerAmount", "");
+  const [brokerRef, setBrokerRef] = useSessionState(me.id, "brokerRef", "");
   const brokerPartial = brokerMode === "Partial Payment";
   const brokerPayReady = !brokerId || !!brokerMode;
   const agentReady = !canAssign || !!agentId; // admin/backoffice must pick the agent whose MIS this goes into
@@ -213,6 +197,21 @@ export default function Upload() {
   const duplicates = count("duplicate");
   const done = extracted + failed + duplicates;
   const pct = queue.length ? Math.round((done / queue.length) * 100) : 0;
+
+  // Auto-reset the right panel once every file is read (failures stay so Retry remains available).
+  // Only the batch list clears — the left-panel selections are untouched.
+  const batchComplete = queue.length > 0 && uploading === 0 && done === queue.length && failed === 0;
+  useEffect(() => {
+    if (!batchComplete) return;
+    const t = setTimeout(() => {
+      setBatch([]);
+      batchForms.clear();
+      toast.success("Batch complete — ready for the next upload", {
+        action: { label: "Open Policy MIS", onClick: () => navigate("/policies") },
+      });
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [batchComplete, navigate]);
 
   async function handleFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
@@ -376,6 +375,7 @@ export default function Upload() {
                 onClick={() => setPaymentMode(m)}
                 className={cn(
                   "rounded-md border px-3 py-2 text-sm transition-[border-color,background-color,color] duration-150",
+                  m === "Net of Commission" && "col-span-full whitespace-nowrap",
                   paymentMode === m ? "border-primary bg-primary font-semibold text-white" : "border-border text-muted-foreground hover:border-sky-500/40 hover:text-foreground",
                 )}
               >
