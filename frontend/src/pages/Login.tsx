@@ -1,4 +1,13 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+
+// Render the form once — only in the layout that matches the viewport (avoids duplicate ids / testids / autofill targets)
+const DESKTOP_MQ = "(min-width: 1024px)";
+const subscribeMq = (cb: () => void) => {
+  const mq = window.matchMedia(DESKTOP_MQ);
+  mq.addEventListener("change", cb);
+  return () => mq.removeEventListener("change", cb);
+};
+const getMq = () => window.matchMedia(DESKTOP_MQ).matches;
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, Eye, EyeOff, Lock, User as UserIcon } from "lucide-react";
@@ -18,6 +27,7 @@ export default function Login() {
   const [error, setError] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get("reason") === "idle" ? "You were signed out after 15 minutes of no activity. Please sign in again." : null,
   );
+  const isDesktop = useSyncExternalStore(subscribeMq, getMq);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -135,9 +145,10 @@ export default function Login() {
   return (
     <div className="relative min-h-screen overflow-hidden bg-[#EAF3FD] text-slate-900">
       {/* Desktop: the design artwork scaled like background-size: cover, with the real card laid exactly over the artwork's card */}
+      {isDesktop ? (
       <div
         data-testid="login-hero"
-        className="absolute left-1/2 top-1/2 hidden aspect-[1635/962] w-[max(100vw,calc(100vh*1635/962))] -translate-x-1/2 -translate-y-1/2 lg:block"
+        className="absolute left-1/2 top-1/2 aspect-[1635/962] w-[max(100vw,calc(100vh*1635/962))] -translate-x-1/2 -translate-y-1/2"
       >
         <img src="/login-design.jpg" alt="Srishvision Management Services — insurance for cars, motorcycles, trucks and homes" className="absolute inset-0 h-full w-full select-none" draggable={false} />
         <div data-testid="login-logo" className="absolute left-[4.9%] top-[8.1%] h-[12.5%] w-[32.4%]" aria-label="Srishvision Management Services" />
@@ -145,14 +156,15 @@ export default function Login() {
           {cardBody}
         </div>
       </div>
-
-      {/* Mobile / tablet */}
-      <div className="relative flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-[#EAF3FD] via-white to-[#E6F7EE] px-5 py-10 lg:hidden">
+      ) : (
+      /* Mobile / tablet */
+      <div className="relative flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-[#EAF3FD] via-white to-[#E6F7EE] px-5 py-10">
         <img src="/srishvision-logo.png" alt="Srishvision Management Services" data-testid="login-logo-mobile" className="mb-8 w-64" />
         <div className="w-full max-w-sm rounded-2xl bg-white p-7 shadow-[0_20px_60px_-20px_rgba(15,42,85,0.25)]">
           {cardBody}
         </div>
       </div>
+      )}
     </div>
   );
 
