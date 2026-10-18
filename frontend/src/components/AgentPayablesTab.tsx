@@ -65,6 +65,9 @@ export function AgentPayablesTab() {
   const changed = Object.keys(edits);
   const setVal = (key: string, k: RateKey, v: string) => { setResults(null); setEdits((s) => ({ ...s, [key]: { ...s[key], [k]: v } })); };
   const single = loaded.length === 1 && agentIds.length === 1 ? loaded[0] : null;
+  // group presets apply when every selected partner is in the same group; otherwise only the "any partner" presets show
+  const groups = new Set(loaded.map((v) => v.agent_group));
+  const sharedGroup = groups.size === 1 ? loaded[0]?.agent_group ?? null : null;
 
   // one save call per partner (the endpoint is per partner)
   const bodies = (preview: boolean): AgentPayablesIn[] => [...new Set(changed.map((k) => k.split(":")[0]))].map((agent_id) => ({
@@ -148,11 +151,8 @@ export function AgentPayablesTab() {
           <p className="text-xs text-muted-foreground">
             Type the partner's rate in any row to give them their own payable for that receivable (rows without a value keep the current source). Red = partner gets nothing today. Saving moves the partner off their group: whatever the group gave them is copied into their own rules first, so no rate is lost.
           </p>
-          {single ? (
-            <MarginFillBar rows={shown} group={single.agent_group} onFill={(fills) => { setResults(null); setEdits((e) => ({ ...e, ...Object.fromEntries(Object.entries(fills).map(([id, v]) => [`${single.agent_id}:${id}`, v])) })); }} />
-          ) : (
-            <p className="text-[11px] text-muted-foreground" data-testid="agent-payables-fill-hint">Margin fill works on one partner at a time — pick a single partner to use it.</p>
-          )}
+          <MarginFillBar rows={shown} rowKey={(r) => r.key} partners={new Set(shown.map((r) => r.agent_id)).size} group={sharedGroup}
+            onFill={(fills) => { setResults(null); setEdits((e) => ({ ...e, ...fills })); }} />
           <div className="overflow-x-auto">
             <table data-testid="agent-payables-table" className="w-full text-xs">
               <thead className="bg-muted/60 text-left text-muted-foreground">

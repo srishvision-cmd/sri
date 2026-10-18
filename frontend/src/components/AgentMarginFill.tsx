@@ -37,7 +37,11 @@ type Line = { id: string; product: string; pct: string; flat: string }; // id = 
 const newLine = (product = "", pct = "", flat = ""): Line => ({ id: crypto.randomUUID(), product, pct, flat });
 
 /** "Receivable minus X" (optionally a different X per product) → fills the rate inputs of every missing (or every shown) row; nothing is saved until Check & Save. */
-export function MarginFillBar({ rows, group, onFill }: { rows: AgentPayableRow[]; group: string | null; onFill: (fills: Record<string, Partial<Record<RateKey, string>>>) => void }) {
+export function MarginFillBar<R extends AgentPayableRow>({ rows, group, onFill, rowKey = (r) => r.receivable_id, partners = 1 }: {
+  rows: R[]; group: string | null; onFill: (fills: Record<string, Partial<Record<RateKey, string>>>) => void;
+  rowKey?: (r: R) => string; // fill key per row (one receivable can appear once per partner)
+  partners?: number; // partners the rows belong to — shown in the result toast
+}) {
   const qc = useQueryClient();
   const [pct, setPct] = useState("");
   const [flat, setFlat] = useState("");
@@ -78,7 +82,7 @@ export function MarginFillBar({ rows, group, onFill }: { rows: AgentPayableRow[]
     const byProduct = pp ? pp.by_product ?? [] : current;
     const fills = Object.fromEntries(targets.map((r) => {
       const m = marginFor(r, dflt, byProduct);
-      return [r.receivable_id, marginRates(r, m.pct, m.flat)];
+      return [rowKey(r), marginRates(r, m.pct, m.flat)];
     }).filter(([, v]) => Object.keys(v).length > 0));
     const n = Object.keys(fills).length;
     if (!n) return toast.error("No row has a receivable component for this margin");
@@ -87,7 +91,7 @@ export function MarginFillBar({ rows, group, onFill }: { rows: AgentPayableRow[]
       setPct(txt(pp.minus_percent)); setFlat(txt(pp.minus_flat));
       setLines((pp.by_product ?? []).map((m) => newLine(m.product, txt(m.minus_percent), txt(m.minus_flat))));
     }
-    toast.success(`${pp ? `"${pp.name}": ` : ""}filled ${n} row${n === 1 ? "" : "s"} — press Check, then Save partner rates`);
+    toast.success(`${pp ? `"${pp.name}": ` : ""}filled ${n} row${n === 1 ? "" : "s"}${partners > 1 ? ` across ${partners} partners` : ""} — press Check, then Save partner rates`);
   };
   return (
     <div data-testid="agent-margin-fill-bar" className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
