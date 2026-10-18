@@ -345,6 +345,13 @@ export interface GroupMargin {
   ended: boolean; // stopped after valid_to
 }
 
+export interface GroupRuleLines {
+  lines: GroupMargin[];
+  rule_ids: string[];
+  rule_names: string[];
+  policy_ids: string[]; // policies frozen on these rules — recalculated after saving the auto grid
+}
+
 export interface MarginGridRow {
   insurer: string | null;
   product_type: string | null;

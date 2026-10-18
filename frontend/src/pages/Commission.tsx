@@ -32,7 +32,7 @@ import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { useAgentGroups, useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { GridRowPreview, GridUploadResult, AgentGroup, Broker, BrokerIn, Insurer, InsurerIn, CommissionRule, GroupMarginsIn, GroupMembersIn, RuleKind, User } from "@/lib/types";
+import type { GridRowPreview, GridUploadResult, AgentGroup, Broker, BrokerIn, Insurer, InsurerIn, CommissionRule, GroupMargin, GroupMarginsIn, GroupMembersIn, GroupRuleLines, RecalcResult, RuleKind, User } from "@/lib/types";
 
 type Tab = "receivable" | "payable" | "margins" | "holds" | "declined-rtos" | "compare" | "brokers" | "groups" | "insurers" | "rto-groups" | "matrix" | "agent-payables";
 
@@ -602,6 +602,7 @@ const ALL_COS = "__all_companies";
 const todayIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const ALL_PRODUCTS = "__all_products";
 let marginUid = 0;
+const toMarginRow = (m: GroupMargin): MarginRow => ({ uid: marginUid++, insurer: m.insurer ?? ALL_COS, product: m.product_type ?? ALL_PRODUCTS, item: m.product, biz: m.business_type, od: m.od_margin == null ? "" : String(m.od_margin), tp: m.tp_margin == null ? "" : String(m.tp_margin), flat: m.flat_margin == null ? "" : String(m.flat_margin), ended: m.ended, margin: String(m.margin), from: m.valid_from ?? "", to: m.valid_to, end: m.ended ? m.valid_to ?? "" : "" });
 type MarginRow = { uid: number; insurer: string; product: string; item?: string | null; biz?: string | null; od?: string; tp?: string; flat?: string; ended?: boolean; margin: string; from: string; to: string | null; end?: string };
 
 function GroupsTab() {
@@ -632,10 +633,29 @@ function GroupsTab() {
     onError: (err) => toast.error(errorMessage(err)),
   });
   const masters = useCommissionMasters();
-  const [editingMargins, setEditingMargins] = useState<{ id: string; name: string; rows: MarginRow[] } | null>(null);
+  const [editingMargins, setEditingMargins] = useState<{ id: string; name: string; rows: MarginRow[]; fromRules?: GroupRuleLines } | null>(null);
+  /** Saved auto-grid lines; a group without any shows its saved company payable rules (their % = what you keep) so nothing is lost. */
+  const openMargins = async (g: AgentGroup) => {
+    if ((g.margins ?? []).length) return setEditingMargins({ id: g.id, name: g.name, rows: g.margins.map(toMarginRow) });
+    try {
+      const saved = await qc.fetchQuery({ queryKey: ["agent-group-rule-lines", g.id], queryFn: () => apiGet<GroupRuleLines>(`/agent-groups/${g.id}/rule-lines`), staleTime: 0 });
+      setEditingMargins({ id: g.id, name: g.name, rows: saved.lines.map(toMarginRow), fromRules: saved.lines.length ? saved : undefined });
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
   const saveMargins = useMutation({
     mutationFn: (m: { id: string; body: GroupMarginsIn }) => apiPut<AgentGroup>(`/agent-groups/${m.id}/margins`, m.body),
-    onSuccess: () => {
+    onSuccess: async () => {
+      const ids = editingMargins?.fromRules?.policy_ids ?? [];
+      if (ids.length) {  // policies frozen on the old rule (retained % paid as payable) get today's auto-grid payable
+        try {
+          const r = await apiPost<RecalcResult>("/commission/recalculate", { policy_ids: ids, reason: `Group ${editingMargins?.name}: saved company rules moved to auto grid (payable = receivable − retained %)` });
+          toast.success(`${r.updated} polic${r.updated === 1 ? "y" : "ies"} recalculated${r.blocked ? ` · ${r.blocked} already in a statement / settled — reject and regenerate that statement` : ""}`);
+        } catch (err) {
+          toast.error(`Auto grid saved, but recalculating old policies failed: ${errorMessage(err)}`);
+        }
+      }
       inv();
       ["my-rates", "policies", "commission"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       toast.success(`Group ${editingMargins?.name} auto grid saved`);
@@ -683,7 +703,7 @@ function GroupsTab() {
                 <div className="flex items-center justify-between">
                   <span className="label-caps text-teal-300">Auto grid from receivable</span>
                   <Button size="sm" variant="ghost" className="h-7 text-xs" data-testid={`group-margins-edit-${g.name}`}
-                    onClick={() => setEditingMargins({ id: g.id, name: g.name, rows: (g.margins ?? []).map((m) => ({ uid: marginUid++, insurer: m.insurer ?? ALL_COS, product: m.product_type ?? ALL_PRODUCTS, item: m.product, biz: m.business_type, od: m.od_margin == null ? "" : String(m.od_margin), tp: m.tp_margin == null ? "" : String(m.tp_margin), flat: m.flat_margin == null ? "" : String(m.flat_margin), ended: m.ended, margin: String(m.margin), from: m.valid_from ?? "", to: m.valid_to, end: m.ended ? m.valid_to ?? "" : "" })) })}>
+                    onClick={() => openMargins(g)}>
                     <Pencil className="size-3" /> Set
                   </Button>
                 </div>
@@ -754,6 +774,12 @@ function GroupsTab() {
                 </Button>
               </div>
             ))}
+            {editingMargins?.fromRules && (
+              <p data-testid="group-margins-from-rules" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2 text-[11px] text-amber-200">
+                Loaded from {editingMargins.fromRules.rule_ids.length} saved company rule{editingMargins.fromRules.rule_ids.length === 1 ? "" : "s"} of this group ({editingMargins.fromRules.rule_names.join(", ")}). Their % is read as what you keep, so partners get receivable minus it. Press <b>Save auto grid</b> to switch on
+                {editingMargins.fromRules.policy_ids.length ? ` — ${editingMargins.fromRules.policy_ids.length} existing policies on these rules will be recalculated.` : "."}
+              </p>
+            )}
             {marginRows.length === 0 && <p className="text-xs text-muted-foreground">No companies yet — auto grid is off for this group.</p>}
             <Button size="sm" variant="outline" data-testid="margin-add-row" onClick={() => setEditingMargins((m) => m && { ...m, rows: [...m.rows, { uid: marginUid++, insurer: m.rows.length ? "" : ALL_COS, product: ALL_PRODUCTS, margin: "", from: "", to: null }] })}>
               <Plus className="size-3.5" /> Add company

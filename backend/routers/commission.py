@@ -11,7 +11,7 @@ from lib.commission import chain_margins, check_against, receivables_in_scope, s
 from lib.db import db
 from models.commission import (
     AgentGroup, AgentGroupIn, AgentRate, AgentRateCard, Broker, BrokerIn, CommissionResult, CommissionRule, CommissionRuleIn, CompanyZone, CompanyZoneIn,
-    GroupMargin, GroupMarginsIn, VehicleModelIn,
+    GroupMargin, GroupMarginsIn, GroupRuleLines, VehicleModelIn,
 )
 from lib.payable_alerts import note_receivable
 from routers.insurers import canonical, families
@@ -367,6 +367,45 @@ async def set_group_margins(id: str, body: GroupMarginsIn, _: User = Depends(req
     body.margins = [GroupMargin(**d) for d in chain_margins([m.model_dump() for m in body.margins])]
     await db.agent_groups.update_one({"id": id}, {"$set": {"margins": [m.model_dump() for m in body.margins]}})
     return AgentGroup(**{**g, "margins": [m.model_dump() for m in body.margins]})
+
+
+def _rule_lines(r: dict) -> List[GroupMargin]:
+    """One manual group payable rule → auto-grid line(s): the rule's % is the margin kept, one line per product type."""
+    pct = next((r[k] for k in ("net_percent", "odtp_percent", "od_percent", "tp_percent") if r.get(k) is not None), None)
+    if pct is None and r.get("flat_amount") is None:
+        return []
+    by_type: dict = {}
+    for p in r.get("products") or []:
+        t = next((t for t, items in masters().product_types.items() if p in items), None)
+        by_type.setdefault(t, []).append(p)
+    scopes = [(t, ps[0] if len(ps) == 1 else None) for t, ps in by_type.items()] or [(None, None)]
+    return [GroupMargin(insurer=r.get("insurer") or None, product_type=t, product=prod if t else None, margin=min(100.0, max(0.0, pct or 0.0)),
+                        od_margin=r.get("od_percent"), tp_margin=r.get("tp_percent"), flat_margin=r.get("flat_amount"),
+                        valid_from=(r.get("valid_from") or "")[:10] or None, valid_to=(r.get("valid_to") or "")[:10] or None, ended=bool(r.get("valid_to")))
+            for t, prod in scopes]
+
+
+@router.get("/agent-groups/{id}/rule-lines", response_model=GroupRuleLines)
+async def group_rule_lines(id: str, _: User = Depends(require_roles("admin"))):
+    """The group's saved company payable rules, shown in the Auto grid dialog when the group has no auto-grid lines yet."""
+    g = await db.agent_groups.find_one({"id": id}, {"_id": 0, "name": 1})
+    if not g:
+        raise HTTPException(status_code=404, detail="Group not found")
+    rules = await db.commission_rules.find({"kind": "payable", "agent_group": g["name"], "agent_id": None, "active": True, "superseded_by": None},
+                                           {"_id": 0}).sort("insurer", 1).to_list(500)
+    out, seen = GroupRuleLines(), set()
+    for r in rules:
+        lines = [m for m in _rule_lines(r) if (k := (m.insurer, m.product_type, m.product, m.business_type, m.valid_from)) not in seen and not seen.add(k)]
+        if lines:
+            out.lines += lines
+            out.rule_ids.append(r["id"])
+            out.rule_names.append(r.get("name") or "")
+    if out.rule_ids:
+        agents = [a["id"] for a in await db.users.find({"role": "agent", "agent_group": g["name"]}, {"_id": 0, "id": 1}).to_list(5000)]
+        docs = await db.policies.find({"is_deleted": {"$ne": True}, "agent_id": {"$in": agents}, "commission_lock.payable.payable_rule_id": {"$in": out.rule_ids}},
+                                      {"_id": 0, "id": 1}).to_list(500)
+        out.policy_ids = [d["id"] for d in docs]
+    return out
 
 
 @router.put("/agent-groups/{id}/members")

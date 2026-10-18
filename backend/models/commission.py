@@ -46,6 +46,14 @@ class GroupMarginsIn(BaseModel):
     margins: List[GroupMargin]
 
 
+class GroupRuleLines(BaseModel):
+    """A group's manual payable rules read as auto-grid lines (their % = points the group keeps)."""
+    lines: List[GroupMargin] = []
+    rule_ids: List[str] = []
+    rule_names: List[str] = []
+    policy_ids: List[str] = []  # policies whose frozen payable came from these rules (recalculated after saving)
+
+
 class AgentGroup(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
