@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 const slug = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 
 /** Searchable multi-select: pick any number of options; selected values show as removable chips. */
-export function MultiSelect({ value, onChange, options, placeholder, testId, className }: { value: string[]; onChange: (v: string[]) => void; options: string[]; placeholder: string; testId: string; className?: string }) {
+export function MultiSelect({ value, onChange, options, placeholder, testId, className, countLabel }: { value: string[]; onChange: (v: string[]) => void; options: string[]; placeholder: string; testId: string; className?: string; countLabel?: string }) {
   const [q, setQ] = useState("");
   const shown = q ? options.filter((o) => o.toLowerCase().includes(q.toLowerCase())) : options;
   const toggle = (o: string) => onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o]);
@@ -15,7 +15,9 @@ export function MultiSelect({ value, onChange, options, placeholder, testId, cla
       <PopoverTrigger data-testid={testId}
         className={cn("flex min-h-9 w-full flex-wrap items-center gap-1 rounded-md border border-input bg-transparent px-2 py-1 text-left text-sm shadow-xs outline-none transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30", className)}>
         {value.length === 0 && <span className="px-1 text-muted-foreground">{placeholder}</span>}
-        {value.map((v) => (
+        {countLabel && value.length > 1 ? (
+          <span className="px-1" data-testid={`${testId}-count`}>{value.length} {countLabel}</span>
+        ) : value.map((v) => (
           <span key={v} className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-xs text-sky-200" data-testid={`${testId}-chip-${slug(v)}`}>
             {v}
             <span role="button" tabIndex={-1} aria-label={`Remove ${v}`} onClick={(e) => { e.stopPropagation(); toggle(v); }}><X className="size-3" /></span>
