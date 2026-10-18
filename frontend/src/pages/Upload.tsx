@@ -199,19 +199,20 @@ export default function Upload() {
   const pct = queue.length ? Math.round((done / queue.length) * 100) : 0;
 
   // Auto-reset the right panel once every file is read (failures stay so Retry remains available).
-  // Only the batch list clears — the left-panel selections are untouched.
+  // The batch list and Partner name clear; Broker and payment modes are kept for the next batch.
   const batchComplete = queue.length > 0 && uploading === 0 && done === queue.length && failed === 0;
   useEffect(() => {
     if (!batchComplete) return;
     const t = setTimeout(() => {
       setBatch([]);
       batchForms.clear();
+      setAgentId("");
       toast.success("Batch complete — ready for the next upload", {
         action: { label: "Open Policy MIS", onClick: () => navigate("/policies") },
       });
     }, 2500);
     return () => clearTimeout(t);
-  }, [batchComplete, navigate]);
+  }, [batchComplete, navigate, setAgentId]);
 
   async function handleFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
@@ -532,7 +533,7 @@ export default function Upload() {
                 <Link to="/policies" data-testid="batch-open-mis" className="inline-block text-xs text-sky-400 hover:underline">
                   All done — open Policy MIS to review &rarr;
                 </Link>
-                <Button size="sm" variant="outline" data-testid="batch-upload-more" onClick={() => { setQueue([]); forms.current.clear(); }}>
+                <Button size="sm" variant="outline" data-testid="batch-upload-more" onClick={() => { setQueue([]); forms.current.clear(); setAgentId(""); }}>
                   <UploadCloud className="size-3.5" /> Upload more documents
                 </Button>
               </div>
