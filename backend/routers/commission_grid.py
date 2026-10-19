@@ -728,7 +728,8 @@ AI_MAX_BYTES = 15 * 1024 * 1024
 
 
 @router.post("/commission/grid/ai-read", response_model=AiGridRead)
-async def grid_ai_read(file: UploadFile = File(...), kind: str = "receivable", broker_id: str = "", insurer: str = "", _: User = Depends(admin_only)):
+async def grid_ai_read(file: UploadFile = File(...), kind: str = "receivable", broker_id: str = "", insurer: str = "", consolidate_rows: bool = True,
+                       _: User = Depends(admin_only)):
     """AI reads any commission grid file; nothing is saved — the rows come back for review."""
     import os
     import tempfile
@@ -775,7 +776,7 @@ async def grid_ai_read(file: UploadFile = File(...), kind: str = "receivable", b
             r.insurer = insurer
     for d in declined:
         d.insurer = insurer or d.insurer or next((r.insurer for r in rows if r.insurer), None)
-    rows, merged = consolidate(rows)
+    rows, merged = consolidate(rows) if consolidate_rows else (rows, [])  # admin can switch merging off before the read
     return AiGridRead(file_name=name, rows=rows, note=note or None, declined=declined, merged=merged,
                       template_insurer=template["insurer"] if template else None, template_uses=template.get("uses", 0) if template else 0, today=_today())
 

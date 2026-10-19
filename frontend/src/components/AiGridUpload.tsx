@@ -12,6 +12,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { AiGridBulkBar, AiGridCell, AiGridCheckCell } from "@/components/AiGridParts";
 import { AiDeclinedSection } from "@/components/AiDeclinedSection";
 import { AiMergeSummary } from "@/components/AiMergeSummary";
+import { AiSlabWarnings } from "@/components/AiSlabWarnings";
 import { useCommissionMasters } from "@/components/RuleDialog";
 import { BULK, COLS, EMPTY_BULK, cleanRow, optionsFor, plural, stripKey, withKeys } from "@/lib/aiGrid";
 import type { BulkKey, Col, KeyedRow } from "@/lib/aiGrid";
@@ -80,6 +81,7 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
   const [bulk, setBulk] = useState(EMPTY_BULK);
   const [mergeKeys, setMergeKeys] = useState<string[]>([]); // row key of each merged row
   const [split, setSplit] = useState<Set<number>>(new Set());
+  const [merge, setMerge] = useState(true); // collapse identical-% rows that differ only in RTO / CC / GVW
   const brokers = useBrokers();
   const m = useCommissionMasters().data;
   const ptypes = Object.keys(m?.product_types ?? {});
@@ -87,7 +89,7 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
   const layouts = new Set((useGridTemplates().data ?? []).filter((t) => t.kind === kind).map((t) => t.insurer));
 
   const ai = useMutation({
-    mutationFn: (f: File) => { const fd = new FormData(); fd.append("file", f); return apiUpload<AiGridRead>(`/commission/grid/ai-read?kind=${kind}&broker_id=${encodeURIComponent(partner)}&insurer=${encodeURIComponent(company)}`, fd); },
+    mutationFn: (f: File) => { const fd = new FormData(); fd.append("file", f); return apiUpload<AiGridRead>(`/commission/grid/ai-read?kind=${kind}&broker_id=${encodeURIComponent(partner)}&insurer=${encodeURIComponent(company)}&consolidate_rows=${merge}`, fd); },
     onSuccess: (r) => {
       setRead(r); const keys = g.load(r.rows); setResult(null); setBulk(EMPTY_BULK);
       setMergeKeys((r.merged ?? []).map((m) => keys[m.row_index])); setSplit(new Set());
@@ -123,6 +125,11 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
         options={(brokers.data ?? []).map((b) => ({ value: b.id, label: b.name }))} />
       <SimpleSelect value={company} onChange={setCompany} allLabel="Company as in the file" placeholder="Company" testId={`${kind}-grid-ai-company-select`} className="min-w-44"
         options={(m?.insurers ?? []).map((n) => ({ value: n, label: `${n}${layouts.has(n) ? " · saved layout" : ""}` }))} />
+      <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border px-2 text-xs text-muted-foreground"
+        title="On: rows with the same conditions and exactly the same %, differing only in RTO / CC / GVW, become one rule (you can still split them on the check screen). Off: every row is imported separately.">
+        <Checkbox checked={merge} onCheckedChange={(v) => setMerge(!!v)} data-testid={`${kind}-grid-ai-merge-toggle`} aria-label="Merge identical rows" />
+        Merge identical rows
+      </label>
       <label className={cn("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-primary/40 bg-primary/10 px-3 text-sm font-medium text-primary transition-colors hover:bg-primary/15", ai.isPending && "pointer-events-none opacity-60")}
         title="Excel, PDF or image of a commission grid — AI reads it and you approve every rule">
         <Sparkles className="size-3.5" /> {ai.isPending ? "AI reading… (up to 2 min)" : "AI read Excel / PDF / image"}
@@ -150,6 +157,7 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
             <AiMergeSummary merges={read.merged} split={split}
               onSplit={(i) => { g.expand(mergeKeys[i], read.merged[i].sources); setSplit((s) => new Set(s).add(i)); }} />
           )}
+          <AiSlabWarnings rows={g.rows} />
           <AiGridBulkBar ticked={g.ticked.length} value={bulk} onChange={setBulk} options={bulkOptions} onApply={() => g.bulkSet(bulk) && setBulk(EMPTY_BULK)} />
           <div className="overflow-x-auto rounded-lg border border-border">
             <table data-testid="grid-ai-table" className="text-xs">
