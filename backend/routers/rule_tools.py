@@ -380,37 +380,12 @@ async def save_agent_payables(body: AgentPayablesIn, _: User = Depends(admin_onl
     by_key = {r.key: r for r in res.rows}
     for key, old, d in todo:
         by_key[key].rule_id = (await apply_rule_update(old, d) if old else await insert_rule(d)).id
-    await detach_from_group(body.agent_id, skip={k for k, _, _ in todo})
     return res
 
 
 @router.post("/commission/rules", response_model=CommissionRule)
 async def create_rule(body: CommissionRuleIn, _: User = Depends(admin_only)):
     """Lives here (not routers/commission.py) so commission.py never imports rule_tools — no circular import."""
-    rule = await insert_rule(_clean(body))
-    if rule.kind == "payable" and rule.agent_id:  # agent-specific payable → agent leaves their group (groups phased out)
-        await detach_from_group(rule.agent_id, skip=set())
-    return rule
-
-
-async def detach_from_group(agent_id: str, skip: set[str] = frozenset()) -> int:
-    """Agent now has their own payables → copy whatever the group still gives them into agent rules (so nothing is
-    lost), then take the agent out of the group. Agent groups are being phased out."""
-    agent = await db.users.find_one({"id": agent_id, "role": "agent"}, {"_id": 0, "agent_group": 1, "username": 1})
-    if not agent or not agent.get("agent_group"):
-        return 0
-    view, n = await agent_payables(agent_id), 0
-    recs = {r["id"]: r for r in await _current("receivable")}
-    for row in view.rows:
-        if row.receivable_id in skip or row.source not in ("group_margin", "group_rule") or not row.payable or row.receivable_id not in recs:
-            continue
-        rec = recs[row.receivable_id]
-        f = {k: rec.get(k) for k in RULE_FIELDS if k in rec}
-        f.update(row.payable.model_dump(), kind="payable", agent_id=agent_id, agent_group=None, active=True,
-                 name=f"{rec['name']} · {agent['username'].upper()}"[:120])
-        d, err = _clean_or_error(f)
-        if d and not (err or await _check(d)):
-            await insert_rule(d)
-            n += 1
-    await db.users.update_one({"id": agent_id}, {"$set": {"agent_group": None}})
-    return n
+    # a partner's own payable overrides the group only where its conditions match (the payout engine and rate card already
+    # rank it first), so the partner stays in the group for every other company / product and keeps following its margin changes
+    return await insert_rule(_clean(body))

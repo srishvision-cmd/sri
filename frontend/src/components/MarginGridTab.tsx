@@ -15,7 +15,9 @@ import { cn } from "@/lib/utils";
 
 const ALL_COS = "__all_cos__";
 const ALL_PRODUCTS = "__all_products__";
-type Draft = { key: string; insurer: string; ptype: string; product: string; biz: string; cells: Record<string, string>; since: Record<string, string | null> };
+/** OD / TP / flat points a group keeps instead of the plain margin (set in the group dialog) — the payout uses these, so the preview must too. */
+type Override = { od: number | null; tp: number | null; flat: number | null };
+type Draft = { key: string; insurer: string; ptype: string; product: string; biz: string; cells: Record<string, string>; since: Record<string, string | null>; ov: Record<string, Override> };
 
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const show = (v: number | null | undefined) => (v == null ? "" : v === 0 ? "0" : `-${v}`);
@@ -26,6 +28,8 @@ const COMP: [keyof CommissionRule, string][] = [["od_percent", "OD"], ["tp_perce
 type Range = { label: string; lo: number; hi: number };
 const n2 = (v: number) => `${+v.toFixed(2)}`;
 const rangeText = (lo: number, hi: number) => (lo === hi ? `${n2(lo)}%` : `${n2(lo)}–${n2(hi)}%`);
+const ovOf = (r: MarginGridRow, groups: string[]): Record<string, Override> =>
+  Object.fromEntries(groups.map((g) => [g, { od: r.od_margin?.[g] ?? null, tp: r.tp_margin?.[g] ?? null, flat: r.flat_margin?.[g] ?? null }]));
 const toDraft = (r: MarginGridRow, groups: string[]): Draft => ({
   key: `r${seq++}`,
   insurer: r.insurer ?? ALL_COS,
@@ -34,6 +38,7 @@ const toDraft = (r: MarginGridRow, groups: string[]): Draft => ({
   biz: r.business_type ?? "",
   cells: Object.fromEntries(groups.map((g) => [g, show(r.margins[g])])),
   since: r.since ?? {},
+  ov: ovOf(r, groups),
 });
 
 /** Payable for agent groups as a simple grid: company × product rows, one column per group, cell = −2 / −3 / −4. */
@@ -104,7 +109,7 @@ export function MarginGridTab() {
   const readExcel = useMutation({
     mutationFn: (f: File) => { const fd = new FormData(); fd.append("file", f); return apiUpload<MarginGrid>("/commission/margin-grid/excel", fd); },
     onSuccess: (g) => {
-      setDraft(g.rows.map((r) => ({ ...toDraft(r, groups), since: original.get(rowKey({ insurer: r.insurer ?? ALL_COS, ptype: r.product_type ?? ALL_PRODUCTS, product: r.product ?? "", biz: r.business_type ?? "" }))?.since ?? {} })));
+      setDraft(g.rows.map((r) => ({ ...toDraft(r, groups), since: original.get(rowKey({ insurer: r.insurer ?? ALL_COS, ptype: r.product_type ?? ALL_PRODUCTS, product: r.product ?? "", biz: r.business_type ?? "" }))?.since ?? {}, ov: ovOf(original.get(rowKey({ insurer: r.insurer ?? ALL_COS, ptype: r.product_type ?? ALL_PRODUCTS, product: r.product ?? "", biz: r.business_type ?? "" })) ?? r, groups) })));
       toast.success(`Excel loaded — ${g.rows.length} rows. Check the highlighted changes and press Save.`);
     },
     onError: (err) => toast.error(errorMessage(err)),
@@ -118,7 +123,7 @@ export function MarginGridTab() {
       </p>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-teal-500/30 bg-teal-500/5 px-3 py-2">
-        <Button size="sm" variant="outline" onClick={() => edit((rs) => [...rs, { key: `r${seq++}`, insurer: "", ptype: ALL_PRODUCTS, product: "", biz: "", cells: {}, since: {} }])} data-testid="margin-grid-add-row">
+        <Button size="sm" variant="outline" onClick={() => edit((rs) => [...rs, { key: `r${seq++}`, insurer: "", ptype: ALL_PRODUCTS, product: "", biz: "", cells: {}, since: {}, ov: {} }])} data-testid="margin-grid-add-row">
           <Plus className="size-3.5" /> Add row
         </Button>
         <Button size="sm" variant="outline" disabled={suggest.isPending} onClick={() => suggest.mutate()} data-testid="margin-grid-suggest">
@@ -193,6 +198,9 @@ export function MarginGridTab() {
                       const changed = isChanged(r, g);
                       const m = parse(r.cells[g] ?? "");
                       const v = r.cells[g] ?? "";
+                      const o = isNew ? undefined : r.ov[g];
+                      const hasOv = !!o && (o.od != null || o.tp != null || !!o.flat);
+                      const pts = (label: string) => (label === "OD" && o?.od != null ? o.od : label === "TP" && o?.tp != null ? o.tp : m ?? 0);
                       const invalid = v.trim() !== "" && (Number.isNaN(Number(v.replace("%", ""))) || Math.abs(Number(v.replace("%", ""))) > 100);
                       return (
                         <td key={g} className="px-2 py-1.5 text-center">
@@ -201,9 +209,15 @@ export function MarginGridTab() {
                             className={cn("mx-auto h-8 w-20 text-center font-mono transition-[border-color,background-color] duration-150", changed && "border-teal-400 bg-teal-500/10", invalid && "border-red-400 bg-red-500/10")} />
                           {m != null && !Number.isNaN(m) && rec.length > 0 && (
                             <div className="mt-0.5 space-y-0 font-mono text-[10px] leading-tight text-sky-300" data-testid={`margin-grid-preview-${i}-${g.toLowerCase()}`}>
-                              {rec.map((x) => (
-                                <div key={x.label} className="whitespace-nowrap">{x.label} {rangeText(x.lo, x.hi)} − {n2(m)} = <b>{rangeText(Math.max(0, x.lo - m), Math.max(0, x.hi - m))}</b></div>
-                              ))}
+                              {rec.map((x) => {
+                                const p = pts(x.label);
+                                return <div key={x.label} className="whitespace-nowrap">{x.label} {rangeText(x.lo, x.hi)} − {n2(p)} = <b>{rangeText(Math.max(0, x.lo - p), Math.max(0, x.hi - p))}</b></div>;
+                              })}
+                            </div>
+                          )}
+                          {hasOv && (
+                            <div className="mt-0.5 text-[10px] leading-tight text-amber-300" data-testid={`margin-grid-override-${i}-${g.toLowerCase()}`}>
+                              Group override: {[o!.od != null && `OD −${n2(o!.od)}`, o!.tp != null && `TP −${n2(o!.tp)}`, !!o!.flat && `Flat −₹${n2(o!.flat!)}`].filter(Boolean).join(" · ")} — used instead of the margin above
                             </div>
                           )}
                           {!isNew && r.since[g] && !changed && <div className="mt-0.5 text-[10px] text-muted-foreground">from {r.since[g]}</div>}

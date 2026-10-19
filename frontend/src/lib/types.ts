@@ -359,6 +359,9 @@ export interface MarginGridRow {
   business_type: string | null;
   margins: Record<string, number | null>;
   since: Record<string, string | null>;
+  od_margin?: Record<string, number | null>;
+  tp_margin?: Record<string, number | null>;
+  flat_margin?: Record<string, number | null>;
 }
 
 export interface MarginGrid {
@@ -1195,6 +1198,15 @@ export interface AiGridRead {
   template_uses: number;
   today: string; // server date — rows ending before it are flagged
   declined: AiDeclinedRow[]; // "Declined / Excluded" tables found in the file
+  merged: AiGridMerge[]; // rows collapsed into one rule (identical %, only RTO / CC / GVW differ)
+}
+
+export interface AiGridMerge {
+  row_index: number; // position of the merged row in AiGridRead.rows
+  row: AiGridRow;
+  sources: AiGridRow[]; // the AI rows it replaces
+  dims: ("RTO" | "CC" | "GVW")[]; // became "All"
+  reason: string;
 }
 
 export interface AiGridApplyIn {

@@ -342,6 +342,9 @@ class MarginGridRow(BaseModel):
     business_type: Optional[str] = None  # None = all business types
     margins: Dict[str, Optional[float]] = {}
     since: Dict[str, Optional[str]] = {}  # group → date the current margin applies from (read only)
+    od_margin: Dict[str, Optional[float]] = {}  # group → OD points kept when set (read only; the payout uses it instead of `margin` on OD %)
+    tp_margin: Dict[str, Optional[float]] = {}
+    flat_margin: Dict[str, Optional[float]] = {}
 
 
 class MarginGrid(BaseModel):
@@ -515,6 +518,19 @@ class AiGridRead(BaseModel):
     template_uses: int = 0  # approved uploads the layout has learned from
     today: str = ""  # server date (YYYY-MM-DD) — rows ending before it are flagged on the check screen
     declined: List[AiDeclinedRow] = []  # "Declined / Excluded" RTO / CC / make / model tables found in the file
+    merged: List["AiGridMerge"] = []  # rows collapsed into one rule (same conditions + identical %, only RTO / CC / GVW differ)
+
+
+class AiGridMerge(BaseModel):
+    """One consolidation shown on the check screen: `sources` became `row` (at `row_index` of AiGridRead.rows)."""
+    row_index: int = 0
+    row: AiGridRow
+    sources: List[AiGridRow]
+    dims: List[str] = []  # "RTO" / "CC" / "GVW" that became All
+    reason: str
+
+
+AiGridRead.model_rebuild()
 
 
 class AiGridApplyIn(BaseModel):

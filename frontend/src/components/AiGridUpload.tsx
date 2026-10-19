@@ -11,6 +11,7 @@ import { useBrokers } from "@/lib/auth";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { AiGridBulkBar, AiGridCell, AiGridCheckCell } from "@/components/AiGridParts";
 import { AiDeclinedSection } from "@/components/AiDeclinedSection";
+import { AiMergeSummary } from "@/components/AiMergeSummary";
 import { useCommissionMasters } from "@/components/RuleDialog";
 import { BULK, COLS, EMPTY_BULK, cleanRow, optionsFor, plural, stripKey, withKeys } from "@/lib/aiGrid";
 import type { BulkKey, Col, KeyedRow } from "@/lib/aiGrid";
@@ -31,6 +32,17 @@ function useAiRows(onEdit: () => void) {
     load: (rs: AiGridRow[]) => {
       const keyed = withKeys(rs);
       setRows(keyed); setOriginal(Object.fromEntries(keyed.map((r) => [r._key, stripKey(r)]))); setPicked(rs.map((x) => !x.needs_review));
+      return keyed.map((r) => r._key);
+    },
+    /** Put the AI's original rows back in place of one merged row (consolidation "Keep separate"). */
+    expand: (key: string, sources: AiGridRow[]) => {
+      const at = rows.findIndex((r) => r._key === key);
+      if (at < 0) return;
+      onEdit();
+      const keyed = withKeys(sources);
+      setRows((rs) => [...rs.slice(0, at), ...keyed, ...rs.slice(at + 1)]);
+      setPicked((p) => [...p.slice(0, at), ...keyed.map(() => p[at] ?? true), ...p.slice(at + 1)]);
+      setOriginal((o) => ({ ...o, ...Object.fromEntries(keyed.map((r) => [r._key, stripKey(r)])) }));
     },
     tick: (i: number, v: boolean) => { onEdit(); setPicked((p) => p.map((x, j) => (j === i ? v : x))); },
     tickAll: (v: boolean) => { onEdit(); setPicked(rows.map(() => v)); },
@@ -66,6 +78,8 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
   const [partner, setPartner] = useState("");
   const [company, setCompany] = useState("");
   const [bulk, setBulk] = useState(EMPTY_BULK);
+  const [mergeKeys, setMergeKeys] = useState<string[]>([]); // row key of each merged row
+  const [split, setSplit] = useState<Set<number>>(new Set());
   const brokers = useBrokers();
   const m = useCommissionMasters().data;
   const ptypes = Object.keys(m?.product_types ?? {});
@@ -74,7 +88,10 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
 
   const ai = useMutation({
     mutationFn: (f: File) => { const fd = new FormData(); fd.append("file", f); return apiUpload<AiGridRead>(`/commission/grid/ai-read?kind=${kind}&broker_id=${encodeURIComponent(partner)}&insurer=${encodeURIComponent(company)}`, fd); },
-    onSuccess: (r) => { setRead(r); g.load(r.rows); setResult(null); setBulk(EMPTY_BULK); },
+    onSuccess: (r) => {
+      setRead(r); const keys = g.load(r.rows); setResult(null); setBulk(EMPTY_BULK);
+      setMergeKeys((r.merged ?? []).map((m) => keys[m.row_index])); setSplit(new Set());
+    },
     onError: (err) => toast.error(errorMessage(err)),
   });
   const apply = useMutation({
@@ -129,6 +146,10 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
               {review > 0 && <span className="text-amber-300">{review} row{review === 1 ? " is" : "s are"} marked “needs review” (amber) and left unticked.</span>}
             </DialogDescription>
           </DialogHeader>
+          {read && read.merged.length > 0 && (
+            <AiMergeSummary merges={read.merged} split={split}
+              onSplit={(i) => { g.expand(mergeKeys[i], read.merged[i].sources); setSplit((s) => new Set(s).add(i)); }} />
+          )}
           <AiGridBulkBar ticked={g.ticked.length} value={bulk} onChange={setBulk} options={bulkOptions} onApply={() => g.bulkSet(bulk) && setBulk(EMPTY_BULK)} />
           <div className="overflow-x-auto rounded-lg border border-border">
             <table data-testid="grid-ai-table" className="text-xs">

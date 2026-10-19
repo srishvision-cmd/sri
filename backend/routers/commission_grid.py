@@ -693,6 +693,7 @@ async def compare_rows() -> List[CompareRow]:
     brokers = {b["id"]: b["name"] for b in await db.brokers.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)}
     agents = {a["id"]: f"{a.get('full_name') or a['username']} ({a['username'].upper()})" for a in await db.users.find({"role": "agent"}, {"_id": 0, "id": 1, "username": 1, "full_name": 1}).to_list(5000)}
     groups = await db.agent_groups.find({}, {"_id": 0}).sort("name", 1).to_list(200)
+    by_group = {g["name"]: g for g in groups}
     recs = sorted([r for r in rules if r["kind"] == "receivable"], key=lambda r: ((r.get("insurer") or "~").lower(), product_type_of(r.get("products") or []) or "~", r["name"]))
     pays = [r for r in rules if r["kind"] == "payable"]
     out = []
@@ -705,6 +706,9 @@ async def compare_rows() -> List[CompareRow]:
         for p in pays:
             if overlaps(p, rec):
                 who = agents.get(p.get("agent_id") or "") or (f"Group {p['agent_group']}" if p.get("agent_group") else "All partners")
+                grp = by_group.get(p.get("agent_group") or "") if not p.get("agent_id") else None
+                if grp and group_margin_line(grp.get("margins") or [], rec.get("insurer"), None, ptype, today, single_product(prods)) is not None:
+                    who += " — not used: the group margin below applies"  # the payout engine ranks a margin line above a manual group rule
                 mg = _margin(rec, p)
                 row.payables.append(ComparePayable(label=who, source="rule", rule_name=p["name"], rates=_rates(p), margin=mg, low_margin=_low(mg, min_margin)))
         for g in groups:
@@ -730,6 +734,7 @@ async def grid_ai_read(file: UploadFile = File(...), kind: str = "receivable", b
     import tempfile
     import uuid
     from lib.grid_ai import read_grid
+    from lib.grid_consolidate import consolidate
     name = file.filename or "grid"
     ext = os.path.splitext(name.lower())[1]
     if ext not in AI_TYPES:
@@ -770,7 +775,8 @@ async def grid_ai_read(file: UploadFile = File(...), kind: str = "receivable", b
             r.insurer = insurer
     for d in declined:
         d.insurer = insurer or d.insurer or next((r.insurer for r in rows if r.insurer), None)
-    return AiGridRead(file_name=name, rows=rows, note=note or None, declined=declined,
+    rows, merged = consolidate(rows)
+    return AiGridRead(file_name=name, rows=rows, note=note or None, declined=declined, merged=merged,
                       template_insurer=template["insurer"] if template else None, template_uses=template.get("uses", 0) if template else 0, today=_today())
 
 

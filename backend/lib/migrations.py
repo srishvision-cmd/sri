@@ -126,11 +126,65 @@ async def _receivable_rate() -> int:
     return n
 
 
+LIBERTY_GROUPS = ("LIBERTY -5%", "LIBERTY -6%", "LIBERTY -7%")
+LIBERTY_FIX_LOCK = "liberty_group_payable_fix_v1_lock"
+
+
+async def _liberty_group_payable_fix() -> int:
+    """Liberty group margin lines kept OD margin = the payable (receivable − margin) instead of the points kept, so once the
+    Liberty receivable became OD 27 the engine paid 5 / 6 / 7%. Clear those OD margins, and re-version the stale manual group
+    payables (OD = margin) to receivable − margin from 19 Oct. Matches exact values only, so a re-run changes nothing; policy
+    snapshots and statements are never touched (recalculation stays an explicit admin action)."""
+    from pymongo.errors import DuplicateKeyError
+    from models.commission import CommissionRuleIn
+    from routers.commission import _clean, apply_rule_update
+    eff, insurer, ptype = "2026-10-19", "Liberty General", "Private Car"
+    recv = await db.commission_rules.find_one({"kind": "receivable", "insurer": insurer, "active": True, "superseded_by": None, "valid_to": None,
+                                               "od_percent": {"$ne": None}}, {"_id": 0, "od_percent": 1})
+    if not recv:
+        return 0
+    full = float(recv["od_percent"])
+    try:  # two replicas start together — only one runs the fix (the loser retries on its next start, finding nothing to do)
+        await db.migrations.insert_one({"_id": LIBERTY_FIX_LOCK, "at": now_utc()})
+    except DuplicateKeyError:
+        raise RuntimeError("liberty_group_payable_fix_v1 already running on another instance")
+    n = 0
+    try:
+        for g in await db.agent_groups.find({"name": {"$in": list(LIBERTY_GROUPS)}}, {"_id": 0}).to_list(10):
+            margins, lines, changed = g.get("margins") or [], [], False
+            for m in margins:
+                if m.get("insurer") == insurer and m.get("product_type") == ptype:
+                    lines.append(m)
+                    if m.get("od_margin") is not None and abs(m["od_margin"] - (full - m["margin"])) < 1e-9:
+                        m["od_margin"], changed = None, True
+            if changed:
+                await db.migration_backups.insert_one({"migration": "liberty_group_payable_fix_v1", "collection": "agent_groups", "at": now_utc(),
+                                                       "doc": {**g, "margins": (await db.agent_groups.find_one({"id": g["id"]}, {"_id": 0, "margins": 1}))["margins"]}})
+                await db.agent_groups.update_one({"id": g["id"]}, {"$set": {"margins": margins}})
+                n += 1
+            if len(lines) != 1:
+                continue
+            margin = float(lines[0]["margin"])
+            q = {"kind": "payable", "agent_group": g["name"], "agent_id": None, "insurer": insurer, "active": True, "superseded_by": None, "valid_to": None}
+            for old in await db.commission_rules.find(q, {"_id": 0}).to_list(20):
+                if old.get("od_percent") != margin or any(old.get(k) is not None for k in ("tp_percent", "net_percent", "odtp_percent", "flat_amount")):
+                    continue
+                body = CommissionRuleIn(**{k: old[k] for k in CommissionRuleIn.model_fields if k in old})
+                body.od_percent, body.valid_from, body.valid_to = round(full - margin, 4), eff, None
+                await apply_rule_update(old, _clean(body))
+                n += 1
+    except Exception:
+        await db.migrations.delete_one({"_id": LIBERTY_FIX_LOCK})  # let the next start retry
+        raise
+    return n
+
+
 MIGRATIONS = [("fix_3w_categories_v1", _fix_3w_categories), ("vehicle_age_capping_v1", _recap_vehicle_age),
               ("rule_makes_long_term_v1", _rule_makes_and_long_term),
               ("business_type_backfill_v1", _business_type_backfill), ("rule_broker_ids_v1", _rule_broker_ids), ("pcv_subtypes_v1", _pcv_subtypes), ("statement_adjustments_v1", _statement_adjustments),
               ("commission_snapshot_all_v1", _snapshot_all),
-              ("statement_approval_v1", _statement_approval), ("snapshot_receivable_rate_v1", _receivable_rate)]
+              ("statement_approval_v1", _statement_approval), ("snapshot_receivable_rate_v1", _receivable_rate),
+              ("liberty_group_payable_fix_v1", _liberty_group_payable_fix)]
 
 
 async def run_migrations() -> None:

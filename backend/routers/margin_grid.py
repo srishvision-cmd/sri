@@ -56,6 +56,9 @@ async def _grid() -> MarginGrid:
             cur = _latest(lines)
             row.margins[g["name"]] = cur["margin"] if cur else None
             row.since[g["name"]] = cur.get("valid_from") if cur else None
+            row.od_margin[g["name"]] = cur.get("od_margin") if cur else None
+            row.tp_margin[g["name"]] = cur.get("tp_margin") if cur else None
+            row.flat_margin[g["name"]] = cur.get("flat_margin") if cur else None
     order = sorted(rows.values(), key=lambda r: (r.insurer is None, (r.insurer or "").lower(), r.product_type is None, r.product_type or "", r.product or "", r.business_type or ""))
     return MarginGrid(groups=[g["name"] for g in groups], rows=order)
 
