@@ -15,7 +15,14 @@ import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { ROLE_LABEL, useAgentGroups, useBrokers, useMeta } from "@/lib/auth";
 import { errorMessage, fmtDate } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { Credentials, User, UserCreate } from "@/lib/types";
+import type { CommissionHold, Credentials, User, UserCreate } from "@/lib/types";
+
+const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+/** Holds that hide (or will hide) rates on this partner's rate card: all-partner holds, holds naming them, or their group. */
+const holdsFor = (u: User, holds: CommissionHold[], today: string) => holds.filter((h) =>
+  (!h.released_on || h.released_on > today)
+  && ((!h.agent_ids.length && !h.agent_groups.length) || h.agent_ids.includes(u.id) || (!!u.agent_group && h.agent_groups.includes(u.agent_group))));
+const holdLabel = (h: CommissionHold) => `${h.insurer ?? "All companies"} · ${h.product ?? h.product_type ?? "All products"}${h.reason ? ` — ${h.reason}` : ""}`;
 
 interface FormState {
   full_name: string;
@@ -258,6 +265,8 @@ export default function Users() {
   const list = users.isError ? [] : users.data ?? [];
   const agents = list.filter((u) => u.role === "agent");
   const byId = Object.fromEntries(list.map((u) => [u.id, u]));
+  const holds = useQuery({ queryKey: ["commission-holds"], queryFn: () => apiGet<CommissionHold[]>("/commission/holds") });
+  const today = todayIst();
 
   const reset = useMutation({
     mutationFn: (id: string) => apiPost<Credentials>(`/users/${id}/reset-password`),
@@ -303,6 +312,27 @@ export default function Users() {
                   <Badge variant="outline" className={cn(u.role === "admin" ? "text-sky-300" : u.role === "backoffice" ? "text-teal-300" : "text-slate-300")}>
                     {ROLE_LABEL[u.role]}
                   </Badge>
+                  {u.role === "agent" && (() => {
+                    const hs = holdsFor(u, holds.data ?? [], today);
+                    const now = hs.filter((h) => h.hold_from <= today);
+                    const soon = hs.filter((h) => h.hold_from > today);
+                    return (
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {now.length > 0 && (
+                          <Badge variant="outline" data-testid={`user-held-rates-${u.username}`} title={`Hidden from this partner's rate card:\n${now.map(holdLabel).join("\n")}`}
+                            className="border-amber-500/40 bg-amber-500/10 text-[10px] text-amber-300">
+                            Rates hidden · {now.length}
+                          </Badge>
+                        )}
+                        {soon.length > 0 && (
+                          <Badge variant="outline" data-testid={`user-upcoming-hold-${u.username}`} title={soon.map((h) => `${holdLabel(h)} (from ${h.hold_from})`).join("\n")}
+                            className="border-sky-500/40 bg-sky-500/10 text-[10px] text-sky-300">
+                            Hides from {soon.map((h) => h.hold_from).sort()[0]}
+                          </Badge>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </TableCell>
                 <TableCell>{u.branch ?? "—"}</TableCell>
                 <TableCell className="max-w-56 text-xs text-muted-foreground">
