@@ -7,6 +7,7 @@ import { RecalcDialog } from "@/components/RecalcDialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertTriangle, Download, FileDown, FileSpreadsheet, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { ProductRemap } from "@/components/ProductRemap";
+import { ColumnPicker } from "@/components/ColumnPicker";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -191,7 +192,15 @@ export default function Policies() {
   const canSelect = me.role !== "agent";
   // Table view only — the Excel / CSV export keeps every MIS column
   const shownIds = [...TABLE_COLUMNS, ...(me.role !== "agent" ? ["status"] : []), ...(me.role === "admin" ? ADMIN_TABLE_COLUMNS : [])];
-  const columns = [...MIS_COLUMNS, ...COMMISSION_COLUMNS].filter((c) => shownIds.includes(c.id));
+  // admin column picker: extra columns, remembered per login (this browser)
+  const colKey = `mis-extra-columns:${me.id}`;
+  const [extraCols, setExtraCols] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem(colKey) ?? "[]") as string[]; } catch { return []; }
+  });
+  const saveExtraCols = (ids: string[]) => { setExtraCols(ids); localStorage.setItem(colKey, JSON.stringify(ids)); };
+  const allCols = [...MIS_COLUMNS, ...COMMISSION_COLUMNS];
+  const extraOptions = me.role === "admin" ? allCols.filter((c) => !shownIds.includes(c.id)) : [];
+  const columns = allCols.filter((c) => shownIds.includes(c.id) || extraOptions.some((o) => o.id === c.id && extraCols.includes(c.id)));
   const [selected, setSelected] = useState<string[]>([]);
   const [recalcIds, setRecalcIds] = useState<string[] | null>(null);
   if (urlQ !== seenQ) {
@@ -237,6 +246,7 @@ export default function Policies() {
           </p>
         </div>
         <div className="flex gap-2">
+          {extraOptions.length > 0 && <ColumnPicker options={extraOptions} value={extraCols.filter((id) => extraOptions.some((o) => o.id === id))} onChange={saveExtraCols} />}
           <a href={exportHref("csv")} data-testid="export-mis-csv" className={buttonVariants({ variant: "outline" })}>
             <Download className="size-4" /> CSV
           </a>
