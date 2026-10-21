@@ -10,7 +10,10 @@ from pathlib import Path
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
+
+from models.export import ExportInfo
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 import tempfile
@@ -1209,35 +1212,60 @@ def _export_filename(user: User, filters: PolicyFilters, fmt: str) -> str:
     return f"MIS_{scope}_{today_iso()}.{fmt}"
 
 
-@router.get("/mis/export")
-async def export_mis(
-    format: Literal["csv", "xlsx"] = Query("xlsx"),
-    filters: PolicyFilters = Depends(),
-    outstanding_only: bool = False,
-    user: User = Depends(current_user),
-):
-    docs = await db.policies.find(filters.query(user), {"_id": 0, "history": 0}).sort("created_at", -1).to_list(50000)
-    if outstanding_only:
-        docs = [d for d in docs if (payment_totals(d.get("payment_mode"), d.get("payments") or [], (d.get("fields") or {}).get("gross_premium"))[1] or 0) > 0]
+EXPORT_CAP = 10_000  # rows per export file; bigger registries download in parts (?part=2, 3 …)
+
+
+def _export_rows(docs: list, user_role: str, comm: dict) -> tuple[list, list, list]:
+    """CPU-heavy part of the export (field derivation + cell formatting) — runs in a worker thread."""
     derived = [derive_fields(d.get("fields") or {}) for d in docs]
     rows = [[_cell(d, f, key, _extras(d, f)) for _, key in MIS_COLUMNS] for d, f in zip(docs, derived)]
     headers = [h for h, _ in MIS_COLUMNS]
-    if user.role == "agent":  # agents never see broker data
+    if user_role == "agent":  # agents never see broker data
         hidden = {i for i, h in enumerate(headers) if h in AGENT_HIDDEN_COLS}
         headers = [h for i, h in enumerate(headers) if i not in hidden]
         rows = [[c for i, c in enumerate(r) if i not in hidden] for r in rows]
-    if user.role == "admin":  # commission columns appended after the standard MIS — admin only
-        comm = await commissions_for(docs)
+    if user_role == "admin":  # commission columns appended after the standard MIS — admin only
         headers += COMMISSION_HEADERS
         for r, d, f in zip(rows, docs, derived):
             c = comm.get(d["id"])
             r += [d.get("broker_name"), f.get("product_category"), c and c.receivable, c and c.payable, c and c.margin,
                   d.get("commission_statement_no"), "Deducted on spot" if d.get("payment_mode") == NET_OF_COMMISSION else "Paid" if d.get("commission_paid") else "Unpaid", d.get("commission_paid_date"), d.get("commission_utr")]
-    disposition = {"Content-Disposition": f'attachment; filename="{_export_filename(user, filters, format)}"'}
+    return headers, rows, derived
+
+
+@router.get("/mis/export/info", response_model=ExportInfo)
+async def export_info(filters: PolicyFilters = Depends(), user: User = Depends(current_user)):
+    """Number of files the export needs for these filters (EXPORT_CAP rows each)."""
+    total = await db.policies.count_documents(filters.query(user))
+    return ExportInfo(total=total, cap=EXPORT_CAP, parts=max(1, -(-total // EXPORT_CAP)))
+
+
+@router.get("/mis/export")
+async def export_mis(
+    format: Literal["csv", "xlsx"] = Query("xlsx"),
+    filters: PolicyFilters = Depends(),
+    outstanding_only: bool = False,
+    part: int = Query(1, ge=1),
+    user: User = Depends(current_user),
+):
+    q = filters.query(user)
+    total = await db.policies.count_documents(q)
+    parts = max(1, -(-total // EXPORT_CAP))
+    if part > parts:
+        raise HTTPException(status_code=404, detail=f"This export has {parts} part{'s' if parts > 1 else ''}")
+    docs = await db.policies.find(q, {"_id": 0, "history": 0}).sort("created_at", -1).skip((part - 1) * EXPORT_CAP).to_list(EXPORT_CAP)
+    if outstanding_only:
+        docs = [d for d in docs if (payment_totals(d.get("payment_mode"), d.get("payments") or [], (d.get("fields") or {}).get("gross_premium"))[1] or 0) > 0]
+    # read-only: no commission lock write-back from an export
+    comm = await commissions_for(docs, lock=False) if user.role == "admin" else {}
+    headers, rows, derived = await run_in_threadpool(_export_rows, docs, user.role, comm)
+    name = _export_filename(user, filters, format)
+    if parts > 1:
+        name = name.replace(f".{format}", f"_part{part}of{parts}.{format}")
+    meta = {"Content-Disposition": f'attachment; filename="{name}"', "X-Export-Total": str(total), "X-Export-Part": str(part), "X-Export-Parts": str(parts),
+            "Access-Control-Expose-Headers": "X-Export-Total, X-Export-Part, X-Export-Parts"}
     if format == "csv":
-        return StreamingResponse(iter([_csv_bytes(headers, rows)]), media_type="text/csv", headers=disposition)
-    return StreamingResponse(
-        _xlsx_bytes(headers, rows, derived, [is_partial(d) for d in docs]),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers=disposition,
-    )
+        body = await run_in_threadpool(_csv_bytes, headers, rows)
+        return Response(body, media_type="text/csv", headers=meta)
+    buf = await run_in_threadpool(_xlsx_bytes, headers, rows, derived, [is_partial(d) for d in docs])
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers=meta)

@@ -1509,3 +1509,9 @@ export interface ProductRemapRow {
 export interface ProductRemapResult {
   updated: number;
 }
+
+export interface ExportInfo {
+  total: number; // policies matching the filters
+  cap: number; // rows per export file
+  parts: number; // files needed (?part=N)
+}

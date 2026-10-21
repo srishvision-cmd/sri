@@ -17,7 +17,7 @@ import { useAgentOptions, useBrokers, useMeta } from "@/lib/auth";
 import { EMPTY_FILTERS, filterQuery, fmtDate, fmtDateTime, GVW_NA_CLASSES, money, STATUS_LABEL } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
-import type { Policy, PolicyFilterState, User } from "@/lib/types";
+import type { ExportInfo, Policy, PolicyFilterState, User } from "@/lib/types";
 
 interface MisColumn {
   id: string;
@@ -187,7 +187,10 @@ export default function Policies() {
   const total = rows.reduce((sum, p) => sum + (p.fields.gross_premium ?? 0), 0);
 
   const set = (k: keyof PolicyFilterState) => (v: string) => setFilters((f) => ({ ...f, [k]: v }));
-  const exportHref = (format: "csv" | "xlsx") => `/api/mis/export?format=${format}${qs ? `&${qs}` : ""}`;
+  const exportHref = (format: "csv" | "xlsx", part = 1) => `/api/mis/export?format=${format}${qs ? `&${qs}` : ""}${part > 1 ? `&part=${part}` : ""}`;
+  // big registries export in parts of `cap` rows so one download never ties up the server
+  const exportInfo = useQuery({ queryKey: ["mis-export-info", qs], queryFn: () => apiGet<ExportInfo>(`/mis/export/info${qs ? `?${qs}` : ""}`) });
+  const parts = exportInfo.data?.parts ?? 1;
 
   const selectedAgent = agents.data?.find((a) => a.id === filters.agent_id);
   const exportScope =
@@ -213,9 +216,20 @@ export default function Policies() {
             <Download className="size-4" /> CSV
           </a>
           <a href={exportHref("xlsx")} data-testid="export-mis-xlsx" className={buttonVariants()}>
-            <FileSpreadsheet className="size-4" /> Excel
+            <FileSpreadsheet className="size-4" /> Excel{parts > 1 ? " · part 1" : ""}
           </a>
         </div>
+        {parts > 1 && (
+          <div data-testid="export-mis-parts" className="flex w-full flex-wrap items-center justify-end gap-1.5 text-xs text-muted-foreground">
+            {exportInfo.data?.total.toLocaleString("en-IN")} policies · {exportInfo.data?.cap.toLocaleString("en-IN")} per file — more parts:
+            {Array.from({ length: parts - 1 }, (_, i) => i + 2).map((n) => (
+              <span key={n} className="inline-flex gap-1">
+                <a href={exportHref("xlsx", n)} data-testid={`export-mis-xlsx-part-${n}`} className="text-sky-400 hover:underline">Excel {n}</a>
+                <a href={exportHref("csv", n)} data-testid={`export-mis-csv-part-${n}`} className="text-sky-400 hover:underline">CSV {n}</a>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4">
