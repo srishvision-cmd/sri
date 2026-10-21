@@ -136,6 +136,10 @@ const MIS_COLUMNS: MisColumn[] = [
 ];
 
 // admin only — computed from the commission grid
+// Columns shown in the registry table (everyone) and extra admin-only ones; all others are export-only
+const TABLE_COLUMNS = ["agent", "insurer", "lob", "risk-start", "customer", "policy-no", "reg-no", "product", "od-premium", "net-premium", "payment-mode", "document", "product-category"];
+const ADMIN_TABLE_COLUMNS = ["intermediary", "comm-receivable", "comm-payable", "comm-paid"];
+
 const COMMISSION_COLUMNS: MisColumn[] = [
   { id: "broker", label: "Broker (internal)", render: (p) => txt(p.broker_name) },
   { id: "product-category", label: "Common product", render: (p) => txt(p.fields.product_category) },
@@ -185,7 +189,9 @@ export default function Policies() {
   const unassignedCount = unassigned.data?.length ?? 0;
   const [seenQ, setSeenQ] = useState(urlQ);
   const canSelect = me.role !== "agent";
-  const columns = me.role === "admin" ? [...MIS_COLUMNS, ...COMMISSION_COLUMNS] : me.role === "agent" ? MIS_COLUMNS.filter((c) => c.id !== "intermediary") : [...MIS_COLUMNS, COMMISSION_COLUMNS[0]]; // backoffice also sees the assigned broker
+  // Table view only — the Excel / CSV export keeps every MIS column
+  const shownIds = [...TABLE_COLUMNS, ...(me.role !== "agent" ? ["status"] : []), ...(me.role === "admin" ? ADMIN_TABLE_COLUMNS : [])];
+  const columns = [...MIS_COLUMNS, ...COMMISSION_COLUMNS].filter((c) => shownIds.includes(c.id));
   const [selected, setSelected] = useState<string[]>([]);
   const [recalcIds, setRecalcIds] = useState<string[] | null>(null);
   if (urlQ !== seenQ) {
