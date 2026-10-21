@@ -458,6 +458,12 @@ class Policy(BaseModel):
     upload_payment: Optional[UploadPayment] = None  # held until the premium is known / approved
     broker_id: Optional[str] = None
     broker_name: Optional[str] = None
+    # Broker Master link for the broker / POS printed on the policy (fields.intermediary_name stays as read)
+    policy_broker_id: Optional[str] = None
+    policy_broker_code: Optional[str] = None
+    policy_broker_name: Optional[str] = None
+    policy_broker_review: bool = False  # printed name only looks like a master broker → verify
+    policy_broker_note: Optional[str] = None
     commission: Optional[CommissionResult] = None  # admin-only, computed on read from the commission grid
     broker_payments: List[PaymentEntry] = []  # premium Srishvision has remitted to the broker for this policy
     @model_serializer(mode="wrap")
@@ -467,7 +473,7 @@ class Policy(BaseModel):
         if info.mode == "json":
             from lib.auth import VIEWER_ROLE  # late import: auth imports models
             if VIEWER_ROLE.get() == "agent":
-                data.update(broker_id=None, broker_name=None, broker_payment_mode=None, broker_payments=[], broker_paid=0, broker_outstanding=None)
+                data.update(broker_id=None, broker_name=None, policy_broker_id=None, policy_broker_code=None, policy_broker_name=None, policy_broker_note=None, broker_payment_mode=None, broker_payments=[], broker_paid=0, broker_outstanding=None)
                 if isinstance(data.get("fields"), dict):
                     data["fields"]["intermediary_name"] = None
         return data

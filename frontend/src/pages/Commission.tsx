@@ -21,6 +21,7 @@ import { ReopenEnded } from "@/components/ReopenEnded";
 import { CopyGroupDialog } from "@/components/CopyGroupDialog";
 import { PayableDuplicatesDialog } from "@/components/PayableDuplicatesDialog";
 import { InsurerDuplicates } from "@/components/InsurerDuplicates";
+import { BrokerMaster } from "@/components/BrokerMaster";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -544,6 +545,7 @@ function InsurersTab() {
             <Input data-testid="insurers-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search company…" className="pl-8" />
           </div>
           <InsurerDuplicates />
+          <BrokerMaster />
         </div>
         <div className="overflow-hidden rounded-xl border border-border bg-card">
           <Table>

@@ -182,6 +182,11 @@ export interface Policy {
   upload_payment?: UploadPayment | null; // partner payment typed at upload, held until the premium is known / approved
   broker_id: string | null;
   broker_name: string | null;
+  policy_broker_id: string | null; // Broker Master link for the broker printed on the policy
+  policy_broker_code: string | null;
+  policy_broker_name: string | null; // canonical name
+  policy_broker_review: boolean; // printed name only looks like a master broker → verify
+  policy_broker_note: string | null;
   commission: CommissionResult | null; // admin only
   broker_payments: PaymentEntry[];
   broker_payment_mode: BrokerPayMode | null;
@@ -256,6 +261,7 @@ export interface PolicyFilterState {
   business_type: string;
   payment_mode: string;
   broker_id: string; // broker id, "none" = not assigned
+  policy_broker_id: string; // Broker Master id, "none" = not linked, "review" = to verify
   insurer: string; // insurance company (exact)
 }
 
@@ -1514,4 +1520,62 @@ export interface ExportInfo {
   total: number; // policies matching the filters
   cap: number; // rows per export file
   parts: number; // files needed (?part=N)
+}
+
+export interface PolicyBroker {
+  id: string;
+  code: string; // BRK0001
+  name: string; // canonical
+  aliases: string[];
+  policy_count: number;
+  created_at: string;
+}
+
+export interface PolicyBrokerIn {
+  name: string;
+  aliases: string[];
+}
+
+export interface BrokerMapText {
+  text: string; // as printed (never changed)
+  count: number;
+}
+
+export interface BrokerMapCandidate {
+  broker_id: string | null; // master record, null = another unlinked spelling
+  code: string | null;
+  name: string;
+  reason: string;
+}
+
+export interface BrokerMapProposal {
+  key: string;
+  texts: BrokerMapText[];
+  policy_count: number;
+  suggested_name: string;
+  status: "match" | "new" | "uncertain";
+  broker_id: string | null;
+  broker_code: string | null;
+  broker_name: string | null;
+  candidates: BrokerMapCandidate[];
+  branch: string | null;
+}
+
+export interface BrokerMapItem {
+  key: string;
+  texts: string[];
+  action: "link" | "create" | "skip";
+  broker_id?: string | null;
+  name?: string | null;
+}
+
+export interface BrokerMapApplyIn {
+  items: BrokerMapItem[];
+}
+
+export interface BrokerMapResult {
+  created: number;
+  linked_groups: number;
+  policies_linked: number;
+  skipped: number;
 }

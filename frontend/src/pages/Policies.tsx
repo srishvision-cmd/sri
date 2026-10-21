@@ -17,7 +17,25 @@ import { useAgentOptions, useBrokers, useMeta } from "@/lib/auth";
 import { EMPTY_FILTERS, filterQuery, fmtDate, fmtDateTime, GVW_NA_CLASSES, money, STATUS_LABEL } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
-import type { ExportInfo, Policy, PolicyFilterState, User } from "@/lib/types";
+import type { ExportInfo, Policy, PolicyBroker, PolicyFilterState, User } from "@/lib/types";
+
+/** Canonical Broker Master name (with BRK code) when linked; the printed text otherwise — shown under it when spelled differently. */
+function PrintedBroker({ p }: { p: Policy }) {
+  const printed = p.fields.intermediary_name;
+  if (!p.policy_broker_id) {
+    return (
+      <span data-testid={`policy-broker-${p.id}`}>
+        {printed ?? "—"}
+        {p.policy_broker_review && <span title={p.policy_broker_note ?? ""} className="ml-1 rounded bg-amber-500/15 px-1 text-[10px] text-amber-300" data-testid={`policy-broker-verify-${p.id}`}>verify</span>}
+      </span>
+    );
+  }
+  return (
+    <span data-testid={`policy-broker-${p.id}`} title={printed && printed !== p.policy_broker_name ? `Printed on policy: ${printed}` : undefined}>
+      {p.policy_broker_name} <span className="font-mono text-[10px] text-muted-foreground">{p.policy_broker_code}</span>
+    </span>
+  );
+}
 
 interface MisColumn {
   id: string;
@@ -43,7 +61,7 @@ const AGE_TONE: Record<string, string> = {
 // Business-requested motor MIS column order (mirrors MIS_COLUMNS in backend/routers/policies.py)
 const MIS_COLUMNS: MisColumn[] = [
   { id: "agent", label: "Partner name", sticky: true, render: (p) => <span>{p.agent_name} <span className="font-mono text-[11px] text-muted-foreground">{p.agent_code}</span></span> },
-  { id: "intermediary", label: "Broker / Partner / POS (on policy)", render: (p) => txt(p.fields.intermediary_name) },
+  { id: "intermediary", label: "Broker / Partner / POS (on policy)", render: (p) => <PrintedBroker p={p} /> },
   { id: "insurer", label: "Insurer", render: (p) => txt(p.fields.insurer) },
   { id: "lob", label: "LOB", render: (p) => txt(p.fields.lob) },
   { id: "risk-start", label: "Risk start", render: (p) => (p.fields.start_date ? fmtDate(p.fields.start_date) : txt(null)) },
@@ -157,6 +175,7 @@ export default function Policies() {
   const urlQ = params.get("q") ?? "";
   const [filters, setFilters] = useState<PolicyFilterState>({ ...EMPTY_FILTERS, q: urlQ, broker_id: params.get("broker_id") ?? "" });
   const brokers = useBrokers(me.role !== "agent");
+  const policyBrokers = useQuery({ queryKey: ["policy-brokers"], queryFn: () => apiGet<PolicyBroker[]>("/policy-brokers"), enabled: me.role !== "agent" });
   // admin: policies still without a broker (commission can't be worked out until one is set)
   const unassigned = useQuery({
     queryKey: ["policies", "broker_id=none"],
@@ -302,6 +321,19 @@ export default function Policies() {
           className="min-w-40"
           options={(meta.data?.payment_modes ?? []).map((m) => ({ value: m, label: m }))}
         />
+        {me.role !== "agent" && (
+          <SimpleSelect
+            value={filters.policy_broker_id}
+            onChange={set("policy_broker_id")}
+            allLabel="All brokers on policy"
+            placeholder="Broker on policy"
+            testId="policies-policy-broker-filter"
+            searchable
+            className="min-w-48"
+            options={[{ value: "review", label: "To verify" }, { value: "none", label: "Not linked yet" },
+              ...(policyBrokers.data ?? []).map((b) => ({ value: b.id, label: `${b.name} · ${b.code}` }))]}
+          />
+        )}
         {me.role !== "agent" && (
           <SimpleSelect
             value={filters.broker_id}

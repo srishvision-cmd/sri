@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from models.export import ExportInfo
+from lib.broker_match import match_policy_broker
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 import tempfile
@@ -154,6 +155,7 @@ class PolicyFilters:
         business_type: Optional[str] = None,
         payment_mode: Optional[str] = None,
         broker_id: Optional[str] = None,  # broker id, or "none" = not assigned yet
+        policy_broker_id: Optional[str] = None,  # Broker Master id (printed broker), "none" = not linked, "review" = to verify
         insurer: Optional[str] = None,
         product: Optional[str] = None,  # Product Master name (fields.product_category)
     ):
@@ -161,6 +163,7 @@ class PolicyFilters:
         self.product = product
         self.payment_mode = payment_mode
         self.broker_id = broker_id
+        self.policy_broker_id = policy_broker_id
         self.status, self.lob, self.agent_id, self.branch = status, lob, agent_id, branch
         self.age_bucket = age_bucket
         self.business_type = business_type
@@ -181,13 +184,15 @@ class PolicyFilters:
         out = [{field: value} for field, value in pairs if value]
         if self.broker_id:
             out.append({"broker_id": None if self.broker_id == "none" else self.broker_id})
+        if self.policy_broker_id:
+            out.append({"policy_broker_review": True} if self.policy_broker_id == "review" else {"policy_broker_id": None if self.policy_broker_id == "none" else self.policy_broker_id})
         return out
 
     def _search_clause(self) -> Optional[dict]:
         if not self.q:
             return None
         rx = {"$regex": re.escape(self.q.strip()), "$options": "i"}
-        keys = ("fields.policy_number", "fields.insured_name", "fields.vehicle_reg_no", "fields.chassis_no", "fields.engine_no", "fields.insurer", "agent_name", "agent_code", "file_name")
+        keys = ("fields.policy_number", "fields.insured_name", "fields.vehicle_reg_no", "fields.chassis_no", "fields.engine_no", "fields.insurer", "agent_name", "agent_code", "file_name", "fields.intermediary_name", "policy_broker_name", "policy_broker_code")
         return {"$or": [{k: rx} for k in keys]}
 
     def _date_clause(self) -> Optional[dict]:
@@ -386,6 +391,7 @@ async def _run_ocr_job(policy_id: str, storage_path: str, mime: str, original: O
         filled = sum(1 for v in fields.values() if v is not None)
         update.update(status="extracted", fields=fields, confidence=confidence, ocr_error=None, updated_at=now_utc())
         entry = history(None, "OCR extracted", f"{filled} fields captured")
+        update.update(await match_policy_broker(fields.get("intermediary_name")))  # Broker Master link / verify flag
         current = await db.policies.find_one({"id": policy_id}, {"_id": 0, "broker_id": 1})
         if current and not current.get("broker_id"):  # no broker chosen → match the name printed on the policy
             b = await match_broker(fields.get("intermediary_name"))
@@ -1047,7 +1053,7 @@ async def usage(user: User = Depends(require_roles("admin"))):
 # ---------- MIS export ----------
 # Column order from the business "MIS order.xlsx": policy details, payment block, then review/audit columns
 MIS_COLUMNS = [
-    ("Partner Name", "agent_name"), ("Broker /Partner/POS Name", "f.intermediary_name"), ("Insurer", "f.insurer"), ("LOB", "f.lob"),
+    ("Partner Name", "agent_name"), ("Broker /Partner/POS Name", "x.policy_broker"), ("Insurer", "f.insurer"), ("LOB", "f.lob"),
     ("Risk Start Date", "f.start_date"), ("Customer Name", "f.insured_name"), ("Policy No", "f.policy_number"),
     ("Registration No", "f.vehicle_reg_no"), ("Year of Mfg", "f.mfg_year"), ("Product", "f.product_name"), ("Policy Type", "x.policy_type"), ("Business Type", "f.business_type"),
     ("Make", "f.make"), ("Model", "f.model"), ("IDV /Sum Insured", "x.idv_si"), ("OD Premium (incl. Add-ons)", "f.od_premium"),
@@ -1095,7 +1101,8 @@ def _extras(doc: dict, fields: dict) -> dict:
             "broker_mode": effective_broker_mode(doc.get("broker_payment_mode"), None if bp else doc.get("payment_mode")) if has_broker else None,
             "broker_paid": b_paid if has_broker else None,
             "broker_outstanding": round(max(gross - b_paid, 0), 2) if has_broker and gross is not None else None,
-            "broker_pay_details": details(bp), "partial_label": partial_label(doc)}
+            "broker_pay_details": details(bp), "partial_label": partial_label(doc),
+            "policy_broker": doc.get("policy_broker_name") or fields.get("intermediary_name")}  # canonical Broker Master name when linked
 
 
 def _cell(doc: dict, fields: dict, key: str, extras: dict):
