@@ -14,7 +14,7 @@ export function HoldNotice() {
   return (
     <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3" data-testid="hold-notice" role="status">
       <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-amber-200">
-        <PauseCircle className="size-4" /> Commission rates stopped
+        <PauseCircle className="size-4" /> Rates on hold
       </div>
       <ul className="space-y-1 text-sm">
         {holds.map((h) => (
@@ -22,14 +22,14 @@ export function HoldNotice() {
             <b className="text-foreground">{h.insurer ?? "All companies"}</b>
             <span className="text-muted-foreground">· {h.product}</span>
             <span className={cn("text-xs", h.upcoming ? "text-sky-300" : "text-amber-300")}>
-              {h.upcoming ? `stops from ${nice(h.hold_from)}` : `stopped from ${nice(h.hold_from)}`}
+              {h.upcoming ? `hidden from ${nice(h.hold_from)}` : `hidden since ${nice(h.hold_from)}`}
               {h.released_on ? ` · resumes ${nice(h.released_on)}` : ""}
             </span>
             {h.reason && <span className="text-xs text-muted-foreground">— {h.reason}</span>}
           </li>
         ))}
       </ul>
-      <p className="mt-1.5 text-[11px] text-muted-foreground">No commission is paid on these policies with risk start in the stopped period. Policies before that date are paid as usual.</p>
+      <p className="mt-1.5 text-[11px] text-muted-foreground">These rates are hidden from your rate card for now. Your uploads, policies, statements and payments carry on as usual.</p>
     </div>
   );
 }

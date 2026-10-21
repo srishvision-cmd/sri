@@ -1,5 +1,5 @@
-"""Commission holds: stop agent commission (and hide the rates from agents) for a company / product from a date,
-e.g. when the insurer terminates its grid. Policies with risk start before the hold date are paid as normal."""
+"""Commission holds: hide a company / product's rates from the partners' rate card from a date (e.g. when the insurer
+terminates its grid). A hold never changes payouts, uploads, MIS, statements or payments."""
 from datetime import date
 from typing import List
 

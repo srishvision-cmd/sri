@@ -139,7 +139,7 @@ class CommissionResult(BaseModel):
     payable_rule_id: Optional[str] = None
     payable_rule_name: Optional[str] = None
     payable_rate: Optional[str] = None  # agent's commission %, e.g. "OD 15% + TP 2%"
-    held: bool = False  # agent commission on hold for this company/product (payable 0)
+    held: bool = False  # legacy — holds no longer change payouts (they only hide rates on the partner rate card)
     hold_reason: Optional[str] = None
     declined: bool = False  # insurer declines this RTO for the product → receivable and payable 0, flagged for review
     declined_reason: Optional[str] = None

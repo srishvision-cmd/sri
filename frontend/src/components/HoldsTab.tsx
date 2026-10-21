@@ -24,7 +24,7 @@ function status(h: CommissionHold, today: string): [string, string] {
   return ["On hold" + ends, "bg-amber-500/15 text-amber-300"];
 }
 
-/** Hold agent commission for a company / product from a date (insurer terminated its grid). Rates disappear from agents' rate card. */
+/** Hold = hide a company / product's rates from the partners' rate card from a date. Payouts are not affected. */
 export function HoldsTab() {
   const qc = useQueryClient();
   const masters = useCommissionMasters();
@@ -53,7 +53,7 @@ export function HoldsTab() {
   });
   const release = useMutation({
     mutationFn: ({ id, on }: { id: string; on: string }) => apiPost<CommissionHold>(`/commission/holds/${id}/release`, { released_on: on || null } satisfies HoldReleaseIn),
-    onSuccess: (h) => { invalidate(); toast.success(`Hold released — policies from ${h.released_on} get commission again`); },
+    onSuccess: (h) => { invalidate(); toast.success(`Hold released — rates show on the rate card again from ${h.released_on}`); },
     onError: (err) => toast.error(errorMessage(err)),
   });
   const remove = useMutation({
@@ -66,9 +66,8 @@ export function HoldsTab() {
   return (
     <div className="space-y-5" data-testid="holds-tab">
       <p className="text-sm text-muted-foreground">
-        When a company stops its grid, put it on hold from that date. Policies with risk start <b className="text-foreground">before</b> the hold date are paid as normal;
-        policies on/after it get <b className="text-foreground">no partner payout</b> until you release the hold, and the held rates are hidden from the partners' rate card from the hold date.
-        You can save a hold in advance (e.g. today for 15 Oct).
+        A hold only <b className="text-foreground">hides the held rates from the partners' own rate card</b> from the hold date until you release it.
+        Nothing else changes — uploads, MIS, payouts, statements and payments keep working as normal. You can save a hold in advance (e.g. today for 15 Oct).
       </p>
 
       <div className="grid gap-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 md:grid-cols-3" data-testid="hold-form">
@@ -161,7 +160,7 @@ export function HoldsTab() {
                         </>
                       )}
                       <Button size="icon-sm" variant="ghost" aria-label="Delete hold" data-testid={`hold-delete-${h.id}`}
-                        onClick={() => window.confirm("Delete this hold completely? Policies in its period will get commission again.") && remove.mutate(h.id)}>
+                        onClick={() => window.confirm("Delete this hold completely? Its rates show on the partners' rate card again.") && remove.mutate(h.id)}>
                         <Trash2 className="size-3.5" />
                       </Button>
                     </div>

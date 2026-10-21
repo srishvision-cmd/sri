@@ -277,18 +277,6 @@ def _set_payable(res: CommissionResult, rec: Optional[dict], payables: List[dict
         res.payable = limit
 
 
-def _apply_hold(res: CommissionResult, holds: List[dict], ctx: dict, agent: Optional[dict], ptype: Optional[str]) -> None:
-    """Company stopped its grid: no agent commission for policies starting in the hold period."""
-    if not res.payable:
-        return
-    on = (ctx["start"] or today_iso())[:10]
-    brokers = [ctx["broker_id"]] if ctx.get("broker_id") else []
-    hold = next((h for h in holds if hold_on(h, on) and hold_covers(h, ctx["insurer"], ptype, ctx["product"], agent, brokers)), None)
-    if hold:
-        res.held, res.hold_reason, res.payable = True, hold.get("reason"), 0.0
-        res.note = f"Partner Payout on hold from {hold['hold_from']}" + (f" — {hold['reason']}" if hold.get("reason") else "")
-
-
 def _declined_rto(d: dict, ctx: dict) -> Optional[str]:
     rto = _norm_rto(ctx["rto"])
     return f"RTO {rto[:4]}" if rto and any(rto.startswith(c) for c in d["rtos"]) else None
@@ -359,14 +347,14 @@ def _apply_declined(res: CommissionResult, declined: List[dict], ctx: dict, ptyp
 
 
 def compute(doc: dict, rules: List[dict], agent: Optional[dict], holds: List[dict] = (), declined: List[dict] = ()) -> CommissionResult:
-    """Receivable (best matching receivable rule) → payable → hold → declined RTO → margin, for one policy."""
+    """Receivable (best matching receivable rule) → payable → declined RTO → margin, for one policy."""
     ctx = policy_context(doc, agent)
     rec = best_rule([r for r in rules if r["kind"] == "receivable"], ctx)
     res = CommissionResult()
     _set_receivable(res, rec, ctx)
     ptype = product_type_of([ctx["product"]] if ctx["product"] else []) or (product_type_of(rec.get("products") or []) if rec else None)
     _set_payable(res, rec, [r for r in rules if r["kind"] == "payable"], ctx, agent, ptype)
-    _apply_hold(res, holds, ctx, agent, ptype)
+    # commission holds only hide rates on the partner rate card (routers/commission.py) — payouts are not touched
     _apply_declined(res, declined, ctx, ptype)
     if res.receivable is not None or res.payable is not None:
         res.margin = round((res.receivable or 0) - (res.payable or 0), 2)
