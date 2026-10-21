@@ -86,6 +86,11 @@ async def apply_mappings(body: BrokerMapApplyIn, _: User = Depends(admin_only)):
         texts = [t for t in it.texts if broker_key(t) == it.key]  # only spellings that really are this group
         if not texts:
             raise HTTPException(status_code=400, detail=f"No spelling matches group {it.key}")
+        if it.action == "flag":  # uncertain: no link, just the "verify" flag on the unlinked policies
+            r = await db.policies.update_many({**LIVE, "policy_broker_id": None, "fields.intermediary_name": {"$in": texts}},
+                                              {"$set": {"policy_broker_review": True, "policy_broker_note": (it.note or "Uncertain broker match — review in Broker Master")[:300]}})
+            res.flagged += r.modified_count
+            continue
         if it.action == "create":
             name = " ".join((it.name or canonical(texts)).split())
             if len(name) < 2:

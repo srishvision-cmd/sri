@@ -18,11 +18,11 @@ const STATUS: Record<BrokerMapProposal["status"], [string, string]> = {
   new: ["New broker", "bg-sky-500/15 text-sky-300"],
   uncertain: ["Uncertain — your call", "bg-amber-500/15 text-amber-300"],
 };
-// uncertain groups are never applied unless the admin picks an action
+// uncertain groups are never linked automatically — by default their policies are only flagged "verify"
 const defaultChoice = (p: BrokerMapProposal): Choice =>
   p.status === "match" ? { action: "link", broker_id: p.broker_id ?? "", name: "" }
     : p.status === "new" ? { action: "create", broker_id: "", name: p.suggested_name }
-      : { action: "skip", broker_id: "", name: p.suggested_name };
+      : { action: "flag", broker_id: "", name: p.suggested_name };
 
 /** Broker Master: canonical broker / POS names printed on policies (BRK codes) + review & apply proposed policy mappings. */
 export function BrokerMaster() {
@@ -38,7 +38,8 @@ export function BrokerMaster() {
   const set = (p: BrokerMapProposal, c: Partial<Choice>) => { setConfirmed(false); setChoice((s) => ({ ...s, [p.key]: { ...pick(p), ...c } })); };
   const items: BrokerMapItem[] = proposals.map((p) => {
     const c = pick(p);
-    return { key: p.key, texts: p.texts.map((t) => t.text), action: c.action, broker_id: c.action === "link" ? c.broker_id || null : null, name: c.action === "create" ? c.name : null };
+    return { key: p.key, texts: p.texts.map((t) => t.text), action: c.action, broker_id: c.action === "link" ? c.broker_id || null : null, name: c.action === "create" ? c.name : null,
+      note: c.action === "flag" ? `Looks like ${p.candidates.map((x) => `${x.code ? `${x.code} ` : ""}${x.name} (${x.reason})`).join("; ") || "another broker"}` : null };
   });
   const active = items.filter((i) => i.action !== "skip");
   const invalid = active.some((i) => (i.action === "link" && !i.broker_id) || (i.action === "create" && (i.name ?? "").trim().length < 2));
@@ -48,7 +49,7 @@ export function BrokerMaster() {
     mutationFn: () => apiPost<BrokerMapResult>("/policy-brokers/review/apply", { items: active } satisfies BrokerMapApplyIn),
     onSuccess: (r) => {
       refresh(); setChoice({}); setConfirmed(false);
-      toast.success(`${r.created} broker${r.created === 1 ? "" : "s"} created · ${r.policies_linked} policies linked · printed names left unchanged`);
+      toast.success(`${r.created} broker${r.created === 1 ? "" : "s"} created · ${r.policies_linked} policies linked · ${r.flagged} flagged to verify · printed names left unchanged`);
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -110,7 +111,7 @@ export function BrokerMaster() {
               const c = pick(p);
               const [label, tone] = STATUS[p.status];
               return (
-                <div key={p.key} data-testid={`broker-review-${i}`} className={cn("space-y-2 rounded-lg border p-3", p.status === "uncertain" ? "border-amber-500/40" : "border-border", c.action === "skip" && "opacity-70")}>
+                <div key={p.key} data-testid={`broker-review-${i}`} className={cn("space-y-2 rounded-lg border p-3", p.status === "uncertain" ? "border-amber-500/40" : "border-border", (c.action === "skip" || c.action === "flag") && "opacity-80")}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", tone)} data-testid={`broker-review-status-${i}`}>{label}</span>
                     {p.branch && <span className="rounded bg-muted px-1.5 text-[11px] text-muted-foreground">Branch: {p.branch}</span>}
@@ -126,7 +127,7 @@ export function BrokerMaster() {
                   )}
                   <div className="flex flex-wrap items-center gap-2">
                     <SimpleSelect value={c.action} onChange={(v) => set(p, { action: (v || "skip") as Choice["action"] })} placeholder="Action" testId={`broker-review-action-${i}`} className="w-52"
-                      options={[{ value: "create", label: "Create new broker" }, ...(masterOptions.length ? [{ value: "link", label: "Link to existing broker" }] : []), { value: "skip", label: "Leave unlinked for now" }]} />
+                      options={[{ value: "create", label: "Create new broker" }, ...(masterOptions.length ? [{ value: "link", label: "Link to existing broker" }] : []), { value: "flag", label: "Flag policies for my review" }, { value: "skip", label: "Leave unlinked for now" }]} />
                     {c.action === "create" && (
                       <Input value={c.name} onChange={(e) => set(p, { name: e.target.value })} className="h-9 max-w-md" placeholder="Canonical name" data-testid={`broker-review-name-${i}`} />
                     )}
@@ -142,7 +143,7 @@ export function BrokerMaster() {
           {active.length > 0 && (
             <label className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
               <Checkbox checked={confirmed} onCheckedChange={(v) => setConfirmed(!!v)} data-testid="broker-review-confirm" className="mt-0.5" />
-              I have reviewed the list — apply {active.length} mapping{active.length === 1 ? "" : "s"} ({items.length - active.length} left unlinked). Printed names on policies are not changed.
+              I have reviewed the list — link / create {active.filter((i) => i.action !== "flag").length}, flag {active.filter((i) => i.action === "flag").length} uncertain group{active.filter((i) => i.action === "flag").length === 1 ? "" : "s"} for review ({items.length - active.length} left as is). Printed names on policies are not changed.
             </label>
           )}
           <DialogFooter>

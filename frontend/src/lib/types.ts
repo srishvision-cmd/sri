@@ -1564,9 +1564,10 @@ export interface BrokerMapProposal {
 export interface BrokerMapItem {
   key: string;
   texts: string[];
-  action: "link" | "create" | "skip";
+  action: "link" | "create" | "flag" | "skip"; // flag = leave unlinked, mark policies "verify"
   broker_id?: string | null;
   name?: string | null;
+  note?: string | null;
 }
 
 export interface BrokerMapApplyIn {
@@ -1577,5 +1578,6 @@ export interface BrokerMapResult {
   created: number;
   linked_groups: number;
   policies_linked: number;
+  flagged: number;
   skipped: number;
 }

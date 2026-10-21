@@ -49,9 +49,10 @@ class BrokerMapProposal(BaseModel):
 class BrokerMapItem(BaseModel):
     key: str
     texts: List[str] = Field(min_length=1)
-    action: Literal["link", "create", "skip"]
+    action: Literal["link", "create", "flag", "skip"]  # flag = leave unlinked but mark the policies "verify"
     broker_id: Optional[str] = None  # link
     name: Optional[str] = None  # create: canonical name
+    note: Optional[str] = None  # flag: why it needs review (shown on the policy)
 
 
 class BrokerMapApplyIn(BaseModel):
@@ -62,4 +63,5 @@ class BrokerMapResult(BaseModel):
     created: int
     linked_groups: int
     policies_linked: int
+    flagged: int = 0  # policies marked "verify" (uncertain groups)
     skipped: int
