@@ -1581,3 +1581,17 @@ export interface BrokerMapResult {
   flagged: number;
   skipped: number;
 }
+
+export interface RematchRow {
+  text: string; // as printed (unchanged)
+  cleaned: string; // compared after stripping PVT LTD, - HO, _16 …
+  count: number;
+  broker_id: string;
+  code: string;
+  name: string;
+  via: string; // master name / alias matched
+}
+
+export interface RematchApplyIn {
+  texts: string[];
+}

@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pymongo import ReturnDocument
 
 from lib.auth import current_user, require_roles
-from lib.broker_match import broker_key, canonical, masters, next_code, similar, split_branch
+from lib.broker_match import broker_key, canonical, clean_broker_name, masters, next_code, similar, split_branch
 from lib.db import db
 from models.common import now_utc
 from models.policy_broker import (BrokerMapApplyIn, BrokerMapCandidate, BrokerMapProposal, BrokerMapResult, BrokerMapText,
-                                  PolicyBroker, PolicyBrokerIn)
+                                  PolicyBroker, PolicyBrokerIn, RematchApplyIn, RematchRow)
 from models.user import User
 
 router = APIRouter()
@@ -112,4 +112,47 @@ async def apply_mappings(body: BrokerMapApplyIn, _: User = Depends(admin_only)):
              "$unset": {"policy_broker_note": ""}})
         res.linked_groups += 1
         res.policies_linked += r.modified_count
+    return res
+
+
+async def _rematch_rows() -> list[RematchRow]:
+    """Unlinked printed names (incl. ones flagged "verify") whose cleaned form equals a master name / alias."""
+    lookup: dict[str, tuple[dict, str]] = {}
+    for m in await masters():
+        for n in [m["name"], *m.get("aliases", [])]:
+            lookup.setdefault(broker_key(n), (m, n))
+    rows = await db.policies.aggregate([
+        {"$match": {**LIVE, "policy_broker_id": None, "fields.intermediary_name": {"$nin": [None, ""]}}},
+        {"$group": {"_id": "$fields.intermediary_name", "n": {"$sum": 1}}},
+    ]).to_list(5000)
+    out = []
+    for r in rows:
+        hit = lookup.get(broker_key(r["_id"]))
+        if hit:
+            m, via = hit
+            out.append(RematchRow(text=r["_id"], cleaned=clean_broker_name(r["_id"]), count=r["n"], broker_id=m["id"], code=m["code"], name=m["name"], via=via))
+    return sorted(out, key=lambda x: (x.code, -x.count))
+
+
+@router.get("/policy-brokers/rematch/preview", response_model=List[RematchRow])
+async def rematch_preview(_: User = Depends(admin_only)):
+    return await _rematch_rows()
+
+
+@router.post("/policy-brokers/rematch/apply", response_model=BrokerMapResult)
+async def rematch_apply(body: RematchApplyIn, _: User = Depends(admin_only)):
+    """Link the confirmed printed names to the master they match (recomputed here; only unlinked policies, link fields only)."""
+    res = BrokerMapResult(created=0, linked_groups=0, policies_linked=0, skipped=0)
+    wanted = set(body.texts)
+    for row in await _rematch_rows():
+        if row.text not in wanted:
+            continue
+        await db.policy_brokers.update_one({"id": row.broker_id}, {"$addToSet": {"aliases": row.text}})
+        r = await db.policies.update_many(
+            {**LIVE, "policy_broker_id": None, "fields.intermediary_name": row.text},
+            {"$set": {"policy_broker_id": row.broker_id, "policy_broker_code": row.code, "policy_broker_name": row.name, "policy_broker_review": False},
+             "$unset": {"policy_broker_note": ""}})
+        res.linked_groups += 1
+        res.policies_linked += r.modified_count
+    res.skipped = len(wanted) - res.linked_groups
     return res

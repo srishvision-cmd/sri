@@ -65,3 +65,18 @@ class BrokerMapResult(BaseModel):
     policies_linked: int
     flagged: int = 0  # policies marked "verify" (uncertain groups)
     skipped: int
+
+
+class RematchRow(BaseModel):
+    """Unlinked printed name that now equals a Broker Master name / alias after cleaning."""
+    text: str  # as printed (unchanged)
+    cleaned: str  # what is compared
+    count: int
+    broker_id: str
+    code: str
+    name: str
+    via: str  # the master name / alias it matched
+
+
+class RematchApplyIn(BaseModel):
+    texts: List[str] = Field(min_length=1)  # printed names the admin confirmed in the preview

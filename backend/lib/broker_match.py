@@ -1,8 +1,9 @@
 """Broker Master matching: printed broker / POS names → one canonical record (BRK0001 …).
 
-Exact = equal after normalising case, punctuation, spacing and common abbreviations (Pvt ↔ Private, Ltd ↔ Limited, Co ↔
-Company, & ↔ and). Branch suffixes ("- HO", "Head Office", "Branch …") are part of the identity, so a head office stays a
-separate record. Anything only *similar* is never linked automatically — it is flagged for the admin.
+Exact = equal after cleaning: legal suffixes (PVT LTD, PRIVATE LIMITED, P LTD, LTD, LIMITED), "- HO" / "HO", branch codes
+(_16, _3163) and trailing punctuation are stripped, then case / spacing / common abbreviations are normalised and
+Broking / Brokers / Broker (+ "Services") count as one word. Anything only *similar* is never linked automatically —
+it is flagged for the admin.
 """
 import re
 from difflib import SequenceMatcher
@@ -27,6 +28,22 @@ def split_branch(name: Optional[str]) -> tuple[str, Optional[str]]:
     return s[: m.start()], tag
 
 
+_BRANCH_CODE = re.compile(r"_\s*\d+")
+_SUFFIX = re.compile(r"(?:[\s.,\-–()]+|^)(?:private\s+limited|pvt\.?\s*ltd\.?|p\.?\s*ltd\.?|ltd\.?|limited|pvt\.?|private|h\.?\s*o\.?)[\s.,\-–()]*$", re.I)
+_SAME = {"broking": "broker", "brokers": "broker", "broker": "broker", "brokerage": "broker"}
+_DROP = {"services", "service"}
+
+
+def clean_broker_name(name: Optional[str]) -> str:
+    """'ICM INSURANCE BROKERS PVT LTD_16' → 'ICM INSURANCE BROKERS' (suffixes, HO, branch codes, trailing punctuation off)."""
+    s = _BRANCH_CODE.sub(" ", " ".join((name or "").split()))
+    s = re.sub(r"\s*[-–]\s*h\.?\s*o\.?(?=[\s.,)]|$)", " ", s, flags=re.I)  # "- HO" anywhere
+    prev = None
+    while prev != s:  # suffixes can stack: "… PVT LTD - HO"
+        prev, s = s, _SUFFIX.sub("", s).rstrip(" .,-–()_")
+    return s.strip()
+
+
 def _words(core: str) -> list[str]:
     raw = re.sub(r"[^a-z0-9&]+", " ", core.lower().replace("&", " & ")).split()
     out: list[str] = []
@@ -36,10 +53,9 @@ def _words(core: str) -> list[str]:
 
 
 def broker_key(name: Optional[str]) -> str:
-    """Normalised identity; '' for empty. Branch kept: 'icm insurance brokers private limited#HO'."""
-    core, branch = split_branch(name)
-    w = _words(core)
-    return (" ".join(w) + (f"#{branch}" if branch else "")) if w else ""
+    """Normalised identity used for exact matching; '' for empty. 'ICM INSURANCE BROKERS PVT LTD_16' → 'icm insurance broker'."""
+    w = [_SAME.get(x, x) for x in _words(clean_broker_name(name)) if x not in _DROP]
+    return " ".join(w)
 
 
 def similar(a: str, b: str) -> Optional[str]:

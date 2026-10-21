@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SimpleSelect } from "@/components/SimpleSelect";
+import { BrokerRematch } from "@/components/BrokerRematch";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -70,7 +71,7 @@ export function BrokerMaster() {
           <DialogHeader>
             <DialogTitle className="font-heading">Broker Master — brokers / POS printed on policies</DialogTitle>
             <DialogDescription>
-              One Broker ID and canonical name per broker. Names are compared ignoring case, spacing and Pvt Ltd ↔ Private Limited; branches such as "- HO" stay separate.
+              One Broker ID and canonical name per broker. Names are compared after removing PVT LTD / PRIVATE LIMITED / P LTD / LTD / LIMITED, "- HO" / HO, branch codes (_16) and trailing punctuation, ignoring case and spacing; Broking / Brokers count as the same word.
               Applying only links policies to a Broker ID — the name printed on each policy, the commission broker and all history stay unchanged.
             </DialogDescription>
           </DialogHeader>
@@ -102,6 +103,8 @@ export function BrokerMaster() {
               ))}
             </div>
           </section>
+
+          {open && <BrokerRematch />}
 
           <section className="space-y-2" data-testid="broker-review">
             <h3 className="text-sm font-semibold">Review proposed mappings ({proposals.length} unlinked name group{proposals.length === 1 ? "" : "s"})</h3>
