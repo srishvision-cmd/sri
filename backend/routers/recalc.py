@@ -1,4 +1,5 @@
 """Admin-only commission recalculation with preview + audit trail, and the missing-payables dashboard alert."""
+import asyncio
 import uuid
 from typing import Optional
 
@@ -7,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from lib.auth import require_roles
 from lib.db import db
 from lib.snapshot import blocked_reason, fresh_values, resnapshot, values_of
-from lib.commission import commissions_for
+from lib.commission import _overlap_text, commissions_for
 from models.recalc import CommissionAudit, MissingPayableAgent, MissingPayables, RecalcApplyIn, RecalcPreview, RecalcPreviewIn, RecalcResult, RecalcRow
 from models.user import User
 from routers.commission import _today
@@ -106,21 +107,34 @@ async def missing_payables(_: User = Depends(admin_only)):
     pays = [r for r in await _current("payable") if r.get("active", True) and (not r.get("valid_to") or r["valid_to"] >= today)]
     agents = await db.users.find({"role": "agent", "active": {"$ne": False}}, {"_id": 0}).sort("username", 1).to_list(5000)
     groups = {g["name"]: g for g in await db.agent_groups.find({}, {"_id": 0}).to_list(500)}
-    covered = {r["id"] for r in recs}
     out = MissingPayables(rule_count=len(recs), since=min(a["created_at"] for a in alerts))
-    for a in agents:
-        g = groups.get(a.get("agent_group")) if a.get("agent_group") else None
-        names = []
-        for rec in recs:
-            if payable_source(rec, a["id"], a.get("agent_group"), g, pays, today)[0] == "missing":
-                names.append(rec["name"])
-                covered.discard(rec["id"])
-        if names:
-            out.agents.append(MissingPayableAgent(agent_id=a["id"], agent_label=agent_label(a), missing_count=len(names), receivables=names))
+    # agents x watched receivables x payable rules is pure CPU: worker thread, so it never freezes the server for other users
+    rows, missing = await asyncio.to_thread(_missing_by_agent, agents, groups, recs, pays, today)
+    for a, names in rows:
+        out.agents.append(MissingPayableAgent(agent_id=a["id"], agent_label=agent_label(a), missing_count=len(names), receivables=names))
+    covered = {r["id"] for r in recs} - missing
     if covered:  # every agent has a payable now → stop watching these rules
         await db.payable_alerts.update_many({"rule_id": {"$in": list(covered)}}, {"$set": {"dismissed": True, "resolved": True}})
     out.rule_count = len(recs) - len(covered)
     return out
+
+
+def _missing_by_agent(agents: list, groups: dict, recs: list, pays: list, today: str) -> tuple[list, set]:
+    """[(agent, receivable names with no payable for them)] + ids of receivables that some agent is still missing."""
+    rows, missing = [], set()
+    # a payable applies to a receivable only when their insurers overlap (first check in overlaps(); an exact-signature
+    # payable has the same insurer), so filter once per receivable, in order, instead of rescanning every payable per agent
+    cands = {r["id"]: [p for p in pays if _overlap_text(p.get("insurer"), r.get("insurer"))] for r in recs}
+    for a in agents:
+        g = groups.get(a.get("agent_group")) if a.get("agent_group") else None
+        names = []
+        for rec in recs:
+            if payable_source(rec, a["id"], a.get("agent_group"), g, cands[rec["id"]], today)[0] == "missing":
+                names.append(rec["name"])
+                missing.add(rec["id"])
+        if names:
+            rows.append((a, names))
+    return rows, missing
 
 
 @router.post("/commission/missing-payables/dismiss", response_model=MissingPayables)

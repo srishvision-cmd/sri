@@ -99,7 +99,7 @@ function PremiumChart({ title, data, testId, lowBelow, unit = "business share" }
 export default function Dashboard() {
   const me = useOutletContext<User>();
   const stats = useQuery({ queryKey: ["stats"], queryFn: () => apiGet<Stats>("/stats") });
-  const recent = useQuery({ queryKey: ["policies", ""], queryFn: () => apiGet<Policy[]>("/policies") });
+  const recent = useQuery({ queryKey: ["policies", "dashboard-recent"], queryFn: () => apiGet<Policy[]>("/policies?limit=6") });
   const myRates = useQuery({ queryKey: ["my-rates", ""], queryFn: () => apiGet<AgentRateCard>("/commission/my-rates"), enabled: me.role === "agent" });
   const s = stats.isError ? undefined : stats.data;
   const pending = s ? s.extracted + s.flagged + s.failed : 0;

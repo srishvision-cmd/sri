@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { ReassignAgent } from "@/components/ReassignAgent";
 import { BulkBroker } from "@/components/BulkBroker";
@@ -184,7 +184,7 @@ export default function Policies() {
   // admin: policies still without a broker (commission can't be worked out until one is set)
   const unassigned = useQuery({
     queryKey: ["policies", "broker_id=none"],
-    queryFn: () => apiGet<Policy[]>("/policies?broker_id=none"),
+    queryFn: () => apiGet<Policy[]>("/policies?broker_id=none&with_commission=false"),
     enabled: me.role === "admin",
   });
   const unassignedCount = unassigned.data?.length ?? 0;
@@ -212,10 +212,25 @@ export default function Policies() {
   const meta = useMeta();
   const agents = useAgentOptions(me.role !== "agent");
 
+  const qc = useQueryClient();
   const policies = useQuery({
     queryKey: ["policies", qs],
     queryFn: () => apiGet<Policy[]>(`/policies${qs ? `?${qs}` : ""}`),
-    refetchInterval: (q) => (q.state.data?.some((p) => p.status === "processing" || p.status === "uploaded") ? 3000 : false),
+  });
+  // While uploads are being read, poll only their status (light) and reload the list once one finishes,
+  // instead of reloading the whole list (with commission for every policy) every 3 s.
+  const reading = (s: Policy["status"]) => s === "processing" || s === "uploaded";
+  const pendingIds = (policies.data ?? []).filter((p) => reading(p.status)).map((p) => p.id).slice(0, 100);
+  useQuery({
+    queryKey: ["policy-statuses", pendingIds.join(",")],
+    queryFn: async () => {
+      const st = await apiGet<{ id: string; status: Policy["status"] }[]>(`/policies/statuses?ids=${pendingIds.join(",")}`);
+      const still = new Set(st.filter((s) => reading(s.status)).map((s) => s.id));
+      if (pendingIds.some((id) => !still.has(id))) await qc.invalidateQueries({ queryKey: ["policies"] });
+      return st;
+    },
+    enabled: pendingIds.length > 0,
+    refetchInterval: 3000,
   });
   const rows = policies.isError ? [] : policies.data ?? [];
   const total = rows.reduce((sum, p) => sum + (p.fields.gross_premium ?? 0), 0);

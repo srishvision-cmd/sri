@@ -91,7 +91,7 @@ ALLOWED = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png",
 EXT_TO_MIME = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 _tasks: set = set()
 # OCR jobs run concurrently on worker threads; cap them so a big batch can't exhaust the pod
-OCR_CONCURRENCY = int(os.environ.get("OCR_CONCURRENCY") or 8)
+OCR_CONCURRENCY = int(os.environ.get("OCR_CONCURRENCY") or 3)  # Launch pod is 0.5 CPU / 2Gi: keep parallel OCR low so big batches leave room for page requests
 _ocr_slots = asyncio.Semaphore(OCR_CONCURRENCY)
 PENDING_OCR = ("uploaded", "processing")  # stored file waiting for / inside OCR — not reviewable yet
 OCR_MAX_ATTEMPTS = 3  # a file that crashes OCR this many times is marked failed (Retry re-queues it)
@@ -627,12 +627,24 @@ async def _compress_later(policy_id: str, owner_id: str, path: str, data: bytes,
 
 @router.get("/policies", response_model=List[Policy])
 async def list_policies(
-    filters: PolicyFilters = Depends(), outstanding_only: bool = False, user: User = Depends(current_user)
+    filters: PolicyFilters = Depends(), outstanding_only: bool = False, user: User = Depends(current_user),
+    limit: Optional[int] = Query(None, ge=1, le=1000),  # newest N only (dashboard card)
+    with_commission: bool = True,  # False when only the rows / count are needed (no commission work)
 ):
-    docs = await db.policies.find(filters.query(user), {"_id": 0, "history": 0}).sort("created_at", -1).to_list(1000)
-    comm = await commissions_for(docs) if user.role == "admin" else {}
+    docs = await db.policies.find(filters.query(user), {"_id": 0, "history": 0}).sort("created_at", -1).to_list(limit or 1000)
+    comm = await commissions_for(docs) if user.role == "admin" and with_commission else {}
     policies = [Policy(**d, commission=comm.get(d["id"])) for d in docs]
     return [p for p in policies if (p.outstanding or 0) > 0] if outstanding_only else policies
+
+
+@router.get("/policies/statuses")
+async def policy_statuses(ids: str = "", user: User = Depends(current_user)) -> List[dict]:
+    """Light poll while uploads are being read: id + status of the given policies (comma separated, max 200)."""
+    wanted = [i for i in ids.split(",") if i][:200]
+    if not wanted:
+        return []
+    q = {"$and": [{"id": {"$in": wanted}}, NOT_DELETED, scope_filter(user)]}
+    return await db.policies.find(q, {"_id": 0, "id": 1, "status": 1}).to_list(len(wanted))
 
 
 @router.get("/policies/{id}", response_model=Policy)

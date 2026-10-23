@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 import os
 import logging
+import time
 from pathlib import Path
 
 
@@ -39,6 +40,7 @@ from lib.migrations import run_migrations
 from lib import payable_dedup
 from lib.storage import init_storage
 from lib.live_reset import ensure_bootstrap_admin
+from lib import stall_watch
 
 
 async def _warm_up() -> None:
@@ -89,7 +91,9 @@ async def lifespan(app: FastAPI):
     app.state.dedup_task = asyncio.create_task(payable_dedup.setup())  # unique index + keys for payable rules
     app.state.recover_task = asyncio.create_task(_recover())
     app.state.ocr_worker = asyncio.create_task(policies_router.ocr_worker())  # durable OCR queue (policy records)
+    app.state.stall_watch = asyncio.create_task(stall_watch.run())  # logs event-loop lag, CPU throttling and memory
     yield
+    app.state.stall_watch.cancel()
     app.state.ocr_worker.cancel()
     client.close()
 
@@ -101,7 +105,11 @@ app = FastAPI(lifespan=lifespan, title="General Insurance MIS")
 async def sliding_session(request, call_next):
     from lib.auth import renew_session
 
+    t0 = time.monotonic()
     response = await call_next(request)
+    took = time.monotonic() - t0
+    if took >= stall_watch.SLOW_REQUEST_S and request.url.path != "/health":
+        logging.getLogger("stall_watch").warning("SLOW REQUEST %s %s -> %s in %.1fs", request.method, request.url.path, response.status_code, took)
     renew_session(request, response)
     return response
 

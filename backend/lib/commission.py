@@ -1,5 +1,6 @@
 """Commission grid matching: pick the most specific active rule, compute ₹ amounts, enforce payable ≤ receivable."""
 
+import asyncio
 import re
 from typing import List, Optional
 
@@ -168,8 +169,11 @@ CUSTOM_INSURERS: dict[str, list[str]] = {}  # admin-added companies → keywords
 
 async def refresh_custom_insurers() -> None:
     docs = await db.insurers.find({}, {"_id": 0, "name": 1, "keywords": 1}).to_list(500)
-    CUSTOM_INSURERS.clear()
-    CUSTOM_INSURERS.update({d["name"]: d.get("keywords") or [] for d in docs})
+    fresh = {d["name"]: d.get("keywords") or [] for d in docs}
+    # updated in place and never left empty: commission maths reads this from worker threads (commissions_for)
+    for name in [n for n in CUSTOM_INSURERS if n not in fresh]:
+        CUSTOM_INSURERS.pop(name, None)
+    CUSTOM_INSURERS.update(fresh)
 
 
 def insurer_matches(rule_insurer: str, policy_insurer) -> bool:
@@ -476,9 +480,34 @@ async def commissions_for(docs: List[dict], lock: bool = True) -> dict:
         return {}
     holds = await load_holds()
     declined = await db.declined_rtos.find({}, {"_id": 0}).to_list(1000)
-    out, writes, now = {}, [], now_utc().isoformat()
+    # pure CPU (every policy x its rules) on a worker thread, so a long list never freezes the server for other users
+    out, writes = await asyncio.to_thread(_commissions, docs, rules, agents, holds, declined, lock, now_utc().isoformat())
+    if writes:
+        await db.policies.bulk_write([UpdateOne({"id": pid}, {"$set": sets}) for pid, sets in writes], ordered=False)
+    return out
+
+
+def rules_for_policy(rules: List[dict]):
+    """Per policy, only the rules that can match it. Insurer and product are hard checks in match_score, so a rule failing
+    either is never chosen: leaving it out changes no result, it only skips work (an AI-read grid holds thousands of rules)."""
+    cache: dict = {}
+
+    def pick(ctx: dict) -> List[dict]:
+        key = (ctx["insurer"], ctx["product"])
+        if key not in cache:
+            cache[key] = [r for r in rules if (not r.get("insurer") or insurer_matches(r["insurer"], ctx["insurer"]))
+                          and (not r.get("products") or ctx["product"] in r["products"])]
+        return cache[key]
+    return pick
+
+
+def _commissions(docs: List[dict], rules: List[dict], agents: dict, holds: List[dict], declined: List[dict], lock: bool,
+                 now: str) -> tuple[dict, list]:
+    pick = rules_for_policy(rules)
+    out, writes = {}, []
     for d in docs:
-        res = compute(d, rules, agents.get(d.get("agent_id")), holds, declined) if rules else CommissionResult()
+        agent = agents.get(d.get("agent_id"))
+        res = compute(d, pick(policy_context(d, agent)), agent, holds, declined) if rules else CommissionResult()
         held_lock = d.get("commission_lock") or {}
         new: dict = {}
         if lock and d.get("status") in SNAPSHOT_STATUSES and not d.get("is_deleted"):
@@ -490,14 +519,12 @@ async def commissions_for(docs: List[dict], lock: bool = True) -> dict:
         if new:
             sets = {f"commission_lock.{k}": v for k, v in new.items()}
             sets["commission_lock.locked_at"] = held_lock.get("locked_at") or now
-            writes.append(UpdateOne({"id": d["id"]}, {"$set": sets}))
+            writes.append((d["id"], sets))
             held_lock = {**held_lock, **new, "locked_at": sets["commission_lock.locked_at"]}
         # a declined RTO / make / model / CC / GVW always wins — even over a snapshot frozen before the entry was added
         # (the frozen snapshot is kept untouched and comes back if the declined entry is removed)
         out[d["id"]] = res if res.declined else apply_lock(res, held_lock)
-    if writes:
-        await db.policies.bulk_write(writes, ordered=False)
-    return out
+    return out, writes
 
 
 # ---------- grid validation: payable must not exceed overlapping receivable ----------

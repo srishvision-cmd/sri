@@ -1,21 +1,23 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate, useOutletContext } from "react-router-dom";
 import AppShell from "@/components/AppShell";
 import Login from "@/pages/Login";
-import Dashboard from "@/pages/Dashboard";
-import Upload from "@/pages/Upload";
-import Policies from "@/pages/Policies";
-import PolicyDetail from "@/pages/PolicyDetail";
-import Users from "@/pages/Users";
-import Outstanding from "@/pages/Outstanding";
-import UsagePage from "@/pages/Usage";
-import Commission from "@/pages/Commission";
-import Statements from "@/pages/Statements";
-import Recon from "@/pages/Recon";
-import Portals from "@/pages/Portals";
-import MyRates from "@/pages/MyRates";
-import OnSpot from "@/pages/OnSpot";
 import type { ReactNode } from "react";
 import type { User } from "@/lib/types";
+
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const Upload = lazy(() => import("@/pages/Upload"));
+const Policies = lazy(() => import("@/pages/Policies"));
+const PolicyDetail = lazy(() => import("@/pages/PolicyDetail"));
+const Users = lazy(() => import("@/pages/Users"));
+const Outstanding = lazy(() => import("@/pages/Outstanding"));
+const UsagePage = lazy(() => import("@/pages/Usage"));
+const Commission = lazy(() => import("@/pages/Commission"));
+const Statements = lazy(() => import("@/pages/Statements"));
+const Recon = lazy(() => import("@/pages/Recon"));
+const Portals = lazy(() => import("@/pages/Portals"));
+const MyRates = lazy(() => import("@/pages/MyRates"));
+const OnSpot = lazy(() => import("@/pages/OnSpot"));
 
 function NotBackoffice({ children }: { children: ReactNode }) {
   const me = useOutletContext<User>();
@@ -27,25 +29,29 @@ function AdminOnly({ children }: { children: ReactNode }) {
   return me.role === "admin" ? <>{children}</> : <Navigate to="/" replace />;
 }
 
+function Page({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading…</div>}>{children}</Suspense>;
+}
+
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route element={<AppShell />}>
-        <Route path="/" element={<Dashboard />} />
-        <Route path="/upload" element={<Upload />} />
-        <Route path="/policies" element={<Policies />} />
-        <Route path="/policies/:id" element={<PolicyDetail />} />
-        <Route path="/outstanding" element={<Outstanding />} />
-        <Route path="/users" element={<AdminOnly><Users /></AdminOnly>} />
-        <Route path="/usage" element={<AdminOnly><UsagePage /></AdminOnly>} />
-        <Route path="/portals" element={<Portals />} />
-        <Route path="/recon" element={<AdminOnly><Recon /></AdminOnly>} />
-        <Route path="/onspot" element={<AdminOnly><OnSpot /></AdminOnly>} />
-        <Route path="/statements" element={<NotBackoffice><Statements /></NotBackoffice>} />
-        <Route path="/commission" element={<AdminOnly><Commission /></AdminOnly>} />
-        <Route path="/my-rates" element={<NotBackoffice><MyRates /></NotBackoffice>} />
+        <Route path="/" element={<Page><Dashboard /></Page>} />
+        <Route path="/upload" element={<Page><Upload /></Page>} />
+        <Route path="/policies" element={<Page><Policies /></Page>} />
+        <Route path="/policies/:id" element={<Page><PolicyDetail /></Page>} />
+        <Route path="/outstanding" element={<Page><Outstanding /></Page>} />
+        <Route path="/users" element={<AdminOnly><Page><Users /></Page></AdminOnly>} />
+        <Route path="/usage" element={<AdminOnly><Page><UsagePage /></Page></AdminOnly>} />
+        <Route path="/portals" element={<Page><Portals /></Page>} />
+        <Route path="/recon" element={<AdminOnly><Page><Recon /></Page></AdminOnly>} />
+        <Route path="/onspot" element={<AdminOnly><Page><OnSpot /></Page></AdminOnly>} />
+        <Route path="/statements" element={<NotBackoffice><Page><Statements /></Page></NotBackoffice>} />
+        <Route path="/commission" element={<AdminOnly><Page><Commission /></Page></AdminOnly>} />
+        <Route path="/my-rates" element={<NotBackoffice><Page><MyRates /></Page></NotBackoffice>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
