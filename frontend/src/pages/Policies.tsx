@@ -72,6 +72,7 @@ const MIS_COLUMNS: MisColumn[] = [
   { id: "mfg-year", label: "Year of mfg", mono: true, render: (p) => txt(p.fields.mfg_year) },
   { id: "product", label: "Product", render: (p) => productCell(p) },
   { id: "make", label: "Make", render: (p) => txt(p.fields.make) },
+  { id: "tw-segment", label: "Two Wheeler segment", render: (p) => txt(p.fields.tw_segment) },
   { id: "model", label: "Model", render: (p) => txt(p.fields.model) },
   { id: "idv", label: "IDV / Sum insured", align: "right", render: (p) => money(p.fields.lob === "Motor" ? p.fields.idv ?? p.fields.sum_insured : p.fields.sum_insured) },
   { id: "od-premium", label: "OD prem. (incl. add-ons)", align: "right", render: (p) => money(p.fields.od_premium) },
@@ -138,7 +139,7 @@ const MIS_COLUMNS: MisColumn[] = [
 
 // admin only — computed from the commission grid
 // Columns shown in the registry table (everyone) and extra admin-only ones; all others are export-only
-const TABLE_COLUMNS = ["agent", "insurer", "lob", "risk-start", "customer", "policy-no", "reg-no", "product", "od-premium", "net-premium", "payment-mode", "document", "product-category"];
+const TABLE_COLUMNS = ["agent", "insurer", "lob", "risk-start", "customer", "policy-no", "reg-no", "product", "od-premium", "net-premium", "payment-mode", "document", "product-category", "tw-segment"];
 const ADMIN_TABLE_COLUMNS = ["intermediary", "comm-receivable", "comm-payable", "comm-paid"];
 
 const COMMISSION_COLUMNS: MisColumn[] = [

@@ -11,7 +11,7 @@ from models.user import User
 
 MAX_EXAMPLES, MAX_CORRECTIONS = 12, 40
 # fields whose AI-vs-approved differences are worth teaching (rates are file-specific, so they are not "corrections")
-LEARN_FIELDS = ("ptype", "products", "vehicle_ages", "makes", "model", "fuel_types", "business_types", "rtos",
+LEARN_FIELDS = ("ptype", "products", "vehicle_ages", "makes", "model", "fuel_types", "tw_segments", "business_types", "rtos",
                 "gvw_min", "gvw_max", "cc_min", "cc_max", "seating_min", "seating_max", "ncb", "cover", "insurer")
 RATE_FIELDS = ("od_percent", "tp_percent", "net_percent", "odtp_percent", "flat_amount")
 

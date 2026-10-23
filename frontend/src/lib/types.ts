@@ -94,6 +94,7 @@ export interface PolicyFields {
   model: string | null;
   mfg_year: string | null;
   fuel_type: string | null;
+  tw_segment: string | null; // Two Wheeler only
   cc: number | null;
   seating_capacity: number | null;
   gvw: number | null;
@@ -422,6 +423,7 @@ export interface CommissionRuleIn {
   cc_max: number | null;
   vehicle_ages: string[];
   fuel_types: string[];
+  tw_segments: string[]; // Two Wheeler segment; empty = all
   business_types: string[];
   seating_min: number | null;
   seating_max: number | null;
@@ -490,6 +492,7 @@ export interface CommissionMasters {
   cv_fuel_types: string[];
   rto_zones: RtoZone[];
   fuel_by_type: Record<string, string[]>;
+  tw_segments: string[];
   business_types: string[];
   models: Record<string, string[]>;
 }
@@ -926,6 +929,7 @@ export interface AgentRate {
   cc_max: number | null;
   vehicle_ages: string[];
   fuel_types: string[];
+  tw_segments: string[]; // Two Wheeler segment; empty = all
   business_types: string[];
   seating_min: number | null;
   seating_max: number | null;
@@ -1176,6 +1180,7 @@ export interface AiGridRow {
   rtos: string | null;
   vehicle_ages: string | null;
   fuel_types: string | null;
+  tw_segments: string | null;
   business_types: string | null;
   ncb: string | null;
   cover: string | null;

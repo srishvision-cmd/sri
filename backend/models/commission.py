@@ -84,6 +84,7 @@ class CommissionRuleIn(BaseModel):
     cc_max: Optional[float] = None
     vehicle_ages: List[str] = []  # AGE_BANDS
     fuel_types: List[str] = []  # Petrol / Diesel / CNG …
+    tw_segments: List[str] = []  # Two Wheeler segment (Motorcycle / Scooter / Moped / Moped/Motorcycle); empty = all
     business_types: List[str] = []  # New / Renewal / Rollover / Used (empty = all)
     seating_min: Optional[float] = None
     seating_max: Optional[float] = None
@@ -201,6 +202,7 @@ class AgentRate(BaseModel):
     cc_max: Optional[float] = None
     vehicle_ages: List[str] = []
     fuel_types: List[str] = []
+    tw_segments: List[str] = []
     business_types: List[str] = []
     seating_min: Optional[float] = None
     seating_max: Optional[float] = None
@@ -490,6 +492,7 @@ class AiGridRow(BaseModel):
     rtos: Optional[str] = None
     vehicle_ages: Optional[str] = None
     fuel_types: Optional[str] = None
+    tw_segments: Optional[str] = None  # Two Wheeler segment(s), comma separated
     business_types: Optional[str] = None
     ncb: Optional[str] = None
     cover: Optional[str] = None

@@ -68,6 +68,7 @@ class PolicyFields(BaseModel):
     model: Optional[str] = None
     mfg_year: Optional[str] = None
     fuel_type: Optional[str] = None  # Petrol / Diesel / CNG / LPG / Electric / Hybrid
+    tw_segment: Optional[str] = None  # Two Wheeler only: Motorcycle / Scooter / Moped / Moped/Motorcycle
     cc: Optional[float] = None
     seating_capacity: Optional[float] = None
     gvw: Optional[float] = None  # gross vehicle weight, kg

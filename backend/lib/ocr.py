@@ -10,6 +10,7 @@ from emergentintegrations.llm.chat import FileContentWithMimeType, LlmChat, User
 OCR_TIMEOUT_S = 60  # a normal extraction takes ~10-20s; Gemini calls occasionally hang
 OCR_ATTEMPTS = 2
 
+from models.masters import norm_tw_segment
 from models.policy import DERIVED_FIELDS, LOBS, NUMERIC_FIELDS, PolicyFields, derive_fields
 
 MODEL_PROVIDER = "gemini"
@@ -49,6 +50,7 @@ Rules:
 - registration_date = vehicle date of registration (YYYY-MM-DD), mfg_year = 4-digit year of manufacture.
 - make = manufacturer only (e.g. "Hyundai"); model = model + variant (e.g. "i20 Asta 1.2").
 - fuel_type (motor) = one of Petrol, Diesel, CNG, LPG, Electric, Hybrid (as printed, e.g. "Petrol+CNG" → CNG).
+- tw_segment (Two Wheeler ONLY, else null) = one of Motorcycle, Scooter, Moped, Moped/Motorcycle from the printed vehicle sub-class / body type / segment (e.g. "Motor Cycle" → Motorcycle, "Scooter" / gearless → Scooter, "Moped" → Moped, "Moped/Motorcycle" as printed). null when not printed.
 - tp_end_date = Third Party / liability cover expiry (YYYY-MM-DD) when it differs from end_date (bundled 1+3 / 1+5 long-term policies).
 - cc = cubic capacity / engine displacement; seating_capacity = number of seats incl. driver; gvw = gross vehicle weight in kg (commercial vehicles).
 - od_premium = total Own Damage premium INCLUDING all add-on cover premiums (zero dep, RSA, engine protect, consumables, etc.) net of NCB/discounts.
@@ -133,6 +135,8 @@ async def _extract(file_path: str, mime: str, session_id: str) -> tuple[dict, di
     data = _parse_json(text)
     raw = data.get("fields") if isinstance(data.get("fields"), dict) else data
     fields = PolicyFields(**derive_fields({k: _coerce(k, raw.get(k)) for k in _FIELD_KEYS}))
+    is_tw = fields.vehicle_class == "Two Wheeler" or (fields.product_category or "").startswith("Two Wheeler")
+    fields.tw_segment = norm_tw_segment(fields.tw_segment) if is_tw else None  # segment only for Two Wheelers
     if fields.lob and fields.lob not in LOBS:
         fields.lob = "Other"
     conf_raw = data.get("confidence") or {}

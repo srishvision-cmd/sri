@@ -1068,7 +1068,7 @@ MIS_COLUMNS = [
     ("Partner Name", "agent_name"), ("Broker /Partner/POS Name", "x.policy_broker"), ("Insurer", "f.insurer"), ("LOB", "f.lob"),
     ("Risk Start Date", "f.start_date"), ("Customer Name", "f.insured_name"), ("Policy No", "f.policy_number"),
     ("Registration No", "f.vehicle_reg_no"), ("Year of Mfg", "f.mfg_year"), ("Product", "f.product_name"), ("Policy Type", "x.policy_type"), ("Business Type", "f.business_type"),
-    ("Make", "f.make"), ("Model", "f.model"), ("IDV /Sum Insured", "x.idv_si"), ("OD Premium (incl. Add-ons)", "f.od_premium"),
+    ("Make", "f.make"), ("Model", "f.model"), ("Two Wheeler Segment", "f.tw_segment"), ("IDV /Sum Insured", "x.idv_si"), ("OD Premium (incl. Add-ons)", "f.od_premium"),
     ("Add-on Premium", "f.addon_premium"), ("TP Premium (Liability)", "f.tp_premium"), ("NCB %", "f.ncb_percent"), ("Net Premium", "f.net_premium"), ("GST", "f.gst"), ("Total Premium", "f.gross_premium"),
     ("GVW (kg)", "f.gvw"), ("CC", "f.cc"), ("Seating Capacity", "f.seating_capacity"),
     ("Year of Mfg", "f.mfg_year"), ("RTO", "f.rto"), ("Vehicle Age (Yrs)", "f.vehicle_age_years"), ("Vehicle Age Band", "f.vehicle_age_bucket"),

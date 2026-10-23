@@ -189,7 +189,7 @@ def _same_cell(r: dict, want: dict) -> bool:
             and all(eq(k) for k in ("broker_ids", "products", "vehicle_ages", "rtos"))
             and all(num(k) for k in ("gvw_min", "gvw_max")) and (r.get("agent_group") or None) == want.get("agent_group")
             and (r.get("agent_id") or None) == want.get("agent_id")
-            and not any(r.get(k) for k in ("makes", "fuel_types", "business_types", "model", "cc_min", "cc_max", "seating_min", "seating_max"))
+            and not any(r.get(k) for k in ("makes", "fuel_types", "tw_segments", "business_types", "model", "cc_min", "cc_max", "seating_min", "seating_max"))
             and (r.get("ncb") or "any") == "any" and (r.get("cover") or "any") == "any")
 
 

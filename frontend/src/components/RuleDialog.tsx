@@ -38,7 +38,7 @@ export function pctSummary(r: CommissionRuleIn): string {
 
 const BLANK = (kind: RuleKind): CommissionRuleIn => ({
   kind, name: "", active: true, insurer: null, broker_ids: [], agent_group: null, agent_id: null, products: [], rtos: [], ncb: "any", cover: "any",
-  vehicle_ages: [], fuel_types: [], business_types: [], gvw_min: null, gvw_max: null, cc_min: null, cc_max: null, seating_min: null, seating_max: null, makes: [], model: null,
+  vehicle_ages: [], fuel_types: [], tw_segments: [], business_types: [], gvw_min: null, gvw_max: null, cc_min: null, cc_max: null, seating_min: null, seating_max: null, makes: [], model: null,
   valid_from: null, valid_to: null, od_percent: null, tp_percent: null, net_percent: null, odtp_percent: null, flat_amount: null,
   terms: null, terms_all_agents: false,
 });
@@ -298,6 +298,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
       products: t && t !== "PCV" ? [...(types[t] ?? [])] : [],
       makes: [], model: null, cc_min: null, cc_max: null, seating_min: null, seating_max: null, gvw_min: null, gvw_max: null,
       fuel_types: [],
+      tw_segments: [],
       ...(showsFor(t).age === false ? { vehicle_ages: [] } : {}),
       ...(showsFor(t).rto === false ? { rtos: [] } : {}),
     }));
@@ -465,6 +466,11 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
             <ChipGroup label="Fuel type" testId="rule-fuel"
               options={fuelOptions}
               value={r.fuel_types} onChange={(v) => set("fuel_types", v)} />
+          )}
+          {show.segment && (
+            <ChipGroup label="Two Wheeler segment (none = all segments)" testId="rule-tw-segment"
+              options={masters.data?.tw_segments ?? ["Motorcycle", "Scooter", "Moped", "Moped/Motorcycle"]}
+              value={r.tw_segments ?? []} onChange={(v) => set("tw_segments", v)} />
           )}
           {show.rto && <div className="sm:col-span-3"><RtoPicker value={r.rtos} onChange={(v) => set("rtos", v)} insurer={r.insurer} ptype={ptype} products={r.products} /></div>}
         </div>

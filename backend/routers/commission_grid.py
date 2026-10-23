@@ -25,7 +25,7 @@ from models.commission import (
     AiGridApplyIn, AiGridRead,
     COMPONENTS, BulkPayableIn, BulkPayableResult, BulkPayableRow, CommissionRule, CommissionRuleIn, CommissionSettings, CompareRates, ComparePayable, CompareRow, GridRowError, GridRowPreview, GridUploadResult,
 )
-from models.masters import FUEL_BY_TYPE, FUEL_TYPES, MAKES, PRODUCT_TYPES, RTO_STATES, RTO_ZONES
+from models.masters import FUEL_BY_TYPE, FUEL_TYPES, MAKES, PRODUCT_TYPES, RTO_STATES, RTO_ZONES, TW_SEGMENTS, norm_tw_segment
 from models.policy import AGE_BANDS, BUSINESS_TYPES
 from models.user import User
 from routers.commission import _clean, _signature, _today, apply_rule_update, commission_masters, insert_rule
@@ -39,7 +39,7 @@ COLS: list[tuple[str, str]] = [
     ("Brokers (comma separated, blank = all)", "broker"), ("Partner Group (payable)", "agent_group"), ("Partner (payable) — Code · Name, pick from list", "agent_code"),
     ("Product Type", "ptype"), ("Products (comma separated, blank = all of type)", "products"), ("Makes (comma separated)", "makes"),
     ("Model", "model"), ("RTOs (comma separated e.g. TN19,TN20 or TN)", "rtos"), ("Vehicle Age Bands (comma separated)", "vehicle_ages"),
-    ("Fuel Types (comma separated)", "fuel_types"), ("Business Type (New, Renewal, Rollover, Used — blank = all)", "business_types"), ("NCB", "ncb"), ("Package / SATP", "cover"),
+    ("Fuel Types (comma separated)", "fuel_types"), ("Two Wheeler Segment (Motorcycle, Scooter, Moped, Moped/Motorcycle — blank = all)", "tw_segments"), ("Business Type (New, Renewal, Rollover, Used — blank = all)", "business_types"), ("NCB", "ncb"), ("Package / SATP", "cover"),
     ("GVW From (kg)", "gvw_min"), ("GVW To (kg)", "gvw_max"), ("CC From", "cc_min"), ("CC To", "cc_max"),
     ("Seating From", "seating_min"), ("Seating To", "seating_max"),
     ("OD %", "od_percent"), ("TP %", "tp_percent"), ("Net %", "net_percent"), ("OD+TP %", "odtp_percent"), ("Flat Amount", "flat_amount"),
@@ -51,19 +51,19 @@ COVER_OUT = {"any": "Any", "package": "Package", "satp": "SATP"}
 ALL_PRODUCTS = [p for items in PRODUCT_TYPES.values() for p in items]
 # product sheets: which product-specific columns each sheet shows (all other columns are shared)
 _DIMS = {"gvw_min", "gvw_max", "cc_min", "cc_max", "seating_min", "seating_max"}
-_SHEET_EXTRA = {"Private Car": {"cc_min", "cc_max"}, "Two Wheeler": {"cc_min", "cc_max"}, "PCV": {"seating_min", "seating_max", "cover"},
+_SHEET_EXTRA = {"Private Car": {"cc_min", "cc_max"}, "Two Wheeler": {"cc_min", "cc_max", "tw_segments"}, "PCV": {"seating_min", "seating_max", "cover"},
                 "GCV": {"gvw_min", "gvw_max", "cover"}, "Misc D": {"cover"}}
-_NON_MOTOR_DROP = {"makes", "model", "rtos", "vehicle_ages", "fuel_types", "ncb", "cover", *_DIMS}
+_NON_MOTOR_DROP = {"makes", "model", "rtos", "vehicle_ages", "fuel_types", "tw_segments", "ncb", "cover", *_DIMS}
 ALL_SHEET = "All products"  # rules covering several product types (full column set incl. Product Type)
 SKIP_SHEETS = {"Lists", "Instructions"}
-MULTI = {"broker", "products", "makes", "rtos", "vehicle_ages", "fuel_types", "business_types"}  # comma-separated, dropdown is a helper
+MULTI = {"broker", "products", "makes", "rtos", "vehicle_ages", "fuel_types", "tw_segments", "business_types"}  # comma-separated, dropdown is a helper
 
 
 def sheet_cols(sheet: str) -> list[tuple[str, str]]:
     if sheet not in PRODUCT_TYPES:
         return COLS
     motor = sheet in _SHEET_EXTRA
-    keep = lambda k: k != "ptype" and (k not in _DIMS and k != "cover" or k in _SHEET_EXTRA.get(sheet, set())) and (motor or k not in _NON_MOTOR_DROP)  # noqa: E731
+    keep = lambda k: k != "ptype" and (k not in _DIMS and k not in ("cover", "tw_segments") or k in _SHEET_EXTRA.get(sheet, set())) and (motor or k not in _NON_MOTOR_DROP)  # noqa: E731
     return [(h, k) for h, k in COLS if keep(k)]
 
 
@@ -176,7 +176,7 @@ def _rule_row(r: dict, bname: dict, acode: dict, cols: list[tuple[str, str]] = C
         "agent_group": r.get("agent_group"), "agent_code": acode.get(r.get("agent_id") or ""), "ptype": ptype,
         "products": "" if ptype and set(products) == set(PRODUCT_TYPES[ptype]) else ", ".join(products),
         "makes": ", ".join(r.get("makes") or []), "model": r.get("model"), "rtos": ", ".join(r.get("rtos") or []),
-        "vehicle_ages": ", ".join(r.get("vehicle_ages") or []), "fuel_types": ", ".join(r.get("fuel_types") or []), "business_types": ", ".join(r.get("business_types") or []),
+        "vehicle_ages": ", ".join(r.get("vehicle_ages") or []), "fuel_types": ", ".join(r.get("fuel_types") or []), "tw_segments": ", ".join(r.get("tw_segments") or []), "business_types": ", ".join(r.get("business_types") or []),
         "ncb": NCB_OUT.get(r.get("ncb") or "any"), "cover": COVER_OUT.get(r.get("cover") or "any"),
         "valid_from": r.get("valid_from"), "valid_to": r.get("valid_to"), "active": "Yes" if r.get("active", True) else "No",
         **{k: r.get(k) for k in NUMS},
@@ -203,7 +203,7 @@ async def grid_template(prefill: bool = False, kind: str = "", _: User = Depends
     columns: dict[str, list] = {
         "Type": ["Receivable", "Payable"], "Insurance Company": lk["insurers"], "Broker": [b["name"] for b in lk["brokers"]],
         "Partner Group": lk["groups"], "Partner ID": [agent_label(a) for a in lk["agents"]], "Product Type": list(PRODUCT_TYPES),
-        "Products": ALL_PRODUCTS, "Business Types": BUSINESS_TYPES, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
+        "Products": ALL_PRODUCTS, "Business Types": BUSINESS_TYPES, "Two Wheeler Segments": TW_SEGMENTS, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
         "Fuel Types": sorted({f for v in FUEL_BY_TYPE.values() for f in v}), "Makes": sorted({m for v in MAKES.values() for m in v}),
         "NCB": list(NCB_OUT.values()), "Package / SATP": list(COVER_OUT.values()), "Active": ["Yes", "No"],
         **{f"Products · {t}": v for t, v in PRODUCT_TYPES.items()}, **{f"Makes · {t}": v for t, v in MAKES.items()},
@@ -239,7 +239,7 @@ async def grid_template(prefill: bool = False, kind: str = "", _: User = Depends
             "ptype": "Product Type", "products": f"Products · {sheet}" if typed else "Products",
             "makes": f"Makes · {sheet}" if f"Makes · {sheet}" in columns else "Makes",
             "fuel_types": f"Fuel · {sheet}" if f"Fuel · {sheet}" in columns else "Fuel Types",
-            "rtos": "RTOs", "vehicle_ages": "Vehicle Age Bands", "business_types": "Business Types",
+            "rtos": "RTOs", "vehicle_ages": "Vehicle Age Bands", "business_types": "Business Types", "tw_segments": "Two Wheeler Segments",
             "ncb": "NCB", "cover": "Package / SATP", "active": "Active",
         }
         for i, (_, key) in enumerate(cols, start=1):
@@ -320,6 +320,9 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
     fuels = FUEL_BY_TYPE.get(ptype) or sorted({*FUEL_TYPES, *[f for v in FUEL_BY_TYPE.values() for f in v]})
     d["business_types"] = [_pick(b, BUSINESS_TYPES, "business type") for b in _split(raw.get("business_types"))]
     d["fuel_types"] = [_pick(f, fuels, f"fuel type for {ptype or 'this product'}") for f in _split(raw.get("fuel_types"))]
+    d["tw_segments"] = [norm_tw_segment(x) or _pick(x, TW_SEGMENTS, "Two Wheeler segment") for x in _split(raw.get("tw_segments"))]
+    if d["tw_segments"] and ptype != "Two Wheeler":
+        raise ValueError("Two Wheeler Segment only applies to Two Wheeler rules")
     ncb = s("ncb").lower()
     d["ncb"] = "with" if ncb.startswith("with ") or ncb == "with" else "without" if ncb.startswith("without") else "any"
     cover = s("cover").lower()
@@ -345,7 +348,7 @@ def _rates_text(d: dict) -> list[str]:
 
 
 COND_LABELS = {"insurer": "Company", "broker_ids": "Brokers", "agent_group": "Partner group", "agent_id": "Partner", "products": "Products", "makes": "Makes",
-               "model": "Model", "rtos": "RTOs", "vehicle_ages": "Vehicle age", "fuel_types": "Fuel", "business_types": "Business type", "ncb": "NCB", "cover": "Package/SATP",
+               "model": "Model", "rtos": "RTOs", "vehicle_ages": "Vehicle age", "fuel_types": "Fuel", "tw_segments": "Two Wheeler segment", "business_types": "Business type", "ncb": "NCB", "cover": "Package/SATP",
                "gvw_min": "GVW from", "gvw_max": "GVW to", "cc_min": "CC from", "cc_max": "CC to", "seating_min": "Seating from", "seating_max": "Seating to"}
 
 
@@ -555,6 +558,8 @@ def _conditions(r: dict) -> list[str]:
         out.append(", ".join(r["vehicle_ages"]))
     if r.get("fuel_types"):
         out.append("/".join(r["fuel_types"]))
+    if r.get("tw_segments"):
+        out.append("/".join(r["tw_segments"]))
     if r.get("business_types"):
         out.append("/".join(r["business_types"]))
     if (r.get("cover") or "any") != "any":
@@ -668,7 +673,7 @@ async def bulk_payable(body: BulkPayableIn, _: User = Depends(admin_only)):
         if not rec or all(pay.get(k) is None for k in PCT_KEYS):
             row.status, row.note = "skipped", "Receivable has only a flat amount — set this payable by hand"
         elif not body.preview:
-            keep = ("insurer", "products", "rtos", "vehicle_ages", "fuel_types", "business_types", "ncb", "cover", "broker_ids", "gvw_min", "gvw_max", "cc_min", "cc_max",
+            keep = ("insurer", "products", "rtos", "vehicle_ages", "fuel_types", "tw_segments", "business_types", "ncb", "cover", "broker_ids", "gvw_min", "gvw_max", "cc_min", "cc_max",
                     "seating_min", "seating_max", "makes", "model", "valid_from", "valid_to")
             try:
                 d = _clean(CommissionRuleIn(kind="payable", name=f"{rec['name']} · Group {group['name']}", agent_group=group["name"],

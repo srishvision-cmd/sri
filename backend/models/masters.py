@@ -3,6 +3,7 @@
 RTO codes follow the VAHAN state-code + 2-digit office pattern (e.g. TN10). Counts are the highest
 office number in use per state — unused numbers in between are harmless in a picker.
 """
+import re
 
 from pydantic import BaseModel
 
@@ -79,6 +80,23 @@ NON_DIESEL = "Other than Diesel"  # commercial vehicles (e.g. PCV 3W auto) are g
 CNG_LPG = "CNG/LPG"  # matches a policy fuel of CNG or LPG
 CV_FUEL_TYPES = ["Diesel", NON_DIESEL, CNG_LPG, "Electric"]
 TW_FUEL_TYPES = ["Petrol", "Electric"]
+TW_SEGMENTS = ["Motorcycle", "Scooter", "Moped", "Moped/Motorcycle"]  # Two Wheeler segment (rule condition + OCR)
+
+
+def norm_tw_segment(v) -> "str | None":
+    """'MOTOR CYCLE' / 'bike' → Motorcycle, 'scooty' / gearless → Scooter, 'Moped / Motorcycle' kept as one value."""
+    s = re.sub(r"[^a-z/]+", "", str(v or "").lower())
+    if not s:
+        return None
+    if "moped" in s and ("motorcycle" in s or "/" in s):
+        return "Moped/Motorcycle"
+    if "moped" in s:
+        return "Moped"
+    if "scoot" in s or "gearless" in s:
+        return "Scooter"
+    if "motorcycle" in s or "motorbike" in s or s in ("bike", "mc"):
+        return "Motorcycle"
+    return None
 FUEL_BY_TYPE: dict[str, list[str]] = {"Private Car": FUEL_TYPES, "Two Wheeler": TW_FUEL_TYPES, "PCV": CV_FUEL_TYPES, "GCV": CV_FUEL_TYPES}
 
 _CHENNAI = [f"TN{n:02d}" for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 22, 85)]
@@ -113,6 +131,7 @@ class CommissionMasters(BaseModel):
     rto_zones: list[RtoZone]
     fuel_by_type: dict[str, list[str]]
     business_types: list[str] = ["New", "Renewal", "Rollover", "Used"]
+    tw_segments: list[str] = TW_SEGMENTS
     models: dict[str, list[str]] = {}  # make → models added by admin
 
 

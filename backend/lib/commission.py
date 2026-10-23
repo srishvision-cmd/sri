@@ -8,7 +8,7 @@ from lib.dates import today_iso
 from models.common import now_utc
 from lib.db import db
 from models.commission import COMPONENTS, CommissionResult, RuleMiss
-from models.masters import CNG_LPG, INSURER_KEYWORDS, NON_DIESEL, masters
+from models.masters import CNG_LPG, INSURER_KEYWORDS, NON_DIESEL, masters, norm_tw_segment
 from models.policy import age_band, derive_fields
 
 PCT = ("od_percent", "tp_percent", "net_percent", "odtp_percent")
@@ -38,6 +38,7 @@ def policy_context(doc: dict, agent: Optional[dict] = None) -> dict:
         "seating": f.get("seating_capacity"),
         "age_band": age_band(f.get("vehicle_age_years")),
         "fuel": _fuel(f.get("fuel_type")),
+        "tw_segment": norm_tw_segment(f.get("tw_segment")),
         "business_type": f.get("business_type"),
         "make": f.get("make"),
         "model": f.get("model"),
@@ -123,6 +124,7 @@ CONDITIONS = [
      lambda r, c, _b: f"RTO is '{_norm_rto(c['rto']) or 'blank'}', rule needs {', '.join(r['rtos'])}", True),
     _list_cond("vehicle_ages", "age_band", "Vehicle age"),
     _list_cond("fuel_types", "fuel", "Fuel"),
+    _list_cond("tw_segments", "tw_segment", "Two Wheeler segment"),  # only set on Two Wheeler rules
     _list_cond("business_types", "business_type", "Business type"),
     (lambda r, c: None if _NCB(r) == "any" else ((c["ncb"] or 0) > 0) == (_NCB(r) == "with"),
      lambda r, c, _b: f"NCB is {c['ncb'] or 0}%, rule needs {'with' if _NCB(r) == 'with' else 'without'} NCB", True),
@@ -581,7 +583,7 @@ _OVERLAP_CHECKS = [
     lambda p, r: _overlap_makes(p.get("makes") or [], r.get("makes") or []),
     lambda p, r: _overlap_text(p.get("model"), r.get("model")),
     lambda p, r: not (p.get("broker_ids") and r.get("broker_ids")) or bool(set(p["broker_ids"]) & set(r["broker_ids"])),
-    *[_list_overlap(k) for k in ("vehicle_ages", "fuel_types", "business_types", "products")],
+    *[_list_overlap(k) for k in ("vehicle_ages", "fuel_types", "business_types", "products", "tw_segments")],
     lambda p, r: _overlap_rto(p.get("rtos") or [], r.get("rtos") or []),
     lambda p, r: _overlap_choice(p.get("ncb"), r.get("ncb")),
     lambda p, r: _overlap_choice(p.get("cover"), r.get("cover")),
@@ -605,7 +607,8 @@ def signature(r: dict) -> tuple:
     """All matching conditions except the agent/group ones (two rules with the same signature match the same policies)."""
     lists = tuple(tuple(sorted(r.get(k) or [])) for k in ("products", "rtos", "vehicle_ages", "fuel_types", "makes", "business_types", "broker_ids"))
     norm = lambda v: f"{float(v):g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v or "").lower()  # 500 == 500.0  # noqa: E731
-    return tuple(norm(r.get(k)) for k in _SIG_KEYS) + lists
+    seg = (tuple(sorted(r["tw_segments"])),) if r.get("tw_segments") else ()  # appended only when set → existing rule keys unchanged
+    return tuple(norm(r.get(k)) for k in _SIG_KEYS) + lists + seg
 
 
 def receivables_in_scope(payable: dict, receivables: List[dict]) -> List[dict]:

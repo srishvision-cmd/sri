@@ -446,7 +446,7 @@ def _covers(p: dict, r: dict) -> bool:
         return False
     if p.get("model") and str(p["model"]).lower() != str(r.get("model") or "").lower():
         return False
-    for k in ("products", "vehicle_ages", "fuel_types", "makes", "business_types", "broker_ids"):
+    for k in ("products", "vehicle_ages", "fuel_types", "tw_segments", "makes", "business_types", "broker_ids"):
         if p.get(k) and not (r.get(k) and set(r[k]) <= set(p[k])):
             return False
     if p.get("rtos") and not (r.get("rtos") and all(any(x.startswith(y) for y in p["rtos"]) for x in r["rtos"])):

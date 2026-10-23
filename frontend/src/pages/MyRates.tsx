@@ -37,6 +37,7 @@ function dims(zones: RtoZone[]): Dim[] {
     { key: "seat", label: "Seating capacity", hint: "Seats on the RC", value: (r) => one(slab(r.seating_min, r.seating_max, "seats")) },
     { key: "age", label: "Vehicle age", hint: "Age at policy start", value: (r) => (r.vehicle_ages.length ? r.vehicle_ages : null) },
     { key: "fuel", label: "Fuel", hint: "", value: (r) => (r.fuel_types.length ? r.fuel_types : null) },
+    { key: "segment", label: "Two Wheeler segment", hint: "", value: (r) => (r.tw_segments?.length ? r.tw_segments : null) },
     { key: "cover", label: "Package or Third party?", hint: "Package = full cover · SATP = third party only", value: (r) => (r.cover === "package" ? ["Package"] : r.cover === "satp" ? ["SATP (third party)"] : null) },
     { key: "ncb", label: "No-claim bonus (NCB)", hint: "Does the old policy have NCB?", value: (r) => (r.ncb === "with" ? ["With NCB"] : r.ncb === "without" ? ["Without NCB"] : null) },
     { key: "rto", label: "Vehicle RTO / area", hint: "Where the vehicle is registered", value: (r) => one(r.rtos.length ? rtoLabel(r.rtos, zones) : null) },
@@ -59,6 +60,7 @@ export function specialConditions(r: AgentRate, zones: RtoZone[]): string[] {
   if (r.ncb === "without") out.push("Without NCB only");
   if (r.vehicle_ages.length) out.push(`${r.vehicle_ages.join(", ")} only`);
   if (r.fuel_types.length) out.push(`${joinAnd(r.fuel_types)} only`);
+  if (r.tw_segments?.length) out.push(`${joinAnd(r.tw_segments)} only`);
   const range = (lo: number | null, hi: number | null, unit: (txt: string) => string) => {
     if (lo != null && hi != null) return unit(`${lo} to ${hi}`);
     if (lo != null) return unit(`${lo} and above`);

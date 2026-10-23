@@ -71,6 +71,7 @@ export const FIELD_GROUPS: FieldGroup[] = [
       { key: "registration_date", label: "Registration date", kind: "date" },
       { key: "mfg_year", label: "Year of manufacturing", kind: "text" },
       { key: "fuel_type", label: "Fuel type", kind: "text" },
+      { key: "tw_segment", label: "Two Wheeler segment", kind: "text" },
       { key: "make", label: "Make", kind: "text" },
       { key: "model", label: "Model", kind: "text" },
       { key: "cc", label: "CC", kind: "number" },

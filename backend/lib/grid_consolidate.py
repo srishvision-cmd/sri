@@ -8,7 +8,7 @@ from models.commission import AiGridMerge, AiGridRow
 # the only columns allowed to differ inside a collapsed group → shown as "All …" on the merged rule
 DIMS = {"RTO": ("rtos",), "CC": ("cc_min", "cc_max"), "GVW": ("gvw_min", "gvw_max")}
 ALL_LABEL = {"RTO": "All RTOs", "CC": "All CC", "GVW": "All GVW"}
-LISTS = {"products", "makes", "vehicle_ages", "fuel_types", "business_types", "rtos"}
+LISTS = {"products", "makes", "vehicle_ages", "fuel_types", "tw_segments", "business_types", "rtos"}
 RATES = ("od_percent", "tp_percent", "net_percent", "odtp_percent", "flat_amount")
 _DIM_KEYS = {k for ks in DIMS.values() for k in ks}
 # rule name is free text; review rows are never touched

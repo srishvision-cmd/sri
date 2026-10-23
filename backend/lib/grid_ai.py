@@ -22,11 +22,12 @@ def _prompt(kind: str, hints: dict) -> str:
     """Kept short on purpose — long instructions make the model think for minutes."""
     return f"""Extract every commission rate cell from this grid as JSON only:
 {{"note": "company / channel partner / period you saw", "rules": [{{"kind": "{kind.title() if kind else 'Receivable'}", "insurer": "", "broker": "", "ptype": "", "products": "",
-"rtos": "", "vehicle_ages": "", "fuel_types": "", "business_types": "", "ncb": "", "cover": "", "gvw_min": 0, "gvw_max": 0, "cc_min": 0, "cc_max": 0, "seating_min": 0, "seating_max": 0,
+"rtos": "", "vehicle_ages": "", "fuel_types": "", "tw_segments": "", "business_types": "", "ncb": "", "cover": "", "gvw_min": 0, "gvw_max": 0, "cc_min": 0, "cc_max": 0, "seating_min": 0, "seating_max": 0,
 "od_percent": 0, "tp_percent": 0, "net_percent": 0, "odtp_percent": 0, "flat_amount": 0, "valid_from": "YYYY-MM-DD", "valid_to": "YYYY-MM-DD", "needs_review": false, "review_note": ""}}]}}
 {f'Channel partner for every rule: {hints["broker"]}.' if hints.get("broker") else ""}
 Rules: one row per (slab × age × plan) combination; omit keys that are not stated; numbers without % or commas; blank or "-" = no rule; never guess.
 "on OD" → od_percent, "on TP" → tp_percent, "on Net" → net_percent, "OD+TP"/"on total" → odtp_percent, rupees → flat_amount. "above 12000 kg" → gvw_min 12001.
+tw_segments (Two Wheeler rows only) = Motorcycle, Scooter, Moped or Moped/Motorcycle when the grid splits rates by segment; else omit.
 vehicle_ages must use these labels, comma separated: {", ".join(hints["ages"])}. List EVERY label a range covers:
 "New" → New Vehicle; "Other than New upto 10 years" / "1-10 yrs" → 1-5 Years, 6-7 Years, 8-10 Years; ">10 to <=15" → 11-12 Years, 13-15 Years; ">15" → Above 15 Years.
 Manufacturing years (e.g. "2019 & older") → convert to age bands as of the grid period.
