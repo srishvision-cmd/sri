@@ -33,3 +33,23 @@ class MergeIn(BaseModel):
 class MergeResult(BaseModel):
     merged_rule_id: str
     deleted: int
+
+
+class MergeLogEntry(BaseModel):
+    """One merge, kept so an admin can see what was combined and when (originals are stored in full in the log)."""
+    id: str
+    kind: Literal["receivable", "payable"]
+    at: str
+    by: str
+    merged_rule_id: str
+    merged_name: Optional[str] = None
+    insurer: Optional[str] = None
+    products: List[str] = []
+    rate: str
+    originals: List[MergeRuleRef]
+
+
+class MergeAllResult(BaseModel):
+    merged_groups: int
+    deleted: int
+    skipped: int  # groups not safe (left as they are)

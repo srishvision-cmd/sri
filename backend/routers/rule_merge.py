@@ -14,7 +14,7 @@ from lib.db import db
 from lib.payable_dedup import payable_key
 from models.common import now_utc
 from models.policy import AGE_BANDS, BUSINESS_TYPES
-from models.rule_merge import MergeGroup, MergeIn, MergeResult, MergeRuleRef
+from models.rule_merge import MergeAllResult, MergeGroup, MergeIn, MergeLogEntry, MergeResult, MergeRuleRef
 from models.user import User
 
 router = APIRouter()
@@ -102,14 +102,11 @@ async def find_mergeable(kind: Literal["receivable", "payable"] = Query(...), _:
     return (await _groups(kind))[0]
 
 
-@router.post("/commission/rules/merge", response_model=MergeResult)
-async def merge_rules(body: MergeIn, kind: Literal["receivable", "payable"] = Query(...), _: User = Depends(admin_only)):
-    """Re-checks the group now, then replaces its rules with one All ages / All business rule (same rate)."""
-    _, by_ids = await _groups(kind)
-    hit = by_ids.get(frozenset(body.rule_ids))
+async def _do_merge(kind: str, rule_ids: list[str], user: User, by_ids: dict) -> MergeResult:
+    hit = by_ids.get(frozenset(rule_ids))
     if not hit:
         raise HTTPException(status_code=409, detail="These rules are no longer a mergeable group — refresh the list")
-    group, first, rules = hit
+    group, first, _rules = hit
     if not group.safe:
         raise HTTPException(status_code=409, detail=group.reason)
     now = datetime.now(timezone.utc)
@@ -117,12 +114,46 @@ async def merge_rules(body: MergeIn, kind: Literal["receivable", "payable"] = Qu
     merged.pop("dedup_key", None)
     if key := payable_key(merged):
         merged["dedup_key"] = key
-    originals = await db.commission_rules.find({"id": {"$in": body.rule_ids}}, {"_id": 0}).to_list(len(body.rule_ids))
-    deleted = (await db.commission_rules.delete_many({"id": {"$in": body.rule_ids}})).deleted_count
+    originals = await db.commission_rules.find({"id": {"$in": rule_ids}}, {"_id": 0}).to_list(len(rule_ids))
+    deleted = (await db.commission_rules.delete_many({"id": {"$in": rule_ids}})).deleted_count
     try:
         await db.commission_rules.insert_one({**merged})
     except Exception:
         if originals:
             await db.commission_rules.insert_many(originals)  # put everything back as it was
         raise
+    # merge history: full original rules kept for audit
+    await db.rule_merge_log.insert_one({
+        "id": str(uuid.uuid4()), "kind": kind, "at": now.isoformat(), "by": user.full_name or user.username, "merged_rule_id": merged["id"],
+        "merged_name": merged.get("name"), "insurer": merged.get("insurer"), "products": merged.get("products") or [], "rate": group.rate,
+        "originals": [r.model_dump() for r in group.rules], "original_docs": originals})
     return MergeResult(merged_rule_id=merged["id"], deleted=deleted)
+
+
+@router.post("/commission/rules/merge", response_model=MergeResult)
+async def merge_rules(body: MergeIn, kind: Literal["receivable", "payable"] = Query(...), user: User = Depends(admin_only)):
+    """Re-checks the group now, then replaces its rules with one All ages / All business rule (same rate)."""
+    return await _do_merge(kind, body.rule_ids, user, (await _groups(kind))[1])
+
+
+@router.post("/commission/rules/merge-all-safe", response_model=MergeAllResult)
+async def merge_all_safe(kind: Literal["receivable", "payable"] = Query(...), user: User = Depends(admin_only)):
+    """Merge every safe group, re-checking after each merge (one merge can change whether another is safe)."""
+    res, tried = MergeAllResult(merged_groups=0, deleted=0, skipped=0), set()
+    for _ in range(200):
+        groups, by_ids = await _groups(kind)
+        nxt = next((g for g in groups if g.safe and frozenset(r.id for r in g.rules) not in tried), None)
+        if not nxt:
+            res.skipped = sum(1 for g in groups if not g.safe)
+            break
+        ids = [r.id for r in nxt.rules]
+        tried.add(frozenset(ids))
+        r = await _do_merge(kind, ids, user, by_ids)
+        res.merged_groups += 1
+        res.deleted += r.deleted
+    return res
+
+
+@router.get("/commission/rules/merge-log", response_model=List[MergeLogEntry])
+async def merge_log(kind: Literal["receivable", "payable"] = Query(...), _: User = Depends(admin_only)):
+    return [MergeLogEntry(**d) for d in await db.rule_merge_log.find({"kind": kind}, {"_id": 0, "original_docs": 0}).sort("at", -1).to_list(200)]

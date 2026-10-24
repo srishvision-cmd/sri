@@ -1631,3 +1631,22 @@ export interface MergeResult {
   merged_rule_id: string;
   deleted: number;
 }
+
+export interface MergeLogEntry {
+  id: string;
+  kind: RuleKind;
+  at: string;
+  by: string;
+  merged_rule_id: string;
+  merged_name: string | null;
+  insurer: string | null;
+  products: string[];
+  rate: string;
+  originals: MergeRuleRef[];
+}
+
+export interface MergeAllResult {
+  merged_groups: number;
+  deleted: number;
+  skipped: number;
+}
