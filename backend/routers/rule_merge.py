@@ -159,6 +159,41 @@ async def merge_log(kind: Literal["receivable", "payable"] = Query(...), _: User
     return [MergeLogEntry(**d) for d in await db.rule_merge_log.find({"kind": kind}, {"_id": 0, "original_docs": 0}).sort("at", -1).to_list(200)]
 
 
+@router.get("/commission/rules/merge-log/excel")
+async def merge_log_excel(kind: Literal["receivable", "payable"] = Query(...), _: User = Depends(admin_only)):
+    """Merge history as an Excel file — one row per original rule that was combined."""
+    import io
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from lib.excel_safe import neutralise_formulas
+
+    entries = await db.rule_merge_log.find({"kind": kind}, {"_id": 0, "original_docs": 0}).sort("at", -1).to_list(5000)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Merge history"
+    head = ["Merged at", "Merged by", "Company", "Products", "Rate", "Merged rule", "Original rule", "Original ages", "Original business types", "Status", "Undone at", "Undone by"]
+    ws.append(head)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    j = lambda v, empty: ", ".join(v) if v else empty  # noqa: E731
+    for e in entries:
+        for o in e.get("originals") or [{}]:
+            ws.append([e.get("at"), e.get("by"), e.get("insurer") or "All companies", j(e.get("products"), "All products"), e.get("rate"),
+                       e.get("merged_name") or "Rule", o.get("name") or "Rule", j(o.get("vehicle_ages"), "All"), j(o.get("business_types"), "All"),
+                       "Undone" if e.get("undone_at") else "Merged", e.get("undone_at") or "", e.get("undone_by") or ""])
+    for i, w in enumerate([22, 18, 26, 26, 14, 30, 30, 20, 24, 10, 22, 18]):
+        ws.column_dimensions[chr(65 + i)].width = w
+    ws.freeze_panes = "A2"
+    buf = io.BytesIO()
+    neutralise_formulas(wb)
+    wb.save(buf)
+    buf.seek(0)
+    name = f"merge_history_{kind}_{now_utc().date().isoformat()}.xlsx"
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.post("/commission/rules/merge-log/{id}/undo", response_model=MergeLogEntry)
 async def undo_merge(id: str, user: User = Depends(admin_only)):
     """Put the original rules back and remove the merged rule — only while the merged rule is unchanged since the merge."""

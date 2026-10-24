@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Combine } from "lucide-react";
+import { Combine, FileDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { apiGet, apiPost } from "@/lib/api";
@@ -74,7 +74,14 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
           </div>
           {showLog && (
             <div data-testid={`${kind}-merge-history`} className="space-y-1.5 rounded-lg border border-border bg-muted/20 p-3 text-xs">
-              <div className="font-semibold text-foreground">Merge history</div>
+              <div className="flex items-center font-semibold text-foreground">
+                Merge history
+                {!!log.data?.length && (
+                  <a href={`/api/commission/rules/merge-log/excel?kind=${kind}`} className="ml-auto" data-testid={`${kind}-merge-history-excel-download`}>
+                    <Button size="sm" variant="outline" className="h-7"><FileDown className="size-3.5" /> Download Excel</Button>
+                  </a>
+                )}
+              </div>
               {log.isLoading && <p className="text-muted-foreground">Loading…</p>}
               {!log.isLoading && !log.data?.length && <p className="text-muted-foreground" data-testid={`${kind}-merge-history-empty`}>No merges yet.</p>}
               {(log.data ?? []).map((e) => (
