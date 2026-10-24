@@ -6,21 +6,22 @@ from pydantic import BaseModel, Field
 class MergeRuleRef(BaseModel):
     id: str
     name: Optional[str] = None
+    products: List[str] = []
     vehicle_ages: List[str] = []
     business_types: List[str] = []
 
 
 class MergeGroup(BaseModel):
-    """Rules equal on every condition and rate except vehicle age / business type → one rule with All ages / All business."""
+    """Rules equal on every condition and rate except vehicle age (GCV / PCV sub-products = one family) → one All-ages rule."""
     kind: Literal["receivable", "payable"]
     insurer: Optional[str] = None
-    products: List[str] = []
+    products: List[str] = []  # products of the merged rule
     scope: str  # "Broker Probus" / "Partner AGT1021" / "Group LIBERTY" / "All brokers"
     conditions: str  # other conditions in words (GVW, RTO, …)
     rate: str
     rules: List[MergeRuleRef]
-    ages_added: List[str] = []  # age bands the merged rule covers that none of the rules did
-    business_added: List[str] = []
+    merged_rule: str  # the resulting rule in words (preview)
+    also_covers: List[str] = []  # product · age combinations the merged rule covers that none of the rules did
     safe: bool
     changed_policies: int = 0  # unlocked policies whose commission would change (unsafe when > 0)
     reason: str

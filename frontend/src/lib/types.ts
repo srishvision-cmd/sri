@@ -1604,6 +1604,7 @@ export interface RematchApplyIn {
 export interface MergeRuleRef {
   id: string;
   name: string | null;
+  products: string[];
   vehicle_ages: string[];
   business_types: string[];
 }
@@ -1616,8 +1617,8 @@ export interface MergeGroup {
   conditions: string;
   rate: string;
   rules: MergeRuleRef[];
-  ages_added: string[]; // bands the merged rule newly covers
-  business_added: string[];
+  merged_rule: string; // resulting rule in words (preview)
+  also_covers: string[]; // product · age combinations the merged rule newly covers
   safe: boolean; // dry run: no policy's commission changes
   changed_policies: number;
   reason: string;

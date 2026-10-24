@@ -11,7 +11,7 @@ import type { MergeAllResult, MergeGroup, MergeIn, MergeLogEntry, MergeResult, R
 
 const list = (v: string[], all: string) => (v.length ? v.join(", ") : all);
 
-/** "Find mergeable rules": groups differing only in vehicle age / business type, merged into one rule after a dry run. */
+/** "Find mergeable rules": groups differing only in vehicle age (GCV / PCV sub-products = one family), merged into one rule after a dry run. */
 export function RuleMergeButton({ kind }: { kind: RuleKind }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -24,7 +24,7 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
     mutationFn: (g: MergeGroup) => apiPost<MergeResult>(`/commission/rules/merge?kind=${kind}`, { rule_ids: g.rules.map((r) => r.id) } satisfies MergeIn),
     onSuccess: (r) => {
       setConfirm(null);
-      toast.success(`Merged ${r.deleted} rules into one (All ages · All business types)`);
+      toast.success(`Merged ${r.deleted} rules into one (All ages)`);
       ["mergeable-rules", "commission-rules", "merge-log"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
     },
     onError: (e) => { setConfirm(null); toast.error(errorMessage(e)); groups.refetch(); },
@@ -59,7 +59,7 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
           <DialogHeader>
             <DialogTitle className="font-heading">Mergeable {kind} rules</DialogTitle>
             <DialogDescription>
-              Rules with the same company, product, {kind === "receivable" ? "broker" : "partner / group"}, GVW, every other condition and exactly the same % that differ only in vehicle age or business type.
+              Rules with the same company, product (GCV / PCV sub-products count as one), {kind === "receivable" ? "broker" : "partner / group"}, GVW, RTOs, NCB, business type, every other condition and exactly the same % that differ only in vehicle age.
               Each group was checked against every policy: a merge is offered only when no policy's commission would change.
             </DialogDescription>
           </DialogHeader>
@@ -119,10 +119,13 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
                   )}
                 </div>
                 <ul className="grid gap-x-4 text-xs text-muted-foreground sm:grid-cols-2">
-                  {g.rules.map((r) => <li key={r.id}>• {r.name ?? "Rule"} — Age: {list(r.vehicle_ages, "All")} · Business: {list(r.business_types, "All")}</li>)}
+                  {g.rules.map((r) => <li key={r.id}>• {r.name ?? "Rule"} — {list(r.products, "All products")} · Age: {list(r.vehicle_ages, "All")}</li>)}
                 </ul>
-                {(g.ages_added.length > 0 || g.business_added.length > 0) && (
-                  <p className="text-[11px] text-sky-200">All ages / All business also covers: {[...g.ages_added, ...g.business_added].join(", ")} (no current policy is affected)</p>
+                <div className="rounded border border-sky-500/30 bg-sky-500/5 px-2 py-1 text-xs" data-testid={`${kind}-merge-group-result-${i}`}>
+                  <span className="font-semibold text-sky-200">Result → </span>{g.merged_rule}
+                </div>
+                {g.also_covers.length > 0 && (
+                  <p className="text-[11px] text-sky-200" data-testid={`${kind}-merge-group-also-${i}`}>Also covers: {g.also_covers.join(", ")} (no current policy is affected)</p>
                 )}
               </div>
             ))}
@@ -134,7 +137,7 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
           <DialogHeader>
             <DialogTitle>Merge all {safe} safe groups?</DialogTitle>
             <DialogDescription>
-              Each safe group becomes one rule with All ages · All business types at the same %, and its separate rules are deleted. Every group is re-checked just before it is merged; groups that are not safe stay as they are. Every merge is recorded in the merge history.
+              Each safe group becomes one rule with All ages (business type, RTOs, NCB and every other condition unchanged) at the same %, and its separate rules are deleted. Every group is re-checked just before it is merged; groups that are not safe stay as they are. Every merge is recorded in the merge history.
             </DialogDescription>
           </DialogHeader>
           <div className="flex justify-end gap-2">
@@ -147,10 +150,17 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
         <DialogContent data-testid={`${kind}-merge-confirm-dialog`} className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Merge {confirm?.rules.length} rules?</DialogTitle>
-            <DialogDescription>
-              They are replaced by one rule — {confirm?.insurer ?? "All companies"} · {confirm?.rate} · All ages · All business types — and the {confirm?.rules.length} separate rules are deleted. Policy data and commission already saved do not change.
-            </DialogDescription>
+            <DialogDescription>These rules are deleted and replaced by the one rule below. Policy data and commission already saved do not change.</DialogDescription>
           </DialogHeader>
+          <div className="space-y-2 text-xs" data-testid={`${kind}-merge-confirm-preview`}>
+            <div className="font-semibold">Rules to be deleted</div>
+            <ul className="space-y-0.5 text-muted-foreground">
+              {confirm?.rules.map((r) => <li key={r.id}>• {r.name ?? "Rule"} — {list(r.products, "All products")} · Age: {list(r.vehicle_ages, "All")} · Business: {list(r.business_types, "All")}</li>)}
+            </ul>
+            <div className="font-semibold">Merged rule</div>
+            <p className="rounded border border-sky-500/30 bg-sky-500/5 p-2" data-testid={`${kind}-merge-confirm-result`}>{confirm?.merged_rule}</p>
+            {!!confirm?.also_covers.length && <p className="text-sky-200">Also covers: {confirm.also_covers.join(", ")}</p>}
+          </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setConfirm(null)} disabled={merge.isPending} data-testid={`${kind}-merge-cancel`}>Cancel</Button>
             <Button onClick={() => confirm && merge.mutate(confirm)} disabled={merge.isPending} data-testid={`${kind}-merge-confirm`}>{merge.isPending ? "Merging…" : "Merge into one rule"}</Button>
