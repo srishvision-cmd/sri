@@ -38,7 +38,15 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
     },
     onError: (e) => { setConfirmAll(false); toast.error(errorMessage(e)); groups.refetch(); },
   });
-  const busy = merge.isPending || mergeAll.isPending;
+  const undo = useMutation({
+    mutationFn: (id: string) => apiPost<MergeLogEntry>(`/commission/rules/merge-log/${id}/undo`, {}),
+    onSuccess: (e) => {
+      toast.success(`Merge undone — ${e.originals.length} original rules restored`);
+      ["mergeable-rules", "commission-rules", "merge-log"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const busy = merge.isPending || mergeAll.isPending || undo.isPending;
   const data = groups.data ?? [];
   const safe = data.filter((g) => g.safe).length;
   return (
@@ -70,7 +78,17 @@ export function RuleMergeButton({ kind }: { kind: RuleKind }) {
               {log.isLoading && <p className="text-muted-foreground">Loading…</p>}
               {!log.isLoading && !log.data?.length && <p className="text-muted-foreground" data-testid={`${kind}-merge-history-empty`}>No merges yet.</p>}
               {(log.data ?? []).map((e) => (
-                <div key={e.id} data-testid={`${kind}-merge-log-${e.id}`} className="rounded border border-border/60 bg-card/60 p-2">
+                <div key={e.id} data-testid={`${kind}-merge-log-${e.id}`} className={cn("rounded border border-border/60 bg-card/60 p-2", e.undone_at && "opacity-60")}>
+                  <div className="float-right ml-2">
+                    {e.undone_at ? (
+                      <span className="text-amber-300" data-testid={`${kind}-merge-log-undone-${e.id}`}>Undone {new Date(e.undone_at).toLocaleString("en-IN")} · {e.undone_by}</span>
+                    ) : (
+                      <Button size="sm" variant="outline" className="h-7" disabled={busy} data-testid={`${kind}-merge-log-undo-${e.id}`}
+                        onClick={() => window.confirm(`Undo this merge? The ${e.originals.length} original rules come back and the merged rule "${e.merged_name ?? "Rule"}" is removed.`) && undo.mutate(e.id)}>
+                        Undo
+                      </Button>
+                    )}
+                  </div>
                   <div><b>{new Date(e.at).toLocaleString("en-IN")}</b> · {e.by} · {e.insurer ?? "All companies"} · {list(e.products, "All products")} · <span className="text-sky-300">{e.rate}</span> → one rule "{e.merged_name ?? "Rule"}"</div>
                   <ul className="mt-0.5 text-muted-foreground">
                     {e.originals.map((o) => <li key={o.id}>• {o.name ?? "Rule"} — Age: {list(o.vehicle_ages, "All")} · Business: {list(o.business_types, "All")}</li>)}

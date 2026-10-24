@@ -1643,6 +1643,8 @@ export interface MergeLogEntry {
   products: string[];
   rate: string;
   originals: MergeRuleRef[];
+  undone_at: string | null; // set once undone
+  undone_by: string | null;
 }
 
 export interface MergeAllResult {

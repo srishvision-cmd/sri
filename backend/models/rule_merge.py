@@ -47,6 +47,8 @@ class MergeLogEntry(BaseModel):
     products: List[str] = []
     rate: str
     originals: List[MergeRuleRef]
+    undone_at: Optional[str] = None  # set when the merge was undone (originals restored)
+    undone_by: Optional[str] = None
 
 
 class MergeAllResult(BaseModel):

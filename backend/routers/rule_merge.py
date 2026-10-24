@@ -157,3 +157,34 @@ async def merge_all_safe(kind: Literal["receivable", "payable"] = Query(...), us
 @router.get("/commission/rules/merge-log", response_model=List[MergeLogEntry])
 async def merge_log(kind: Literal["receivable", "payable"] = Query(...), _: User = Depends(admin_only)):
     return [MergeLogEntry(**d) for d in await db.rule_merge_log.find({"kind": kind}, {"_id": 0, "original_docs": 0}).sort("at", -1).to_list(200)]
+
+
+@router.post("/commission/rules/merge-log/{id}/undo", response_model=MergeLogEntry)
+async def undo_merge(id: str, user: User = Depends(admin_only)):
+    """Put the original rules back and remove the merged rule — only while the merged rule is unchanged since the merge."""
+    e = await db.rule_merge_log.find_one({"id": id}, {"_id": 0})
+    if not e:
+        raise HTTPException(status_code=404, detail="Merge not found")
+    if e.get("undone_at"):
+        raise HTTPException(status_code=409, detail="This merge was already undone")
+    merged = await db.commission_rules.find_one({"id": e["merged_rule_id"]}, {"_id": 0})
+    if not merged:
+        raise HTTPException(status_code=409, detail="The merged rule no longer exists — nothing to undo")
+    if merged.get("superseded_by") or await db.commission_rules.find_one({"version_of": merged["id"]}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="The merged rule was edited or stopped after the merge — undo is not possible; change the rule instead")
+    originals = e.get("original_docs") or []
+    if not originals:
+        raise HTTPException(status_code=409, detail="Original rules were not stored for this merge")
+    if await db.commission_rules.find_one({"id": {"$in": [o["id"] for o in originals]}}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="An original rule already exists again — nothing to undo")
+    await db.commission_rules.delete_one({"id": merged["id"]})
+    try:
+        await db.commission_rules.insert_many(originals)
+    except Exception:
+        await db.commission_rules.delete_many({"id": {"$in": [o["id"] for o in originals]}})
+        await db.commission_rules.insert_one(merged)  # back to the merged state
+        raise HTTPException(status_code=409, detail="Could not restore the original rules (a matching rule was added since) — nothing changed")
+    stamp = {"undone_at": now_utc().isoformat(), "undone_by": user.full_name or user.username}
+    await db.rule_merge_log.update_one({"id": id}, {"$set": stamp})
+    e.pop("original_docs", None)
+    return MergeLogEntry(**{**e, **stamp})
