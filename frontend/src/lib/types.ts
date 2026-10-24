@@ -1600,3 +1600,34 @@ export interface RematchRow {
 export interface RematchApplyIn {
   texts: string[];
 }
+
+export interface MergeRuleRef {
+  id: string;
+  name: string | null;
+  vehicle_ages: string[];
+  business_types: string[];
+}
+
+export interface MergeGroup {
+  kind: RuleKind;
+  insurer: string | null;
+  products: string[];
+  scope: string;
+  conditions: string;
+  rate: string;
+  rules: MergeRuleRef[];
+  ages_added: string[]; // bands the merged rule newly covers
+  business_added: string[];
+  safe: boolean; // dry run: no policy's commission changes
+  changed_policies: number;
+  reason: string;
+}
+
+export interface MergeIn {
+  rule_ids: string[];
+}
+
+export interface MergeResult {
+  merged_rule_id: string;
+  deleted: number;
+}

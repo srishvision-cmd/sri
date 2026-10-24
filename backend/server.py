@@ -22,6 +22,7 @@ from routers import commission_grid as commission_grid_router
 from routers import margin_grid as margin_grid_router
 from routers import holds as holds_router
 from routers import policy_brokers as policy_brokers_router
+from routers import rule_merge as rule_merge_router
 from routers import declined_rtos as declined_rtos_router
 from routers import statements as statements_router
 from routers import recon as recon_router
@@ -149,6 +150,7 @@ api_router.include_router(commission_grid_router.router)
 api_router.include_router(margin_grid_router.router)
 api_router.include_router(holds_router.router)
 api_router.include_router(policy_brokers_router.router)
+api_router.include_router(rule_merge_router.router)
 api_router.include_router(declined_rtos_router.router)
 api_router.include_router(statements_router.router)
 api_router.include_router(recon_router.router)

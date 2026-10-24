@@ -21,6 +21,7 @@ import { ReopenEnded } from "@/components/ReopenEnded";
 import { CopyGroupDialog } from "@/components/CopyGroupDialog";
 import { PayableDuplicatesDialog } from "@/components/PayableDuplicatesDialog";
 import { InsurerDuplicates } from "@/components/InsurerDuplicates";
+import { RuleMergeButton } from "@/components/RuleMerge";
 import { BrokerMaster } from "@/components/BrokerMaster";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -284,6 +285,7 @@ function RulesTable({ kind }: { kind: RuleKind }) {
               <Button variant="ghost" size="sm" data-testid={`${kind}-clear-selection-button`} onClick={() => setPicked([])}>Clear</Button>
             </>
           )}
+          <RuleMergeButton kind={kind} />
           {kind === "payable" && (
             <Button variant="outline" data-testid="payable-find-duplicates-button" onClick={() => setDups(true)}>
               <SearchCheck className="size-4" /> Find duplicates
