@@ -1521,6 +1521,15 @@ export interface ProductRemapResult {
   updated: number;
 }
 
+export interface PolicyPage {
+  items: Policy[];
+  total: number; // every policy matching the filters
+  total_premium: number; // sum of gross premium over every match
+  page: number;
+  page_size: number; // 0 = All
+  pages: number;
+}
+
 export interface ExportInfo {
   total: number; // policies matching the filters
   cap: number; // rows per export file

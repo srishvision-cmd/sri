@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from models.export import ExportInfo
+from models.policy_page import PolicyPage
 from lib.broker_match import match_policy_broker
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
@@ -635,6 +636,26 @@ async def list_policies(
     comm = await commissions_for(docs) if user.role == "admin" and with_commission else {}
     policies = [Policy(**d, commission=comm.get(d["id"])) for d in docs]
     return [p for p in policies if (p.outstanding or 0) > 0] if outstanding_only else policies
+
+
+@router.get("/policies/page", response_model=PolicyPage)
+async def list_policies_page(
+    filters: PolicyFilters = Depends(), user: User = Depends(current_user),
+    page: int = Query(1, ge=1), page_size: int = 20,  # 20 / 50 / 100, 0 = All
+):
+    """Policy MIS registry: only the current page's rows (newest first); count and premium total over every match."""
+    if page_size not in (0, 20, 50, 100):
+        raise HTTPException(status_code=422, detail="page_size must be 20, 50, 100 or 0 (All)")
+    q = filters.query(user)
+    total = await db.policies.count_documents(q)
+    agg = await db.policies.aggregate([{"$match": q}, {"$group": {"_id": None, "s": {"$sum": {"$ifNull": ["$fields.gross_premium", 0]}}}}]).to_list(1)
+    pages = max(1, -(-total // page_size)) if page_size else 1
+    page = min(page, pages)
+    cur = db.policies.find(q, {"_id": 0, "history": 0}).sort([("created_at", -1), ("id", -1)])
+    docs = await (cur.skip((page - 1) * page_size).limit(page_size) if page_size else cur).to_list(None)
+    comm = await commissions_for(docs) if user.role == "admin" else {}
+    return PolicyPage(items=[Policy(**d, commission=comm.get(d["id"])) for d in docs], total=total,
+                      total_premium=round(agg[0]["s"] if agg else 0, 2), page=page, page_size=page_size, pages=pages)
 
 
 @router.get("/policies/statuses")

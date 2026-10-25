@@ -18,7 +18,7 @@ import { useAgentOptions, useBrokers, useMeta } from "@/lib/auth";
 import { EMPTY_FILTERS, filterQuery, fmtDate, fmtDateTime, GVW_NA_CLASSES, money, STATUS_LABEL } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
-import type { ExportInfo, Policy, PolicyBroker, PolicyFilterState, User } from "@/lib/types";
+import type { ExportInfo, Policy, PolicyBroker, PolicyFilterState, PolicyPage, User } from "@/lib/types";
 
 /** Canonical Broker Master name (with BRK code) when linked; the printed text otherwise — shown under it when spelled differently. */
 function PrintedBroker({ p }: { p: Policy }) {
@@ -214,14 +214,22 @@ export default function Policies() {
   const agents = useAgentOptions(me.role !== "agent");
 
   const qc = useQueryClient();
+  // server-side pages: any filter / search change (new qs) or page-size change goes back to page 1
+  const [pageSize, setPageSize] = useState(20);
+  const [pageState, setPageState] = useState({ qs, page: 1 });
+  if (pageState.qs !== qs) setPageState({ qs, page: 1 }); // filters / search changed → page 1 (also when changed back)
+  const page = pageState.qs === qs ? pageState.page : 1;
+  const goTo = (n: number) => { setPageState({ qs, page: n }); setSelected([]); };
+  const pageQs = `${qs ? `${qs}&` : ""}page=${page}&page_size=${pageSize}`;
   const policies = useQuery({
-    queryKey: ["policies", qs],
-    queryFn: () => apiGet<Policy[]>(`/policies${qs ? `?${qs}` : ""}`),
+    queryKey: ["policies", "page", pageQs],
+    queryFn: () => apiGet<PolicyPage>(`/policies/page?${pageQs}`),
+    placeholderData: (prev) => prev,
   });
   // While uploads are being read, poll only their status (light) and reload the list once one finishes,
   // instead of reloading the whole list (with commission for every policy) every 3 s.
   const reading = (s: Policy["status"]) => s === "processing" || s === "uploaded";
-  const pendingIds = (policies.data ?? []).filter((p) => reading(p.status)).map((p) => p.id).slice(0, 100);
+  const pendingIds = (policies.data?.items ?? []).filter((p) => reading(p.status)).map((p) => p.id).slice(0, 100);
   useQuery({
     queryKey: ["policy-statuses", pendingIds.join(",")],
     queryFn: async () => {
@@ -233,8 +241,15 @@ export default function Policies() {
     enabled: pendingIds.length > 0,
     refetchInterval: 3000,
   });
-  const rows = policies.isError ? [] : policies.data ?? [];
-  const total = rows.reduce((sum, p) => sum + (p.fields.gross_premium ?? 0), 0);
+  const rows = policies.isError ? [] : policies.data?.items ?? [];
+  const total = policies.isError ? 0 : policies.data?.total_premium ?? 0;
+  const count = policies.isError ? 0 : policies.data?.total ?? 0;
+  const pages = policies.data?.pages ?? 1;
+  const shownPage = policies.data?.page ?? page;
+  const first = count ? (pageSize ? (shownPage - 1) * pageSize + 1 : 1) : 0;
+  const last = pageSize ? Math.min(count, shownPage * pageSize) : count;
+  // page numbers: first, last, and two either side of the current page
+  const pageNums = Array.from({ length: pages }, (_, i) => i + 1).filter((n) => n === 1 || n === pages || Math.abs(n - shownPage) <= 2);
 
   const set = (k: keyof PolicyFilterState) => (v: string) => setFilters((f) => ({ ...f, [k]: v }));
   const exportHref = (format: "csv" | "xlsx", part = 1) => `/api/mis/export?format=${format}${qs ? `&${qs}` : ""}${part > 1 ? `&part=${part}` : ""}`;
@@ -441,7 +456,9 @@ export default function Policies() {
 
       <div className="overflow-hidden rounded-xl border border-border bg-card">
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5 text-xs text-muted-foreground">
-          <span data-testid="policies-count">{rows.length} policies</span>
+          <span data-testid="policies-count">
+            Showing {first.toLocaleString("en-IN")}–{last.toLocaleString("en-IN")} of {count.toLocaleString("en-IN")} {count === 1 ? "policy" : "policies"}
+          </span>
           <span>
             Total premium <span data-testid="policies-total-premium" className="ml-1 font-mono text-foreground tabular">{money(total)}</span>
           </span>
@@ -509,6 +526,32 @@ export default function Policies() {
             )}
           </TableBody>
         </Table>
+        <div data-testid="policies-pagination" className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-4 py-2.5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">
+            Rows per page
+            <SimpleSelect
+              value={String(pageSize)}
+              onChange={(v) => { setPageSize(Number(v)); goTo(1); }}
+              placeholder="Rows"
+              testId="policies-page-size"
+              className="w-24"
+              searchable={false}
+              options={[{ value: "20", label: "20" }, { value: "50", label: "50" }, { value: "100", label: "100" }, { value: "0", label: "All" }]}
+            />
+            {policies.isFetching && <span data-testid="policies-page-loading">Loading…</span>}
+          </div>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="sm" disabled={shownPage <= 1} onClick={() => goTo(shownPage - 1)} data-testid="policies-page-prev">Previous</Button>
+            {pageNums.map((n, i) => (
+              <span key={n} className="inline-flex items-center gap-1">
+                {i > 0 && n - pageNums[i - 1] > 1 && <span className="px-1">…</span>}
+                <Button variant={n === shownPage ? "default" : "ghost"} size="sm" className="min-w-8 px-2" onClick={() => goTo(n)}
+                  aria-current={n === shownPage ? "page" : undefined} data-testid={`policies-page-${n}`}>{n}</Button>
+              </span>
+            ))}
+            <Button variant="outline" size="sm" disabled={shownPage >= pages} onClick={() => goTo(shownPage + 1)} data-testid="policies-page-next">Next</Button>
+          </div>
+        </div>
       </div>
     </div>
   );
