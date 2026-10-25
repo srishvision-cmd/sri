@@ -23,6 +23,18 @@ class StatementLine(BaseModel):
     commission_rate: Optional[str] = None  # agent's commission %, e.g. "OD 15% + TP 2%"
 
 
+class NotIncludedLine(BaseModel):
+    """A partner policy of the period that is NOT in section A, with the reason — shown so nothing drops out silently."""
+    policy_id: str
+    policy_number: Optional[str] = None
+    reg_no: Optional[str] = None
+    insured_name: Optional[str] = None
+    insurer: Optional[str] = None
+    product: Optional[str] = None
+    payment_mode: Optional[str] = None
+    reason: str
+
+
 class OutstandingLine(BaseModel):
     policy_id: str
     policy_number: Optional[str] = None
@@ -46,6 +58,7 @@ class CommissionStatement(BaseModel):
     to_date: str
     lines: List[StatementLine] = []
     outstanding_lines: List[OutstandingLine] = []
+    not_included: List[NotIncludedLine] = []
     total_payable: float = 0.0
     total_outstanding: float = 0.0
     outstanding_deducted: float = 0.0

@@ -636,6 +636,17 @@ export interface OutstandingLine {
   deducted: number;
 }
 
+export interface NotIncludedLine {
+  policy_id: string;
+  policy_number: string | null;
+  reg_no: string | null;
+  insured_name: string | null;
+  insurer: string | null;
+  product: string | null;
+  payment_mode: string | null;
+  reason: string;
+}
+
 export interface CommissionStatement {
   id: string;
   number: string;
@@ -648,6 +659,7 @@ export interface CommissionStatement {
   to_date: string;
   lines: StatementLine[];
   outstanding_lines: OutstandingLine[];
+  not_included: NotIncludedLine[]; // partner policies of the period left out of section A, with the reason
   total_payable: number;
   total_outstanding: number;
   outstanding_deducted: number;

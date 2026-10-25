@@ -31,7 +31,7 @@ def test_pdf_has_sections_and_net_payable():
         text = "\n".join(page.get_text() for page in doc)
         assert "A." in text, text
         assert "B." in text, text
-        assert "NET PAYABLE" in text.upper(), text
+        assert any(k in text.upper() for k in ("TOTAL PAYABLE", "TOTAL RECOVERABLE", "SETTLEMENT BALANCED")), text  # summary: A − cash − partial
 
         xl_r = admin.get(f"/statements/{sid}/excel")
         assert xl_r.status_code == 200, xl_r.text

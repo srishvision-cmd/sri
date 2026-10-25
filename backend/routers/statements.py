@@ -12,7 +12,7 @@ from lib.statement_docs import statement_pdf, statement_xlsx
 from models.common import now_utc
 from routers.recon import allocate_stale_batches
 from models.policy import NET_OF_COMMISSION, OUTSTANDING_MODES, Policy
-from models.statement import (CommissionStatement, OutstandingLine, StatementAudit, StatementDecisionIn, StatementGenerateIn, StatementLine,
+from models.statement import (CommissionStatement, NotIncludedLine, OutstandingLine, StatementAudit, StatementDecisionIn, StatementGenerateIn, StatementLine,
                               StatementPaidIn, StatementRejectIn)
 from models.user import User
 from lib.history import history
@@ -95,13 +95,18 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         {"_id": 0},
     ).sort("created_at", 1).to_list(5000)
     comm = await commissions_for(docs)
-    lines = []
+    lines, skipped = [], []
     for d in docs:
         c = comm.get(d["id"])
-        if d.get("payment_mode") == NET_OF_COMMISSION:  # commission already kept by the agent on the spot
-            continue
-        if c and (c.payable or 0) > 0:
-            fl = Policy(**d).fields
+        fl = Policy(**d).fields
+        why = ("Net of commission — partner already kept the commission on the spot" if d.get("payment_mode") == NET_OF_COMMISSION
+               else None if c and (c.payable or 0) > 0
+               else (c.note if c and c.note else "Commission on hold for this partner" if c and c.held
+                     else "No payable rate matched for this partner — set / fix the payable rule, then delete & regenerate"))
+        if why:  # listed in "Not included" instead of silently dropping out; never locked to this statement
+            skipped.append(NotIncludedLine(policy_id=d["id"], policy_number=fl.policy_number, reg_no=fl.vehicle_reg_no, insured_name=fl.insured_name,
+                                           insurer=fl.insurer, product=fl.product_category, payment_mode=d.get("payment_mode"), reason=why))
+        else:
             lines.append(StatementLine(policy_id=d["id"], policy_number=fl.policy_number, reg_no=fl.vehicle_reg_no, insured_name=fl.insured_name,
                                        insurer=fl.insurer, product=fl.product_category, start_date=fl.start_date, net_premium=fl.net_premium,
                                        payable=round(c.payable, 2), rule_name=c.payable_rule_name,
@@ -126,7 +131,7 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
     seq = await db.commission_statements.count_documents({"number": {"$regex": f"^CS-{f[:7].replace('-', '')}-"}}) + 1
     s = CommissionStatement(
         number=f"CS-{f[:7].replace('-', '')}-{seq:04d}", agent_id=agent["id"], agent_name=agent["full_name"], agent_code=agent["username"].upper(),
-        branch=agent.get("branch"), period_type=body.period_type, from_date=f, to_date=t, lines=lines, outstanding_lines=outs,
+        branch=agent.get("branch"), period_type=body.period_type, from_date=f, to_date=t, lines=lines, outstanding_lines=outs, not_included=skipped,
         total_payable=total_payable, total_outstanding=total_out, outstanding_deducted=deducted,
         outstanding_balance=round(total_out - deducted, 2), net_payable=round(total_payable - deducted, 2), created_by_name=user.full_name,
         status="pending_approval", approval_log=[StatementAudit(**_audit(user, "generated"))],

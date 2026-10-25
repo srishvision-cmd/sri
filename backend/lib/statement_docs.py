@@ -32,8 +32,11 @@ def _split(s: CommissionStatement) -> tuple[float, float]:
 
 
 def _net_text(s: CommissionStatement) -> tuple[str, float]:
+    """Net settlement = total commission earned (A) − cash pending − partial payment pending (both from B)."""
     net = round(s.total_payable - s.total_outstanding, 2)
-    return ("Payable commission — Srishvision pays partner" if net >= 0 else "Receivable — partner pays Srishvision"), abs(net)
+    label = ("Total payable — Srish Vision pays partner" if net > 0 else "Total recoverable — partner pays Srish Vision" if net < 0
+             else "Settlement balanced")
+    return label, abs(net)
 
 
 def statement_pdf(s: CommissionStatement) -> bytes:
@@ -91,23 +94,29 @@ def statement_pdf(s: CommissionStatement) -> bytes:
     cash_p, part_p = _split(s)
     net_label, net_abs = _net_text(s)
 
+    if s.not_included:
+        story += [Spacer(1, 4 * mm), Paragraph("<b>C. Partner policies of this period NOT in section A</b>", st["Heading3"])]
+        rows = [["#", "Policy No", "Reg No", "Insured", "Insurer", "Mode", "Reason"]]
+        for i, n in enumerate(s.not_included, 1):
+            rows.append([i, Paragraph(n.policy_number or "-", small), n.reg_no or "-", Paragraph(n.insured_name or "-", small), Paragraph(n.insurer or "-", small),
+                         n.payment_mode or "-", Paragraph(n.reason, small)])
+        rows.append(["", "", "", "", "", "", f"{len(s.not_included)} not included"])
+        story.append(table(rows, [8 * mm, 40 * mm, 24 * mm, 40 * mm, 40 * mm, 26 * mm, 94 * mm]))
+        story.append(Spacer(1, 4 * mm))
     summary = [
         ["Summary", ""],
         ["Total commission (A)", _rs(s.total_payable)],
-        ["Less: total premium pending (Cash cases)", _rs(cash_p)],
-        ["Less: partial payment pending", _rs(part_p)],
+        ["Less: Cash (premium pending)", _rs(cash_p)],
+        ["Less: Partial payment (pending)", _rs(part_p)],
         [net_label, _rs(net_abs)],
-        ["Premium outstanding deducted now (B)", _rs(s.outstanding_deducted)],
-        ["Outstanding balance carried forward", _rs(s.outstanding_balance)],
-        ["NET PAYABLE TO AGENT", _rs(s.net_payable)],
     ]
     if s.status == "paid":
         summary.append(["Paid on / UTR", f"{s.paid_date} / {s.utr}"])
     t = Table(summary, colWidths=[80 * mm, 50 * mm])
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), head), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTNAME", (0, 4), (-1, 4), "Helvetica-Bold"), ("BACKGROUND", (0, 3), (-1, 3), colors.HexColor("#FFF3C4")),
-        ("FONTNAME", (0, 7), (-1, 7), "Helvetica-Bold"), ("BACKGROUND", (0, 7), (-1, 7), colors.HexColor("#E0F2F1")),
+        ("BACKGROUND", (0, 3), (-1, 3), colors.HexColor("#FFF3C4")),
+        ("FONTNAME", (0, 4), (-1, 4), "Helvetica-Bold"), ("BACKGROUND", (0, 4), (-1, 4), colors.HexColor("#E0F2F1")),
         ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#B0BEC5")), ("ALIGN", (1, 1), (1, -1), "RIGHT"), ("FONTSIZE", (0, 0), (-1, -1), 9),
     ]))
     story += [Spacer(1, 5 * mm), t, Spacer(1, 4 * mm),
@@ -157,14 +166,22 @@ def statement_xlsx(s: CommissionStatement) -> bytes:
     ws.append([])
     cash_p, part_p = _split(s)
     net_label, net_abs = _net_text(s)
+    if s.not_included:
+        ws.append(["C. Partner policies of this period NOT in section A"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        ws.append(["#", "Policy No", "Reg No", "Insured", "Insurer", "Mode", "Reason"])
+        for c in ws[ws.max_row]:
+            c.font = bold
+        for i, n in enumerate(s.not_included, 1):
+            ws.append([i, n.policy_number, n.reg_no, n.insured_name, n.insurer, n.payment_mode, n.reason])
+        ws.append([])
     ws.append(["SUMMARY"])
     ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
-    for k, v in (("Total commission (A)", s.total_payable), ("Less: total premium pending (Cash cases)", cash_p), ("Less: partial payment pending", part_p),
-                 (net_label, net_abs), ("Premium outstanding deducted now (B)", s.outstanding_deducted),
-                 ("Outstanding balance carried forward", s.outstanding_balance), ("NET PAYABLE TO AGENT", s.net_payable)):
+    for k, v in (("Total commission (A)", s.total_payable), ("Less: Cash (premium pending)", cash_p), ("Less: Partial payment (pending)", part_p),
+                 (net_label, net_abs)):
         ws.append([k, v])
         ws.cell(ws.max_row, 1).font = bold
-        if k.startswith("Less: partial"):
+        if k.startswith("Less: Partial"):
             ws.cell(ws.max_row, 1).fill = amber
     for col, w in zip("ABCDEFGHIJK", (34, 26, 14, 28, 26, 24, 14, 16, 22, 16, 28)):
         ws.column_dimensions[col].width = w

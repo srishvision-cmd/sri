@@ -200,6 +200,10 @@ function ApprovalLog({ s }: { s: CommissionStatement }) {
 }
 
 function StatementView({ s }: { s: CommissionStatement }) {
+  // settlement = total commission (A) − cash pending − partial payment pending (from section B)
+  const partialPending = Math.round(s.outstanding_lines.filter((o) => o.payment_mode === "Partial Payment").reduce((t, o) => t + o.outstanding, 0) * 100) / 100;
+  const cashPending = Math.round((s.total_outstanding - partialPending) * 100) / 100;
+  const settle = Math.round((s.total_payable - s.total_outstanding) * 100) / 100;
   return (
     <div data-testid="statement-view" className="space-y-4 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -214,8 +218,9 @@ function StatementView({ s }: { s: CommissionStatement }) {
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
-        {[["Commission earned", s.total_payable, "text-sky-300", "earned"], ["Outstanding deducted", s.outstanding_deducted, "text-amber-300", "deducted"],
-          ["Balance outstanding", s.outstanding_balance, "text-red-300", "balance"], ["Net payable", s.net_payable, "text-teal-300", "net"]].map(([l, v, tone, id]) => (
+        {[["Total commission (A)", s.total_payable, "text-sky-300", "earned"], ["Less: Cash (premium pending)", cashPending, "text-amber-300", "cash"],
+          ["Less: Partial payment (pending)", partialPending, "text-amber-300", "partial"],
+          [settle > 0 ? "Total payable — Srish Vision pays partner" : settle < 0 ? "Total recoverable — partner pays Srish Vision" : "Settlement balanced", Math.abs(settle), settle < 0 ? "text-red-300" : "text-teal-300", "net"]].map(([l, v, tone, id]) => (
           <div key={id as string} className="rounded-md border border-border px-3 py-2">
             <div className="text-[11px] text-muted-foreground">{l}</div>
             <div data-testid={`statement-${id}`} className={cn("font-mono text-lg font-semibold tabular", tone as string)}>{money(v as number)}</div>
@@ -234,6 +239,18 @@ function StatementView({ s }: { s: CommissionStatement }) {
           </TableBody>
         </Table>
       </div>
+      {(s.not_included ?? []).length > 0 && (
+        <div data-testid="statement-not-included" className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3">
+          <p className="label-caps mb-1.5 text-amber-700">C. Partner policies of this period NOT in section A ({s.not_included.length})</p>
+          <ul className="space-y-1 text-xs">
+            {s.not_included.map((n) => (
+              <li key={n.policy_id} data-testid={`statement-not-included-${n.policy_id}`}>
+                <span className="font-mono">{n.policy_number ?? "—"}</span> · {n.insured_name ?? "—"} · {n.payment_mode ?? "—"} — <span className="text-amber-700">{n.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ApprovalLog s={s} />
       <div>
         <p className="label-caps mb-1.5">B. Premium outstanding deducted ({s.outstanding_lines.length})</p>
