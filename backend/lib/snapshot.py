@@ -28,18 +28,18 @@ def blocked_reason(doc: dict) -> Optional[str]:
     return None
 
 
-async def fresh_values(doc: dict) -> CommissionResult:
+async def fresh_values(doc: dict, ctx: Optional[tuple] = None) -> CommissionResult:
     """What today's grid would give this policy (no snapshot read or written)."""
     clean = {k: v for k, v in doc.items() if k != "commission_lock"}
-    return (await commissions_for([clean], lock=False)).get(doc["id"]) or CommissionResult()
+    return (await commissions_for([clean], lock=False, ctx=ctx)).get(doc["id"]) or CommissionResult()
 
 
-async def resnapshot(doc: dict, user: Optional[User], action: str, reason: Optional[str], batch_id: Optional[str] = None) -> tuple[CommissionValues, CommissionValues]:
+async def resnapshot(doc: dict, user: Optional[User], action: str, reason: Optional[str], batch_id: Optional[str] = None, ctx: Optional[tuple] = None) -> tuple[CommissionValues, CommissionValues]:
     """Replace ONE policy's snapshot with today's grid and log old → new (history + commission_audit)."""
-    before = values_of((await commissions_for([doc], lock=False)).get(doc["id"]))
+    before = values_of((await commissions_for([doc], lock=False, ctx=ctx)).get(doc["id"]))
     await db.policies.update_one({"id": doc["id"]}, {"$unset": {"commission_lock": ""}})
     fresh = await db.policies.find_one({"id": doc["id"]}, {"_id": 0, "history": 0})
-    after = values_of((await commissions_for([fresh])).get(doc["id"]))
+    after = values_of((await commissions_for([fresh], ctx=ctx)).get(doc["id"]))
     if before != after or action == "admin_recalculate":
         audit = CommissionAudit(
             batch_id=batch_id, policy_id=doc["id"], policy_number=(doc.get("fields") or {}).get("policy_number"), action=action, reason=reason,

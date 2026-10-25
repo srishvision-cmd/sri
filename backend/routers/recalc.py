@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from lib.auth import require_roles
 from lib.db import db
 from lib.snapshot import blocked_reason, fresh_values, resnapshot, values_of
-from lib.commission import _overlap_text, commissions_for
+from lib.commission import _overlap_text, commissions_for, load_full_context
 from models.recalc import CommissionAudit, MissingPayableAgent, MissingPayables, RecalcApplyIn, RecalcPreview, RecalcPreviewIn, RecalcResult, RecalcRow
 from models.user import User
 from routers.commission import _today
@@ -31,13 +31,14 @@ async def _load(ids: list[str]) -> list[dict]:
     return sorted(docs, key=lambda d: order[d["id"]])
 
 
-async def _preview(docs: list[dict]) -> RecalcPreview:
-    current = await commissions_for(docs)  # the stored snapshot (frozen now if it was not yet)
+async def _preview(docs: list[dict], ctx: tuple | None = None) -> RecalcPreview:
+    ctx = ctx or await load_full_context()  # grid, partners, holds read once for the whole batch, not once per policy
+    current = await commissions_for(docs, ctx=ctx)  # the stored snapshot (frozen now if it was not yet)
     out = RecalcPreview()
     for i, d in enumerate(docs):
         if i:
             await asyncio.sleep(RECALC_PAUSE)
-        before, after = values_of(current.get(d["id"])), values_of(await fresh_values(d))
+        before, after = values_of(current.get(d["id"])), values_of(await fresh_values(d, ctx))
         f = d.get("fields") or {}
         row = RecalcRow(policy_id=d["id"], policy_number=f.get("policy_number"), customer_name=f.get("customer_name"), agent_name=d.get("agent_name"),
                         status=d.get("status") or "", before=before, after=after, changed=before != after, blocked=blocked_reason(d))
@@ -60,7 +61,8 @@ async def recalc_preview(body: RecalcPreviewIn, _: User = Depends(admin_only)):
 async def recalc_apply(body: RecalcApplyIn, user: User = Depends(admin_only)):
     """Replace the snapshot of exactly the selected, unsettled policies with today's grid; every change is audited."""
     docs = await _load(body.policy_ids)
-    pre = await _preview(docs)
+    ctx = await load_full_context()
+    pre = await _preview(docs, ctx)
     res = RecalcResult(batch_id=str(uuid.uuid4()), rows=pre.rows, eligible=pre.eligible, changed=pre.changed, blocked=pre.blocked)
     by_id = {d["id"]: d for d in docs}
     for row in res.rows:
@@ -69,7 +71,7 @@ async def recalc_apply(body: RecalcApplyIn, user: User = Depends(admin_only)):
         if res.updated:
             await asyncio.sleep(RECALC_PAUSE)
         doc = await db.policies.find_one({"id": row.policy_id}, {"_id": 0, "history": 0}) or by_id[row.policy_id]
-        row.before, row.after = await resnapshot(doc, user, "admin_recalculate", body.reason.strip(), res.batch_id)
+        row.before, row.after = await resnapshot(doc, user, "admin_recalculate", body.reason.strip(), res.batch_id, ctx)
         row.changed = row.before != row.after
         res.updated += 1
     return res

@@ -472,16 +472,20 @@ def apply_lock(res: CommissionResult, lock: dict) -> CommissionResult:
 SNAPSHOT_STATUSES = ("extracted", "verified", "flagged")  # a policy is "in Policy MIS" once OCR has read it
 
 
-async def commissions_for(docs: List[dict], lock: bool = True) -> dict:
+async def load_full_context() -> tuple:
+    """Everything commissions_for reads from the database. Load once and pass as ctx= when many policies are done in one request."""
+    rules, agents = await load_context()
+    return rules, agents, await load_holds(), await db.declined_rtos.find({}, {"_id": 0}).to_list(1000)
+
+
+async def commissions_for(docs: List[dict], lock: bool = True, ctx: Optional[tuple] = None) -> dict:
     """Commission per policy. Every policy in MIS freezes each side (receivable / payable) as a permanent snapshot the
     first time a rule matches, so later grid / payout changes never change it; only admin 'Recalculate' clears it.
     The payable side is frozen only once the receivable is known (a payable without receivable is held at ₹0)."""
     from pymongo import UpdateOne
-    rules, agents = await load_context()
+    rules, agents, holds, declined = ctx or await load_full_context()
     if not rules and not any(d.get("commission_lock") for d in docs):
         return {}
-    holds = await load_holds()
-    declined = await db.declined_rtos.find({}, {"_id": 0}).to_list(1000)
     # pure CPU (every policy x its rules) on a worker thread, so a long list never freezes the server for other users
     out, writes = await asyncio.to_thread(_commissions, docs, rules, agents, holds, declined, lock, now_utc().isoformat())
     if writes:

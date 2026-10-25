@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 from pydantic import ValidationError
 
@@ -56,6 +57,7 @@ _SHEET_EXTRA = {"Private Car": {"cc_min", "cc_max"}, "Two Wheeler": {"cc_min", "
 _NON_MOTOR_DROP = {"makes", "model", "rtos", "vehicle_ages", "fuel_types", "tw_segments", "ncb", "cover", *_DIMS}
 ALL_SHEET = "All products"  # rules covering several product types (full column set incl. Product Type)
 SKIP_SHEETS = {"Lists", "Instructions"}
+ERROR_COL = "Import error"  # added by the errors-only download; no rule field, so re-uploads ignore it
 MULTI = {"broker", "products", "makes", "rtos", "vehicle_ages", "fuel_types", "tw_segments", "business_types"}  # comma-separated, dropdown is a helper
 
 
@@ -440,18 +442,8 @@ def _sim_validate(rule: dict, others: list[dict]) -> None:
         raise HTTPException(status_code=400, detail=err)
 
 
-@router.post("/commission/grid/upload", response_model=GridUploadResult)
-async def grid_upload(file: UploadFile = File(...), preview: bool = False, valid_from: Optional[str] = None, valid_to: Optional[str] = None,
-                      apply_to_past: bool = False, _: User = Depends(admin_only)):
-    """preview=true → check every row and report what would change, saving nothing.
-    valid_from / valid_to (optional) override every row's Applicable From / To. apply_to_past → changed rules are corrected for every
-    policy (older versions replaced) and new rules apply to all policies."""
-    try:
-        valid_from, valid_to = _date(valid_from), _date(valid_to)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    if valid_from and valid_to and valid_to < valid_from:
-        raise HTTPException(status_code=400, detail="'To' date must be on or after the 'From' date")
+async def _read_grid_file(file: UploadFile) -> tuple[list[tuple[int, dict, str]], dict[str, list[tuple]]]:
+    """Excel grid → ([(row number, {column key: value}, sheet)], {sheet: raw rows incl. header})."""
     if not (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(status_code=400, detail="Upload the .xlsx grid template")
     try:
@@ -464,6 +456,7 @@ async def grid_upload(file: UploadFile = File(...), preview: bool = False, valid
     by_header["channel partner"] = "broker"
     by_header["channel partners (comma separated, blank = all)"] = "broker"  # files downloaded before "Channel partner" → "Broker"
     parsed: list[tuple[int, dict, str]] = []  # (row number, cells, sheet)
+    sheets: dict[str, list[tuple]] = {}
     found = False
     for ws in wb.worksheets:
         if ws.title in SKIP_SHEETS:
@@ -473,13 +466,69 @@ async def grid_upload(file: UploadFile = File(...), preview: bool = False, valid
         if "kind" not in keys or not any(k in keys for k in COMPONENTS):
             continue
         found = True
+        sheets[ws.title] = rows
         for n, row in enumerate(rows[1:], start=2):
             raw = {k: v for k, v in zip(keys, row) if k}
             if not all(v in (None, "") for v in raw.values()):
                 parsed.append((n, raw, ws.title))
     if not found:
         raise HTTPException(status_code=400, detail="Header row not recognised — download the template and keep its first row")
+    return parsed, sheets
+
+
+@router.post("/commission/grid/upload", response_model=GridUploadResult)
+async def grid_upload(file: UploadFile = File(...), preview: bool = False, valid_from: Optional[str] = None, valid_to: Optional[str] = None,
+                      apply_to_past: bool = False, _: User = Depends(admin_only)):
+    """preview=true → check every row and report what would change, saving nothing.
+    valid_from / valid_to (optional) override every row's Applicable From / To. apply_to_past → changed rules are corrected for every
+    policy (older versions replaced) and new rules apply to all policies."""
+    try:
+        valid_from, valid_to = _date(valid_from), _date(valid_to)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if valid_from and valid_to and valid_to < valid_from:
+        raise HTTPException(status_code=400, detail="'To' date must be on or after the 'From' date")
+    parsed, _sheets = await _read_grid_file(file)
     return await process_rows(parsed, preview, valid_from, valid_to, apply_to_past)
+
+
+@router.post("/commission/grid/upload/errors")
+async def grid_upload_errors(file: UploadFile = File(...), valid_from: Optional[str] = None, valid_to: Optional[str] = None,
+                             apply_to_past: bool = False, _: User = Depends(admin_only)):
+    """Same check as the upload preview (nothing saved); returns an .xlsx with ONLY the rows that failed, in their original sheets
+    and columns plus an "Import error" column (ignored on re-upload), so the admin can fix them and upload that file again."""
+    try:
+        valid_from, valid_to = _date(valid_from), _date(valid_to)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    parsed, sheets = await _read_grid_file(file)
+    res = await process_rows(parsed, True, valid_from, valid_to, apply_to_past)
+    bad = {(r.sheet, r.row): r.error or "Row could not be read" for r in res.rows if r.action == "error"}
+    if not bad:
+        raise HTTPException(status_code=404, detail="No rows failed the import checks")
+    wb = Workbook()
+    wb.remove(wb.active)
+    red = PatternFill("solid", fgColor="FDE2E2")
+    for title, rows in sheets.items():
+        mine = [(n, rows[n - 1]) for n in range(2, len(rows) + 1) if (title, n) in bad]
+        if not mine:
+            continue
+        ws = wb.create_sheet(title[:31])
+        ws.append([*rows[0], ERROR_COL])
+        for c in ws[1]:
+            c.font = Font(bold=True)
+        for n, row in mine:
+            ws.append([*row, f"Row {n}: {bad[(title, n)]}"])
+            ws.cell(row=ws.max_row, column=len(rows[0]) + 1).fill = red
+        ws.column_dimensions[get_column_letter(len(rows[0]) + 1)].width = 70
+        ws.freeze_panes = "A2"
+    neutralise_formulas(wb)
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    name = f"commission_grid_errors_{_today()}.xlsx"
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"', "X-Error-Rows": str(len(bad))})
 
 
 async def process_rows(parsed: list[tuple[int, dict, str]], preview: bool, valid_from: Optional[str] = None, valid_to: Optional[str] = None,

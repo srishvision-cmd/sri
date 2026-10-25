@@ -30,7 +30,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { RuleDialog, pctSummary, useCommissionMasters } from "@/components/RuleDialog";
-import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
+import { apiDelete, apiDownload, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { useAgentGroups, useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -51,17 +51,27 @@ function GridExcel({ kind }: { kind: RuleKind }) {
   const [result, setResult] = useState<GridUploadResult | null>(null);
   const [onlyChanges, setOnlyChanges] = useState(true);
   const [opts, setOpts] = useState({ from: "", to: "", past: false });
-  const send = (f: File, preview: boolean, o = opts) => {
-    const fd = new FormData();
-    fd.append("file", f);
-    const q = new URLSearchParams({ preview: String(preview), apply_to_past: String(o.past) });
+  const [checked, setChecked] = useState<File | null>(null); // last file checked — kept after save for the failed-rows download
+  const form = (f: File) => { const fd = new FormData(); fd.append("file", f); return fd; };
+  const params = (o: typeof opts) => {
+    const q = new URLSearchParams({ apply_to_past: String(o.past) });
     if (o.from && !o.past) q.set("valid_from", o.from);
     if (o.to) q.set("valid_to", o.to);
-    return apiUpload<GridUploadResult>(`/commission/grid/upload?${q}`, fd);
+    return q;
   };
+  const send = (f: File, preview: boolean, o = opts) => {
+    const q = params(o);
+    q.set("preview", String(preview));
+    return apiUpload<GridUploadResult>(`/commission/grid/upload?${q}`, form(f));
+  };
+  const failed = useMutation({
+    mutationFn: (f: File) => apiDownload(`/commission/grid/upload/errors?${params(opts)}`, form(f), "commission_grid_errors.xlsx"),
+    onSuccess: () => toast.success("Failed rows downloaded — fix the cells named in the “Import error” column and upload that file"),
+    onError: (err) => toast.error(errorMessage(err)),
+  });
   const check = useMutation({
     mutationFn: ({ f, o }: { f: File; o?: typeof opts }) => send(f, true, o),
-    onSuccess: (res, { f }) => { setFile(f); setResult(res); },
+    onSuccess: (res, { f }) => { setFile(f); setChecked(f); setResult(res); },
     onError: (err) => toast.error(errorMessage(err)),
   });
   // date / apply-to-past changes re-run the check so the screen always shows what Save will do
@@ -80,7 +90,7 @@ function GridExcel({ kind }: { kind: RuleKind }) {
     },
     onError: (err) => toast.error(errorMessage(err)),
   });
-  const close = () => { setResult(null); setFile(null); setOpts({ from: "", to: "", past: false }); };
+  const close = () => { setResult(null); setFile(null); setChecked(null); setOpts({ from: "", to: "", past: false }); };
   const rows = (result?.rows ?? []).filter((r) => !onlyChanges || r.action !== "unchanged");
   const busy = check.isPending || save.isPending;
   return (
@@ -117,6 +127,14 @@ function GridExcel({ kind }: { kind: RuleKind }) {
                   </div>
                 ))}
               </div>
+              {result.errors.length > 0 && checked && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2 text-xs" data-testid="grid-upload-failed-rows">
+                  <span className="mr-auto text-red-200">{result.errors.length} row{result.errors.length === 1 ? "" : "s"} failed the checks. Download just those rows, fix them in Excel and upload that file.</span>
+                  <Button size="sm" variant="outline" disabled={failed.isPending} onClick={() => failed.mutate(checked)} data-testid="grid-upload-failed-download">
+                    <FileDown className="size-3.5" /> {failed.isPending ? "Preparing…" : "Download failed rows"}
+                  </Button>
+                </div>
+              )}
               {result.preview && (
                 <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3" data-testid="grid-upload-dates">
                   <div className="flex flex-wrap items-end gap-3">
