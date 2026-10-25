@@ -638,20 +638,29 @@ async def list_policies(
     return [p for p in policies if (p.outstanding or 0) > 0] if outstanding_only else policies
 
 
+_PAGE_SORT = {"uploaded": "created_at", "risk-start": "fields.start_date", "agent": "agent_name", "net-premium": "fields.net_premium",
+              "od-premium": "fields.od_premium", "tp-premium": "fields.tp_premium", "total-premium": "fields.gross_premium"}
+
+
 @router.get("/policies/page", response_model=PolicyPage)
 async def list_policies_page(
     filters: PolicyFilters = Depends(), user: User = Depends(current_user),
     page: int = Query(1, ge=1), page_size: int = 20,  # 20 / 50 / 100, 0 = All
+    sort: Optional[str] = None, dir: Literal["asc", "desc"] = "desc",  # sort column id (see _PAGE_SORT); default newest upload first
 ):
     """Policy MIS registry: only the current page's rows (newest first); count and premium total over every match."""
     if page_size not in (0, 20, 50, 100):
         raise HTTPException(status_code=422, detail="page_size must be 20, 50, 100 or 0 (All)")
+    if sort and sort not in _PAGE_SORT:
+        raise HTTPException(status_code=422, detail="Unknown sort column")
     q = filters.query(user)
     total = await db.policies.count_documents(q)
     agg = await db.policies.aggregate([{"$match": q}, {"$group": {"_id": None, "s": {"$sum": {"$ifNull": ["$fields.gross_premium", 0]}}}}]).to_list(1)
     pages = max(1, -(-total // page_size)) if page_size else 1
     page = min(page, pages)
-    cur = db.policies.find(q, {"_id": 0, "history": 0}).sort([("created_at", -1), ("id", -1)])
+    d = 1 if dir == "asc" else -1
+    order = [(_PAGE_SORT[sort], d), ("created_at", -1), ("id", -1)] if sort else [("created_at", d), ("id", d)]
+    cur = db.policies.find(q, {"_id": 0, "history": 0}).sort(order)
     docs = await (cur.skip((page - 1) * page_size).limit(page_size) if page_size else cur).to_list(None)
     comm = await commissions_for(docs) if user.role == "admin" else {}
     return PolicyPage(items=[Policy(**d, commission=comm.get(d["id"])) for d in docs], total=total,

@@ -5,7 +5,7 @@ import { ReassignAgent } from "@/components/ReassignAgent";
 import { BulkBroker } from "@/components/BulkBroker";
 import { RecalcDialog } from "@/components/RecalcDialog";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AlertTriangle, Download, FileDown, FileSpreadsheet, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Download, FileDown, FileSpreadsheet, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { ProductRemap } from "@/components/ProductRemap";
 import { ColumnPicker } from "@/components/ColumnPicker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -141,6 +141,8 @@ const MIS_COLUMNS: MisColumn[] = [
 // Columns shown in the registry table (everyone) and extra admin-only ones; all others are export-only
 const TABLE_COLUMNS = ["agent", "insurer", "lob", "risk-start", "customer", "policy-no", "reg-no", "product", "od-premium", "net-premium", "payment-mode", "document", "product-category", "tw-segment"];
 const ADMIN_TABLE_COLUMNS = ["intermediary", "comm-receivable", "comm-payable", "comm-paid"];
+// sorted on the server (mirrors _PAGE_SORT in backend/routers/policies.py)
+const SORTABLE = ["uploaded", "risk-start", "agent", "net-premium", "od-premium", "tp-premium", "total-premium"];
 
 const COMMISSION_COLUMNS: MisColumn[] = [
   { id: "broker", label: "Broker (internal)", render: (p) => txt(p.broker_name) },
@@ -216,11 +218,16 @@ export default function Policies() {
   const qc = useQueryClient();
   // server-side pages: any filter / search change (new qs) or page-size change goes back to page 1
   const [pageSize, setPageSize] = useState(20);
-  const [pageState, setPageState] = useState({ qs, page: 1 });
-  if (pageState.qs !== qs) setPageState({ qs, page: 1 }); // filters / search changed → page 1 (also when changed back)
-  const page = pageState.qs === qs ? pageState.page : 1;
-  const goTo = (n: number) => { setPageState({ qs, page: n }); setSelected([]); };
-  const pageQs = `${qs ? `${qs}&` : ""}page=${page}&page_size=${pageSize}`;
+  // admin column sort (server-side, across every matching policy); null = newest upload first
+  const [sort, setSort] = useState<{ id: string; dir: "asc" | "desc" } | null>(null);
+  const sortQs = sort ? `&sort=${sort.id}&dir=${sort.dir}` : "";
+  const toggleSort = (id: string) => setSort((s) => (s?.id !== id ? { id, dir: id === "agent" ? "asc" : "desc" } : { id, dir: s.dir === "asc" ? "desc" : "asc" }));
+  const viewKey = qs + sortQs;
+  const [pageState, setPageState] = useState({ qs: viewKey, page: 1 });
+  if (pageState.qs !== viewKey) setPageState({ qs: viewKey, page: 1 }); // filters / search / sort changed → page 1 (also when changed back)
+  const page = pageState.qs === viewKey ? pageState.page : 1;
+  const goTo = (n: number) => { setPageState({ qs: viewKey, page: n }); setSelected([]); };
+  const pageQs = `${qs ? `${qs}&` : ""}page=${page}&page_size=${pageSize}${sortQs}`;
   const policies = useQuery({
     queryKey: ["policies", "page", pageQs],
     queryFn: () => apiGet<PolicyPage>(`/policies/page?${pageQs}`),
@@ -478,7 +485,13 @@ export default function Policies() {
               )}
               {columns.map((c) => (
                 <TableHead key={c.label} className={cn(c.align === "right" && "text-right", c.sticky && "sticky left-0 z-10 bg-card")}>
-                  {c.label}
+                  {me.role === "admin" && SORTABLE.includes(c.id) ? (
+                    <button type="button" onClick={() => toggleSort(c.id)} data-testid={`policies-sort-${c.id}`} title="Sort by this column (all policies)"
+                      className={cn("inline-flex items-center gap-1 transition-colors duration-150 hover:text-foreground", sort?.id === c.id && "text-foreground")}>
+                      {c.label}
+                      {sort?.id === c.id ? (sort.dir === "asc" ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />) : <ArrowUpDown className="size-3 opacity-40" />}
+                    </button>
+                  ) : c.label}
                 </TableHead>
               ))}
             </TableRow>
