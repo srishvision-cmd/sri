@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { BookMarked, ListChecks, Save, Sparkles } from "lucide-react";
@@ -78,6 +80,7 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
   const [result, setResult] = useState<GridUploadResult | null>(null);
   const [partner, setPartner] = useState("");
   const [company, setCompany] = useState("");
+  const [fromAll, setFromAll] = useState(""); // Applicable from for every row (current month) — overrides row dates
   const [bulk, setBulk] = useState(EMPTY_BULK);
   const [mergeKeys, setMergeKeys] = useState<string[]>([]); // row key of each merged row
   const [split, setSplit] = useState<Set<number>>(new Set());
@@ -98,7 +101,7 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
   });
   const apply = useMutation({
     mutationFn: (preview: boolean) => apiPost<GridUploadResult>("/commission/grid/ai-apply", {
-      rows: g.ticked.map((r) => cleanRow(m, stripKey(r))), preview, valid_from: null, valid_to: null, original_rows: g.ticked.map(g.originalOf),
+      rows: g.ticked.map((r) => cleanRow(m, stripKey(r))), preview, valid_from: fromAll || null, valid_to: null, original_rows: g.ticked.map(g.originalOf),
       template_insurer: company || read?.template_insurer || null, file_name: read?.file_name ?? null, used_layout: !!read?.template_insurer,
     } satisfies AiGridApplyIn),
     onSuccess: (res) => {
@@ -149,7 +152,7 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
                 <span data-testid="grid-ai-template-none" className="mb-1 block text-muted-foreground">No saved layout for this company yet — approving these rows teaches the AI for next time.</span>
               )}
               {read?.note && <span className="block text-foreground">{read.note}</span>}
-              Check each row against the file and edit any cell — leave a dropdown empty for “All”, hover a cell and click ↓ to copy it to every ticked row, From / To dates are optional (blank = no date limit). Only ticked rows are saved.{" "}
+              Check each row against the file and edit any cell — leave a dropdown empty for “All”, hover a cell and click ↓ to copy it to every ticked row, Required on every new / changed row: Company (or “All companies”), Product type (or “All”), at least one OD / TP / Net / OD+TP %, and an Applicable from date in the current month — set it once below or per row. Only ticked rows are saved.{" "}
               {review > 0 && <span className="text-amber-300">{review} row{review === 1 ? " is" : "s are"} marked “needs review” (amber) and left unticked.</span>}
             </DialogDescription>
           </DialogHeader>
@@ -157,6 +160,13 @@ export function AiGridUpload({ kind }: { kind: RuleKind }) {
             <AiMergeSummary merges={read.merged} split={split}
               onSplit={(i) => { g.expand(mergeKeys[i], read.merged[i].sources); setSplit((s) => new Set(s).add(i)); }} />
           )}
+          <div className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2" data-testid="grid-ai-dates">
+            <div className="space-y-1">
+              <Label className="text-xs">Rate applicable from (all rows) <span className="font-bold text-red-500">*</span></Label>
+              <Input type="date" value={fromAll} onChange={(e) => { setFromAll(e.target.value); setResult(null); }} className="h-8 w-44 text-xs" data-testid="grid-ai-valid-from" />
+            </div>
+            <span className="pb-1.5 text-[11px] text-muted-foreground">Must be within the current month. Blank = use each row's From date (rows without one are not saved).</span>
+          </div>
           <AiSlabWarnings rows={g.rows} />
           <AiGridBulkBar ticked={g.ticked.length} value={bulk} onChange={setBulk} options={bulkOptions} onApply={() => g.bulkSet(bulk) && setBulk(EMPTY_BULK)} />
           <div className="overflow-x-auto rounded-lg border border-border">

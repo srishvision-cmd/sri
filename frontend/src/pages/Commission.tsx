@@ -121,14 +121,14 @@ function GridExcel({ kind }: { kind: RuleKind }) {
                 <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3" data-testid="grid-upload-dates">
                   <div className="flex flex-wrap items-end gap-3">
                     <div className="space-y-1">
-                      <Label className="text-xs">Applicable from</Label>
+                      <Label className="text-xs">Applicable from <span className="font-bold text-red-500">*</span></Label>
                       <Input type="date" value={opts.from} disabled={opts.past || check.isPending} onChange={(e) => changeOpts({ from: e.target.value })} className="h-8 w-40 text-xs" data-testid="grid-upload-from" />
                     </div>
                     <div className="space-y-1">
                       <Label className="text-xs">Applicable to (optional)</Label>
                       <Input type="date" value={opts.to} disabled={check.isPending} onChange={(e) => changeOpts({ to: e.target.value })} className="h-8 w-40 text-xs" data-testid="grid-upload-to" />
                     </div>
-                    <span className="pb-1.5 text-[11px] text-muted-foreground">{check.isPending ? "Re-checking…" : "Blank = use the dates in each Excel row (rate-only changes start today)."}</span>
+                    <span className="pb-1.5 text-[11px] text-muted-foreground">{check.isPending ? "Re-checking…" : "Required for new / changed rows: within the current month. Blank = use each row's Applicable From (rows without one are not saved)."}</span>
                   </div>
                   <p className="text-[11px] text-muted-foreground" data-testid="grid-upload-history-note">
                     Revised rates apply to new policies from the date above; with a To date, only inside that range. Commission already saved on existing policies never changes.

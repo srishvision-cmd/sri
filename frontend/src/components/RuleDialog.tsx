@@ -289,6 +289,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
     dateMissing && "Revised rate applicable from", dateOutside && "Rate effective date must be within the current month", gvwMissing && "GVW slab",
   ].filter(Boolean) as string[];
   const [tried, setTried] = useState(false);
+  const [confirmNext, setConfirmNext] = useState<boolean | null>(null); // final-check step before saving (true = Save & add next)
   const bad = (k: keyof typeof missing) => missing[k] && "border-red-500/80 ring-1 ring-red-500/40";
   // auto-suggested rule name from the chosen conditions
   const zoneNames = (useCompanyZones().data ?? []).filter((z) => !z.insurer || z.insurer === r.insurer).concat((masters.data?.rto_zones ?? []).map((z) => ({ ...z, id: z.name, insurer: "", created_at: "" })));
@@ -349,6 +350,17 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
     onError: (err) => toast.error(errorMessage(err)),
   });
   const isPayable = kind === "payable";
+  const productText = !ptype ? "All products" : types[ptype]?.every((x) => r.products.includes(x)) ? `All ${ptype}` : r.products.join(", ");
+  const scopeText = [
+    r.broker_ids.length ? `Brokers: ${r.broker_ids.map((id) => brokers.data?.find((b) => b.id === id)?.name ?? id).join(", ")}` : "All brokers",
+    isPayable && (r.agent_id ? `Partner ${agents.data?.find((a) => a.id === r.agent_id)?.username.toUpperCase() ?? r.agent_id}` : r.agent_group ? `Group ${r.agent_group}` : "All partners"),
+  ].filter(Boolean).join(" · ");
+  const condText = [
+    r.ncb !== "any" && (r.ncb === "with" ? "With NCB" : "Without NCB"), r.gvw_min != null || r.gvw_max != null ? `GVW ${r.gvw_min ?? 0}-${r.gvw_max ?? "∞"}` : "",
+    r.vehicle_ages.length ? `Age ${r.vehicle_ages.join(", ")}` : "", r.business_types?.length ? r.business_types.join("/") : "",
+    r.fuel_types.length ? r.fuel_types.join("/") : "", r.rtos.length ? `RTO ${rtoText}` : "", r.makes.join(", "), r.model ?? "",
+  ].filter(Boolean).join(" · ");
+  const summaryLine = `${r.name} — ${r.insurer ?? "All insurers"} · ${productText} · ${scopeText}${condText ? ` · ${condText}` : ""} · ${pctSummary(r)} · from ${r.valid_from}${r.valid_to ? ` to ${r.valid_to}` : ""}`;
   if (rangeRule) return <RangeRecalcPrompt rule={rangeRule} onClose={onClose} />;
 
   return (
@@ -541,21 +553,34 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
             <ul className="list-disc pl-4">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
           </div>
         )}
+        {confirmNext !== null ? (
+          <div data-testid="rule-confirm-panel" className="space-y-3 rounded-lg border border-sky-500/40 bg-sky-500/10 p-3 animate-rise">
+            <p className="text-xs font-semibold text-sky-200">Final check — this {isPayable ? "payable" : "receivable"} rule will be saved as:</p>
+            <p data-testid="rule-confirm-summary" className="font-mono text-[13px] leading-relaxed text-foreground">{summaryLine}</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setConfirmNext(null)} disabled={save.isPending} data-testid="rule-confirm-back">Back to edit</Button>
+              <Button onClick={() => save.mutate(confirmNext, { onSettled: () => setConfirmNext(null) })} disabled={save.isPending || blockers.length > 0} data-testid="rule-confirm-save">
+                {save.isPending ? "Saving…" : "Confirm & save"}
+              </Button>
+            </div>
+          </div>
+        ) : (
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="rule-cancel-button">Cancel</Button>
           {blockers.length > 0 && <span data-testid="rule-required-hint" className="mr-auto self-center text-xs text-red-400">Required: {blockers.join(", ")}</span>}
           {added > 0 && <span data-testid="rule-added-count" className="mr-auto self-center text-xs text-teal-300">{added} rule{added > 1 ? "s" : ""} added in this session</span>}
           {!editing && (
             <span onClick={() => blockers.length > 0 && setTried(true)} data-testid="rule-save-next-wrap">
-              <Button variant="secondary" onClick={() => save.mutate(true)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-next-button">
+              <Button variant="secondary" onClick={() => setConfirmNext(true)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-next-button">
                 Save & add next
               </Button>
             </span>
           )}
           <span onClick={() => blockers.length > 0 && setTried(true)} data-testid="rule-save-wrap">
-            <Button onClick={() => save.mutate(false)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-button">{save.isPending ? "Saving…" : editing ? "Save rule" : "Save & close"}</Button>
+            <Button onClick={() => setConfirmNext(false)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-button">{save.isPending ? "Saving…" : editing ? "Save rule" : "Save & close"}</Button>
           </span>
         </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

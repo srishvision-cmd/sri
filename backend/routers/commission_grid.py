@@ -93,7 +93,9 @@ INSTRUCTIONS = [
     "   Every criteria column has a dropdown. Columns that take several values (Brokers, Products, Makes, RTOs, Age, Fuel, Business Type):",
     "   pick one from the dropdown, or type several separated by commas (e.g. Fazil, Gourav  /  Chennai RTOs, TN19).",
     "   RTOs: pick a saved RTO group (Commission Grid → RTO groups), a zone (Chennai RTOs, ROTN), a whole state (TN · Tamil Nadu) or type codes (TN19, TN20).",
-    "2. Leave a condition blank to apply to all (all companies, all brokers, all RTOs, all makes...).",
+    "2. Required on every new / changed row: Insurance Company (or 'All companies'), Product Type (or 'All products'; product sheets set it),",
+    "   at least one of OD % / TP % / Net % / OD+TP %, and Applicable From within the current month (or set it once on the check screen).",
+    "   Other conditions: leave blank to apply to all (all brokers, all RTOs, all makes...).",
     "3. Payables: copy a row and change only the Partner / Partner Group and rates to give different partners a different grid for the same company + broker.",
     "   Partner column shows 'CODE · Name' (e.g. AGT1022 · Sambu) — pick from the dropdown. Partner Group takes a group name only (no margin numbers).",
     "   Fill either Partner or Partner Group (or neither = common payable for all partners).",
@@ -172,8 +174,8 @@ def _rule_row(r: dict, bname: dict, acode: dict, cols: list[tuple[str, str]] = C
     ptype = _type_of(r.get("products") or [])
     products = r.get("products") or []
     out = {
-        "id": r["id"], "kind": r["kind"].title(), "name": r["name"], "insurer": r.get("insurer"), "broker": ", ".join(bname.get(b, "") for b in r.get("broker_ids") or []),
-        "agent_group": r.get("agent_group"), "agent_code": acode.get(r.get("agent_id") or ""), "ptype": ptype,
+        "id": r["id"], "kind": r["kind"].title(), "name": r["name"], "insurer": r.get("insurer") or "All companies", "broker": ", ".join(bname.get(b, "") for b in r.get("broker_ids") or []),
+        "agent_group": r.get("agent_group"), "agent_code": acode.get(r.get("agent_id") or ""), "ptype": ptype or ("All products" if not products else None),
         "products": "" if ptype and set(products) == set(PRODUCT_TYPES[ptype]) else ", ".join(products),
         "makes": ", ".join(r.get("makes") or []), "model": r.get("model"), "rtos": ", ".join(r.get("rtos") or []),
         "vehicle_ages": ", ".join(r.get("vehicle_ages") or []), "fuel_types": ", ".join(r.get("fuel_types") or []), "tw_segments": ", ".join(r.get("tw_segments") or []), "business_types": ", ".join(r.get("business_types") or []),
@@ -201,8 +203,8 @@ async def grid_template(prefill: bool = False, kind: str = "", _: User = Depends
     # Lists sheet: every dropdown's values (per product where they differ)
     lists = wb.create_sheet("Lists")
     columns: dict[str, list] = {
-        "Type": ["Receivable", "Payable"], "Insurance Company": lk["insurers"], "Broker": [b["name"] for b in lk["brokers"]],
-        "Partner Group": lk["groups"], "Partner ID": [agent_label(a) for a in lk["agents"]], "Product Type": list(PRODUCT_TYPES),
+        "Type": ["Receivable", "Payable"], "Insurance Company": ["All companies", *lk["insurers"]], "Broker": [b["name"] for b in lk["brokers"]],
+        "Partner Group": lk["groups"], "Partner ID": [agent_label(a) for a in lk["agents"]], "Product Type": ["All products", *list(PRODUCT_TYPES)],
         "Products": ALL_PRODUCTS, "Business Types": BUSINESS_TYPES, "Two Wheeler Segments": TW_SEGMENTS, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
         "Fuel Types": sorted({f for v in FUEL_BY_TYPE.values() for f in v}), "Makes": sorted({m for v in MAKES.values() for m in v}),
         "NCB": list(NCB_OUT.values()), "Package / SATP": list(COVER_OUT.values()), "Active": ["Yes", "No"],
@@ -279,9 +281,26 @@ def _auto_name(d: dict, ptype: str) -> str:
     return " · ".join(parts)
 
 
+_ALL_WORDS = {"all", "all companies", "all insurers", "all products", "all product types"}
+
+
+def _required(req: list[str], row_from: Optional[str], screen_from: Optional[str], apply_to_past: bool) -> None:
+    """Same mandatory checks as the rule form, for rows that add or change a rule (unchanged rows are never blocked)."""
+    if req:
+        raise ValueError("; ".join(req))
+    if apply_to_past:  # explicit admin choice: the rate covers every policy, no start date
+        return
+    eff = screen_from or row_from
+    if not eff:
+        raise ValueError("Applicable From date is required — set it in the row or on the check screen (current month)")
+    if eff[:7] != _today()[:7]:
+        raise ValueError(f"Rate effective date must be within the current month (got {eff})")
+
+
 def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str], dict]:
-    """Row cells → (rule id or None, CommissionRuleIn kwargs). Raises ValueError with a readable message."""
+    """Row cells → (rule id or None, CommissionRuleIn kwargs + "_req" list of missing mandatory fields). Raises ValueError with a readable message."""
     s = lambda k: str(raw.get(k) if raw.get(k) is not None else "").strip()  # noqa: E731
+    req: list[str] = []
     kind = s("kind").lower()
     if kind.startswith("rec"):
         kind = "receivable"
@@ -290,7 +309,9 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
     else:
         raise ValueError("Type must be Receivable or Payable")
     d: dict = {"kind": kind}
-    d["insurer"] = _pick(s("insurer"), lk["insurers"], "insurance company") if s("insurer") else None
+    if not s("insurer"):
+        req.append("Insurance company is required — pick a company or 'All companies'")
+    d["insurer"] = None if not s("insurer") or s("insurer").lower() in _ALL_WORDS else _pick(s("insurer"), lk["insurers"], "insurance company")
     d["broker_ids"] = []
     for name in _split(raw.get("broker")):
         b = next((b for b in lk["brokers"] if name.lower() in (b["name"].lower(), (b.get("code") or "").lower())), None)
@@ -304,8 +325,11 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
             if not a:
                 raise ValueError(f"unknown partner '{s('agent_code')}' — pick Code · Name from the dropdown")
             d["agent_id"] = a["id"]
-    ptype = _pick(s("ptype"), list(PRODUCT_TYPES), "product type") if s("ptype") else sheet_type
-    products = [_pick(p, ALL_PRODUCTS, "product") for p in _split(raw.get("products"))]
+    all_types = s("ptype").lower() in _ALL_WORDS
+    ptype = "" if all_types else _pick(s("ptype"), list(PRODUCT_TYPES), "product type") if s("ptype") else sheet_type
+    products = [_pick(p, ALL_PRODUCTS, "product") for p in _split(raw.get("products")) if p.lower() not in _ALL_WORDS and not p.lower().startswith("all ")]
+    if not all_types and not ptype and not products:
+        req.append("Product type is required — pick one or 'All products'")
     if ptype and products and any(p not in PRODUCT_TYPES[ptype] for p in products):
         raise ValueError(f"products must belong to {ptype}")
     if ptype == "PCV" and not products:
@@ -331,7 +355,10 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
         d[k] = _num(raw.get(k))
     d["valid_from"], d["valid_to"] = _date(raw.get("valid_from")), _date(raw.get("valid_to"))
     d["active"] = s("active").lower() not in ("no", "n", "false", "0", "inactive")
+    if all(d.get(k) is None for k in ("od_percent", "tp_percent", "net_percent", "odtp_percent")):
+        req.append("At least one commission % (OD, TP, Net or OD+TP) is required")
     d["name"] = s("name") or _auto_name(d, ptype)
+    d["_req"] = req
     return (s("id") or None), d
 
 
@@ -473,6 +500,7 @@ async def process_rows(parsed: list[tuple[int, dict, str]], preview: bool, valid
         msg = "Row could not be read"
         try:
             rid, kw = _parse_row(raw, lk, sheet if sheet in PRODUCT_TYPES else "")
+            req = kw.pop("_req")
             d = _clean(CommissionRuleIn(**kw))  # the screen's To date is applied below, only to rows that change
             for _ in range(50):  # a Rule ID from an older download → follow to the current version
                 if rid not in newer:
@@ -490,6 +518,7 @@ async def process_rows(parsed: list[tuple[int, dict, str]], preview: bool, valid
                     res.unchanged += 1
                     res.rows.append(GridRowPreview(**info, action="unchanged"))
                     continue
+                _required(req, d.get("valid_from"), valid_from, apply_to_past)
                 _apply_dates(d, valid_from, valid_to, apply_to_past)
                 if apply_to_past:
                     d["valid_from"] = old.get("valid_from")  # keep the rule's own start; the change covers all its policies
@@ -513,6 +542,7 @@ async def process_rows(parsed: list[tuple[int, dict, str]], preview: bool, valid
                 res.updated += 1
                 res.rows.append(GridRowPreview(**info, action="update", changes=changes, effective_from=eff))
             else:
+                _required(req, d.get("valid_from"), valid_from, apply_to_past)
                 _apply_dates(d, valid_from, valid_to, apply_to_past)
                 if apply_to_past:
                     d["valid_from"] = None

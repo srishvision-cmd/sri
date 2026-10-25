@@ -27,8 +27,8 @@ export function AiGridCell({ row, i, c, masters, ptypes, onValue, onText, onFill
   } else if (c.key === "model") {
     field = <div className={c.w}><ComboBox value={row.model ?? ""} onChange={(v) => onValue("model", v)} options={modelsFor(masters, row)} placeholder="All models" testId={tid} addLabel="Use model" /></div>;
   } else if (c.key === "ptype") {
-    const opts = [...new Set([...ptypes, ...(row.ptype ? [row.ptype] : [])])].map((p) => ({ value: p, label: p }));
-    field = <SimpleSelect value={row.ptype ?? ""} onChange={(v) => onValue("ptype", v)} allLabel="All product types" placeholder="Product type" testId={tid} className="h-7 w-36 text-xs" options={opts} />;
+    const opts = [{ value: "All", label: "All product types" }, ...[...new Set([...ptypes, ...(row.ptype && row.ptype !== "All" ? [row.ptype] : [])])].map((p) => ({ value: p, label: p }))];
+    field = <SimpleSelect value={row.ptype ?? ""} onChange={(v) => onValue("ptype", v)} placeholder="Select type" testId={tid} className={cn("h-7 w-36 text-xs", !row.ptype && !row.products && "border-red-500/70")} options={opts} />;
   } else if (c.key === "cover" || c.key === "ncb") {
     const [value, opts] = c.key === "cover" ? [coverValue(row.cover), COVER_OPTS] : [ncbValue(row.ncb), NCB_OPTS];
     field = <SimpleSelect value={value} onChange={(v) => onValue(c.key, v)} placeholder={c.label} testId={tid} className={cn("h-7 text-xs", c.w)} options={opts} />;
