@@ -250,7 +250,12 @@ async def _window_update(old: dict, d: dict, eff: str) -> CommissionRule:
 
 @router.get("/commission/rules/{id}/range-policies", response_model=RangePolicies)
 async def range_policies(id: str, _: User = Depends(admin_only)):
-    """Existing policies whose risk start falls in this rule's dates (same company) — for an explicit admin Recalculate only."""
+    """Existing policies this rule (grid line) covers — for an explicit admin Recalculate only. A policy is listed only when
+    EVERY rule condition matches it (insurer, broker ids, partner / group, product, business type, RTO, age, NCB, cover, GVW…,
+    risk start inside the rule dates) AND today's grid picks this rule for it. Sharing an insurer or product is not enough."""
+    from lib.recalc_scope import broker_names, condition_miss, grid_miss, scope_of, tally
+    from lib.commission import commissions_for, load_full_context
+
     r = await db.commission_rules.find_one({"id": id}, {"_id": 0})
     if not r:
         raise HTTPException(status_code=404, detail="Rule not found")
@@ -258,9 +263,24 @@ async def range_policies(id: str, _: User = Depends(admin_only)):
     rng = {k: v for k, v in (("$gte", r.get("valid_from")), ("$lte", r.get("valid_to") or _today())) if v}
     if rng:
         q["fields.start_date"] = rng
-    docs = await db.policies.find(q, {"_id": 0, "id": 1, "fields.insurer": 1}).to_list(20000)
-    ids = [x["id"] for x in docs if not r.get("insurer") or insurer_matches(r["insurer"], (x.get("fields") or {}).get("insurer") or "")]
-    return RangePolicies(rule_id=id, valid_from=r.get("valid_from"), valid_to=r.get("valid_to"), count=len(ids), policy_ids=ids[:500])
+    if r.get("broker_ids"):
+        q["broker_id"] = {"$in": r["broker_ids"]}  # stable id, never the display name
+    if r.get("agent_id"):
+        q["agent_id"] = r["agent_id"]
+    docs = await db.policies.find(q, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(20000)
+    ctx = await load_full_context()
+    brokers = await broker_names()
+    cands, reasons = [], []
+    for d in docs:
+        miss = condition_miss(r, d, ctx[1], brokers)
+        (reasons.append(miss) if miss else cands.append(d))
+    fresh = await commissions_for([{k: v for k, v in d.items() if k != "commission_lock"} for d in cands], lock=False, ctx=ctx) if cands else {}
+    ids = []
+    for d in cands:
+        miss = grid_miss(r, fresh.get(d["id"]))
+        (reasons.append(miss) if miss else ids.append(d["id"]))
+    return RangePolicies(rule_id=id, valid_from=r.get("valid_from"), valid_to=r.get("valid_to"), count=len(ids), policy_ids=ids[:500],
+                         scope=await scope_of(r, brokers), excluded=len(reasons), excluded_reasons=tally(reasons))
 
 
 @router.delete("/commission/rules/{id}")

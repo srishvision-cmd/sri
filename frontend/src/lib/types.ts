@@ -1308,6 +1308,23 @@ export interface CommissionValues {
 }
 export interface RecalcPreviewIn {
   policy_ids: string[];
+  rule_id?: string | null; // limit to one grid rule's full scope (server re-validates every policy)
+}
+export interface RecalcScope {
+  rule_id: string;
+  rule_name: string | null;
+  kind: string;
+  insurer: string | null;
+  brokers: string[];
+  partner: string | null;
+  products: string[];
+  valid_from: string | null;
+  valid_to: string | null;
+  rate: string | null;
+}
+export interface ExcludedReason {
+  reason: string;
+  count: number;
 }
 export interface RecalcApplyIn extends RecalcPreviewIn {
   reason: string;
@@ -1328,6 +1345,9 @@ export interface RecalcPreview {
   eligible: number;
   changed: number;
   blocked: number;
+  scope: RecalcScope | null;
+  excluded: number;
+  excluded_reasons: ExcludedReason[];
 }
 export interface RecalcResult extends RecalcPreview {
   batch_id: string;
@@ -1413,6 +1433,9 @@ export interface RangePolicies {
   valid_to: string | null;
   count: number;
   policy_ids: string[];
+  scope: RecalcScope | null;
+  excluded: number;
+  excluded_reasons: ExcludedReason[];
 }
 
 // ---------- undo delete (mirror routers/rule_purge.py) ----------

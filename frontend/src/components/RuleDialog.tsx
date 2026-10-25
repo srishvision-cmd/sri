@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { ComboBox, MultiSelect } from "@/components/MultiSelect";
-import { RecalcDialog } from "@/components/RecalcDialog";
+import { RecalcDialog, ScopeBox } from "@/components/RecalcDialog";
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
 import { useAgentGroups, useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
@@ -600,17 +600,20 @@ function RangeRecalcPrompt({ rule, onClose }: { rule: CommissionRule; onClose: (
   const [recalc, setRecalc] = useState(false);
   const q = useQuery({ queryKey: ["range-policies", rule.id], queryFn: () => apiGet<RangePolicies>(`/commission/rules/${rule.id}/range-policies`) });
   const n = q.data?.count ?? 0;
-  if (recalc && q.data) return <RecalcDialog policyIds={q.data.policy_ids} onClose={onClose} />;
+  if (recalc && q.data) return <RecalcDialog policyIds={q.data.policy_ids} ruleId={rule.id} onClose={onClose} />;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-testid="range-recalc-prompt" className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="font-heading">Rate saved for {rule.valid_from} → {rule.valid_to ?? "onwards"}</DialogTitle>
           <DialogDescription>
-            New policies in this range get the revised rate. {q.isLoading ? "Checking existing policies…" : `${n} existing ${rule.insurer ?? ""} polic${n === 1 ? "y" : "ies"} with risk start in this range keep their saved commission.`}
+            New policies in this range get the revised rate. {q.isLoading ? "Checking existing policies…" : `${n} existing polic${n === 1 ? "y" : "ies"} covered by this rule (same company, broker / partner, product and every other condition, risk start in this range) keep their saved commission.`}
             {" "}Only if the revision must also correct them, review the existing vs revised amounts and recalculate (admin, with a reason — every change is audited). Policies outside the range are never touched.
           </DialogDescription>
         </DialogHeader>
+        {q.data?.scope && <ScopeBox scope={q.data.scope} testId="range-recalc-scope" />}
+        {q.data && q.data.count === 0 && <p className="text-sm text-muted-foreground" data-testid="range-recalc-empty">No eligible policies found for the selected broker and commission grid.</p>}
+        {!!q.data?.excluded && <p className="text-xs text-muted-foreground" data-testid="range-recalc-excluded">{q.data.excluded} other polic{q.data.excluded === 1 ? "y" : "ies"} in this date range are not covered by this rule (other broker, company, product…) and are left out.</p>}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="range-recalc-skip">Keep existing policies unchanged</Button>
           <Button disabled={!n} onClick={() => setRecalc(true)} data-testid="range-recalc-review">Review & recalculate {n > 500 ? "first 500" : n}</Button>

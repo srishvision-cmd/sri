@@ -9,6 +9,7 @@ from lib.auth import require_roles
 from lib.db import db
 from lib.snapshot import blocked_reason, fresh_values, resnapshot, values_of
 from lib.commission import _overlap_text, commissions_for, load_full_context
+from lib.recalc_scope import broker_names, condition_miss, grid_miss, load_rule, scope_of, tally
 from models.recalc import CommissionAudit, MissingPayableAgent, MissingPayables, RecalcApplyIn, RecalcPreview, RecalcPreviewIn, RecalcResult, RecalcRow
 from models.user import User
 from routers.commission import _today
@@ -31,14 +32,28 @@ async def _load(ids: list[str]) -> list[dict]:
     return sorted(docs, key=lambda d: order[d["id"]])
 
 
-async def _preview(docs: list[dict], ctx: tuple | None = None) -> RecalcPreview:
+async def _preview(docs: list[dict], ctx: tuple | None = None, rule_id: Optional[str] = None) -> RecalcPreview:
+    """With rule_id, every policy is re-validated on the server against that rule's full scope; policies outside it are
+    excluded (counted with a reason, never listed, never recalculated) — the same check for preview and execution."""
     ctx = ctx or await load_full_context()  # grid, partners, holds read once for the whole batch, not once per policy
-    current = await commissions_for(docs, ctx=ctx)  # the stored snapshot (frozen now if it was not yet)
     out = RecalcPreview()
+    fresh_by_id: dict = {}
+    if rule_id:
+        rule, brokers = await load_rule(rule_id), await broker_names()
+        out.scope = await scope_of(rule, brokers)
+        agents, keep, reasons = ctx[1], [], []
+        for d in docs:
+            miss = condition_miss(rule, d, agents, brokers)
+            if not miss:
+                fresh_by_id[d["id"]] = await fresh_values(d, ctx)
+                miss = grid_miss(rule, fresh_by_id[d["id"]])
+            (reasons.append(miss) if miss else keep.append(d))
+        docs, out.excluded, out.excluded_reasons = keep, len(reasons), tally(reasons)
+    current = await commissions_for(docs, ctx=ctx) if docs else {}  # the stored snapshot (frozen now if it was not yet)
     for i, d in enumerate(docs):
         if i:
             await asyncio.sleep(RECALC_PAUSE)
-        before, after = values_of(current.get(d["id"])), values_of(await fresh_values(d, ctx))
+        before, after = values_of(current.get(d["id"])), values_of(fresh_by_id.get(d["id"]) or await fresh_values(d, ctx))
         f = d.get("fields") or {}
         row = RecalcRow(policy_id=d["id"], policy_number=f.get("policy_number"), customer_name=f.get("customer_name"), agent_name=d.get("agent_name"),
                         status=d.get("status") or "", before=before, after=after, changed=before != after, blocked=blocked_reason(d))
@@ -54,7 +69,7 @@ async def _preview(docs: list[dict], ctx: tuple | None = None) -> RecalcPreview:
 @router.post("/commission/recalculate/preview", response_model=RecalcPreview)
 async def recalc_preview(body: RecalcPreviewIn, _: User = Depends(admin_only)):
     """Existing (snapshot) vs revised commission for the selected policies — nothing is saved."""
-    return await _preview(await _load(body.policy_ids))
+    return await _preview(await _load(body.policy_ids), rule_id=body.rule_id)
 
 
 @router.post("/commission/recalculate", response_model=RecalcResult)
@@ -62,8 +77,9 @@ async def recalc_apply(body: RecalcApplyIn, user: User = Depends(admin_only)):
     """Replace the snapshot of exactly the selected, unsettled policies with today's grid; every change is audited."""
     docs = await _load(body.policy_ids)
     ctx = await load_full_context()
-    pre = await _preview(docs, ctx)
-    res = RecalcResult(batch_id=str(uuid.uuid4()), rows=pre.rows, eligible=pre.eligible, changed=pre.changed, blocked=pre.blocked)
+    pre = await _preview(docs, ctx, body.rule_id)  # execution re-validates scope + protection; stale selections are dropped
+    res = RecalcResult(batch_id=str(uuid.uuid4()), rows=pre.rows, eligible=pre.eligible, changed=pre.changed, blocked=pre.blocked,
+                       scope=pre.scope, excluded=pre.excluded, excluded_reasons=pre.excluded_reasons)
     by_id = {d["id"]: d for d in docs}
     for row in res.rows:
         if row.blocked:
@@ -71,6 +87,11 @@ async def recalc_apply(body: RecalcApplyIn, user: User = Depends(admin_only)):
         if res.updated:
             await asyncio.sleep(RECALC_PAUSE)
         doc = await db.policies.find_one({"id": row.policy_id}, {"_id": 0, "history": 0}) or by_id[row.policy_id]
+        if blocked_reason(doc):  # settled between preview and now (statement / confirmed deduction) → never touched
+            row.blocked = blocked_reason(doc)
+            res.blocked += 1
+            res.eligible -= 1
+            continue
         row.before, row.after = await resnapshot(doc, user, "admin_recalculate", body.reason.strip(), res.batch_id, ctx)
         row.changed = row.before != row.after
         res.updated += 1

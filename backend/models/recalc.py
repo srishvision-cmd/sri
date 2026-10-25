@@ -19,6 +19,26 @@ class CommissionValues(BaseModel):
 
 class RecalcPreviewIn(BaseModel):
     policy_ids: List[str] = Field(min_length=1, max_length=500)
+    rule_id: Optional[str] = None  # recalculating for one grid rule: every policy is re-checked against that rule's full scope
+
+
+class RecalcScope(BaseModel):
+    """The grid rule a recalculation is limited to."""
+    rule_id: str
+    rule_name: Optional[str] = None
+    kind: str
+    insurer: Optional[str] = None  # None = all companies
+    brokers: List[str] = []  # empty = all brokers
+    partner: Optional[str] = None  # payable rule for one partner / group
+    products: List[str] = []
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+    rate: Optional[str] = None
+
+
+class ExcludedReason(BaseModel):
+    reason: str
+    count: int
 
 
 class RecalcApplyIn(RecalcPreviewIn):
@@ -42,6 +62,9 @@ class RecalcPreview(BaseModel):
     eligible: int = 0
     changed: int = 0
     blocked: int = 0
+    scope: Optional[RecalcScope] = None
+    excluded: int = 0  # selected policies outside the rule's scope — not listed, never recalculated
+    excluded_reasons: List[ExcludedReason] = []
 
 
 class RecalcResult(RecalcPreview):
@@ -83,3 +106,6 @@ class RangePolicies(BaseModel):
     valid_to: Optional[str] = None
     count: int
     policy_ids: List[str] = []  # first 500
+    scope: Optional[RecalcScope] = None
+    excluded: int = 0  # policies in the date range that the rule does not cover (other broker / insurer / product…)
+    excluded_reasons: List[ExcludedReason] = []
