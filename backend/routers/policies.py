@@ -92,7 +92,7 @@ ALLOWED = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png",
 EXT_TO_MIME = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 _tasks: set = set()
 # OCR jobs run concurrently on worker threads; cap them so a big batch can't exhaust the pod
-OCR_CONCURRENCY = int(os.environ.get("OCR_CONCURRENCY") or 3)  # Launch pod is 0.5 CPU / 2Gi: keep parallel OCR low so big batches leave room for page requests
+OCR_CONCURRENCY = int(os.environ.get("OCR_CONCURRENCY") or 2)  # Launch pod is 0.5 CPU / 2Gi: keep parallel OCR low so big batches leave room for page requests
 _ocr_slots = asyncio.Semaphore(OCR_CONCURRENCY)
 PENDING_OCR = ("uploaded", "processing")  # stored file waiting for / inside OCR — not reviewable yet
 OCR_MAX_ATTEMPTS = 3  # a file that crashes OCR this many times is marked failed (Retry re-queues it)

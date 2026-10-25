@@ -47,10 +47,10 @@ const BLANK = (kind: RuleKind): CommissionRuleIn => ({
 
 type NumKey = "gvw_min" | "gvw_max" | "cc_min" | "cc_max" | "seating_min" | "seating_max" | "od_percent" | "tp_percent" | "net_percent" | "odtp_percent" | "flat_amount";
 
-function NumInput({ label, value, onChange, testId, suffix }: { label: string; value: number | null; onChange: (v: number | null) => void; testId: string; suffix?: string }) {
+function NumInput({ label, value, onChange, testId, suffix, required }: { label: string; value: number | null; onChange: (v: number | null) => void; testId: string; suffix?: string; required?: boolean }) {
   return (
     <div className="space-y-1">
-      <Label className="text-xs">{label}</Label>
+      <Label className="text-xs">{label}{required && <> <Req /></>}</Label>
       <div className="relative">
         <Input type="number" step="any" min="0" data-testid={testId} value={value ?? ""} onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))} className={cn("font-mono", suffix && "pr-7")} />
         {suffix && <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">{suffix}</span>}
@@ -259,6 +259,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
   const ALL_PICK = "*all*";
   const [insurerChosen, setInsurerChosen] = useState(!!editing || !!preset?.insurer);
   const [ptypeChosen, setPtypeChosen] = useState(!!editing || !!initType);
+  const [coverChosen, setCoverChosen] = useState(!!editing);
   const rules = useQuery({ queryKey: ["commission-rules"], queryFn: () => apiGet<CommissionRule[]>("/commission/rules") });
   const set = <K extends keyof CommissionRuleIn>(k: K, v: CommissionRuleIn[K]) => setR((x) => ({ ...x, [k]: v }));
   const num = (k: NumKey) => ({ value: r[k], onChange: (v: number | null) => set(k, v) });
@@ -277,15 +278,16 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
   // mandatory fields — Save stays off until every one is filled
   const month = today.slice(0, 7);
   const productMissing = !!ptype && r.products.length === 0;  // "All products" (no type) needs no product
-  const pctMissing = [r.od_percent, r.tp_percent, r.net_percent, r.odtp_percent].every((v) => v == null);
+  const pctMissing = [r.od_percent, r.tp_percent, r.net_percent].every((v) => v == null);  // OD / TP / Net — at least one
+  const coverMissing = COVER_TYPES.includes(ptype) && !coverChosen;  // Package / SATP must be picked ("Both" is a valid pick)
   const dateMissing = !r.valid_from;
   const dateOutside = !!r.valid_from && r.valid_from.slice(0, 7) !== month;
   const missing = {
-    name: !r.name.trim(), insurer: !insurerChosen, ptype: !ptypeChosen, product: productMissing, pct: pctMissing, date: dateMissing || dateOutside,
+    name: !r.name.trim(), insurer: !insurerChosen, ptype: !ptypeChosen, product: productMissing, pct: pctMissing, cover: coverMissing, date: dateMissing || dateOutside,
   };
   const blockers = [
     missing.insurer && "Insurance company", missing.ptype && "Product type", productMissing && (ptype === "PCV" ? "PCV product" : "Product"),
-    missing.name && "Rule name", pctMissing && "Commission % (OD, TP, Net or OD+TP)",
+    missing.name && "Rule name", pctMissing && "Commission % (OD, TP or Net)", coverMissing && "Package / SATP",
     dateMissing && "Revised rate applicable from", dateOutside && "Rate effective date must be within the current month", gvwMissing && "GVW slab",
   ].filter(Boolean) as string[];
   const [tried, setTried] = useState(false);
@@ -443,8 +445,9 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
           )}
           {COVER_TYPES.includes(ptype) && (
             <div className="space-y-1">
-              <Label className="text-xs">Package / SATP</Label>
-              <SimpleSelect value={r.cover} onChange={(v) => set("cover", v === "package" || v === "satp" ? v : "any")} placeholder="Cover" testId="rule-cover-select" className="w-full"
+              <Label className="text-xs">Package / SATP <Req /></Label>
+              <SimpleSelect value={coverChosen ? r.cover : ""} onChange={(v) => { setCoverChosen(!!v); set("cover", v === "package" || v === "satp" ? v : "any"); }}
+                placeholder="Select cover" testId="rule-cover-select" className={cn("w-full", tried && bad("cover"))}
                 options={COVER_OPTS} />
             </div>
           )}
@@ -524,11 +527,11 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
         </div>
 
         <div className={cn("rounded-lg border border-sky-500/30 bg-sky-500/5 p-3", tried && bad("pct"))} data-testid="rule-commission-section">
-          <p className="label-caps mb-2 text-sky-300">Commission <Req /> — fill at least one % (they are added together)</p>
+          <p className="label-caps mb-2 text-sky-300">Commission <Req /> — fill at least one of OD % / TP % / Net % (all are added together)</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <NumInput label="On OD premium" suffix="%" testId="rule-od-percent" {...num("od_percent")} />
-            <NumInput label="On TP premium" suffix="%" testId="rule-tp-percent" {...num("tp_percent")} />
-            <NumInput label="On Net premium" suffix="%" testId="rule-net-percent" {...num("net_percent")} />
+            <NumInput label="On OD premium" suffix="%" testId="rule-od-percent" required {...num("od_percent")} />
+            <NumInput label="On TP premium" suffix="%" testId="rule-tp-percent" required {...num("tp_percent")} />
+            <NumInput label="On Net premium" suffix="%" testId="rule-net-percent" required {...num("net_percent")} />
             <NumInput label="On OD + TP" suffix="%" testId="rule-odtp-percent" {...num("odtp_percent")} />
             <NumInput label="Flat amount" suffix="₹" testId="rule-flat-amount" {...num("flat_amount")} />
           </div>

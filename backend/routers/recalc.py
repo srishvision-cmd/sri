@@ -18,6 +18,8 @@ from routers.rule_tools import _current, payable_source
 router = APIRouter()
 admin_only = require_roles("admin")
 LIVE = {"is_deleted": {"$ne": True}}
+# bulk recalculation runs strictly one policy at a time with a short pause between each, so big batches never spike the CPU
+RECALC_PAUSE = 0.05  # seconds
 
 
 async def _load(ids: list[str]) -> list[dict]:
@@ -32,7 +34,9 @@ async def _load(ids: list[str]) -> list[dict]:
 async def _preview(docs: list[dict]) -> RecalcPreview:
     current = await commissions_for(docs)  # the stored snapshot (frozen now if it was not yet)
     out = RecalcPreview()
-    for d in docs:
+    for i, d in enumerate(docs):
+        if i:
+            await asyncio.sleep(RECALC_PAUSE)
         before, after = values_of(current.get(d["id"])), values_of(await fresh_values(d))
         f = d.get("fields") or {}
         row = RecalcRow(policy_id=d["id"], policy_number=f.get("policy_number"), customer_name=f.get("customer_name"), agent_name=d.get("agent_name"),
@@ -62,6 +66,8 @@ async def recalc_apply(body: RecalcApplyIn, user: User = Depends(admin_only)):
     for row in res.rows:
         if row.blocked:
             continue
+        if res.updated:
+            await asyncio.sleep(RECALC_PAUSE)
         doc = await db.policies.find_one({"id": row.policy_id}, {"_id": 0, "history": 0}) or by_id[row.policy_id]
         row.before, row.after = await resnapshot(doc, user, "admin_recalculate", body.reason.strip(), res.batch_id)
         row.changed = row.before != row.after
