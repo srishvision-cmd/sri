@@ -255,6 +255,10 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
   if (!editing && !keepProducts && initType === "PCV" && initial.products.length === typesInit.PCV.length) initial.products = [];
   const [r, setR] = useState<CommissionRuleIn>(initial);
   const [ptype, setPtype] = useState(initType);
+  // Insurer / product type start blank on a new rule; "All insurers" / "All products" are explicit choices the admin can pick
+  const ALL_PICK = "*all*";
+  const [insurerChosen, setInsurerChosen] = useState(!!editing || !!preset?.insurer);
+  const [ptypeChosen, setPtypeChosen] = useState(!!editing || !!initType);
   const rules = useQuery({ queryKey: ["commission-rules"], queryFn: () => apiGet<CommissionRule[]>("/commission/rules") });
   const set = <K extends keyof CommissionRuleIn>(k: K, v: CommissionRuleIn[K]) => setR((x) => ({ ...x, [k]: v }));
   const num = (k: NumKey) => ({ value: r[k], onChange: (v: number | null) => set(k, v) });
@@ -272,15 +276,15 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
   const gvwMissing = ptype === "GCV" && r.gvw_min == null && r.gvw_max == null;
   // mandatory fields — Save stays off until every one is filled
   const month = today.slice(0, 7);
-  const productMissing = !ptype || r.products.length === 0;
+  const productMissing = !!ptype && r.products.length === 0;  // "All products" (no type) needs no product
   const pctMissing = [r.od_percent, r.tp_percent, r.net_percent, r.odtp_percent].every((v) => v == null);
   const dateMissing = !r.valid_from;
   const dateOutside = !!r.valid_from && r.valid_from.slice(0, 7) !== month;
   const missing = {
-    name: !r.name.trim(), insurer: !r.insurer, ptype: !ptype, product: productMissing, pct: pctMissing, date: dateMissing || dateOutside,
+    name: !r.name.trim(), insurer: !insurerChosen, ptype: !ptypeChosen, product: productMissing, pct: pctMissing, date: dateMissing || dateOutside,
   };
   const blockers = [
-    missing.insurer && "Insurance company", missing.ptype && "Product type", ptype && productMissing && (ptype === "PCV" ? "PCV product" : "Product"),
+    missing.insurer && "Insurance company", missing.ptype && "Product type", productMissing && (ptype === "PCV" ? "PCV product" : "Product"),
     missing.name && "Rule name", pctMissing && "Commission % (OD, TP, Net or OD+TP)",
     dateMissing && "Revised rate applicable from", dateOutside && "Rate effective date must be within the current month", gvwMissing && "GVW slab",
   ].filter(Boolean) as string[];
@@ -368,8 +372,9 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
 
           <div className="space-y-1">
             <Label className="text-xs">1. Insurance company <Req /></Label>
-            <SimpleSelect value={r.insurer ?? ""} onChange={(v) => set("insurer", v || null)} placeholder="Select insurer" testId="rule-insurer-select" className={cn("w-full", tried && bad("insurer"))}
-              options={insurerOptions.map((i) => ({ value: i, label: i }))} />
+            <SimpleSelect value={insurerChosen ? r.insurer ?? ALL_PICK : ""} onChange={(v) => { setInsurerChosen(!!v); set("insurer", v && v !== ALL_PICK ? v : null); }}
+              placeholder="Select insurer" testId="rule-insurer-select" className={cn("w-full", tried && bad("insurer"))}
+              options={[{ value: ALL_PICK, label: "All insurers" }, ...insurerOptions.map((i) => ({ value: i, label: i }))]} />
           </div>
           <div className="space-y-1">
             <Label className="text-xs">2. Brokers — none = all</Label>
@@ -391,8 +396,9 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
 
           <div className="space-y-1">
             <Label className="text-xs">3. Product type <Req /></Label>
-            <SimpleSelect value={ptype} onChange={changeType} placeholder="Select product type" testId="rule-product-type-select" className={cn("w-full", tried && bad("ptype"))}
-              options={Object.keys(types).map((t) => ({ value: t, label: t }))} />
+            <SimpleSelect value={ptypeChosen ? ptype || ALL_PICK : ""} onChange={(v) => { setPtypeChosen(!!v); changeType(v === ALL_PICK ? "" : v); }}
+              placeholder="Select product type" testId="rule-product-type-select" className={cn("w-full", tried && bad("ptype"))}
+              options={[{ value: ALL_PICK, label: "All products" }, ...Object.keys(types).map((t) => ({ value: t, label: t }))]} />
           </div>
           {ptype && types[ptype].length > 1 ? (
             <div className="space-y-1">
@@ -412,8 +418,8 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
             </div>
           ) : (
             <div className="space-y-1">
-              <Label className="text-xs">Product <Req /></Label>
-              <Input disabled placeholder="Pick a product type first" data-testid="rule-product-single" className={cn(tried && bad("product"))} />
+              <Label className="text-xs">Product {!ptypeChosen && <Req />}</Label>
+              <Input disabled value={ptypeChosen ? "All products" : ""} placeholder="Pick a product type first" data-testid="rule-product-single" />
             </div>
           )}
           {(
