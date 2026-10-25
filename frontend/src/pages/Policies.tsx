@@ -5,7 +5,7 @@ import { ReassignAgent } from "@/components/ReassignAgent";
 import { BulkBroker } from "@/components/BulkBroker";
 import { RecalcDialog } from "@/components/RecalcDialog";
 import { Checkbox } from "@/components/ui/checkbox";
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Download, FileDown, FileSpreadsheet, RefreshCw, RotateCcw, Search } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Download, Eye, FileDown, FileSpreadsheet, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { ProductRemap } from "@/components/ProductRemap";
 import { ColumnPicker } from "@/components/ColumnPicker";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -494,6 +494,7 @@ export default function Policies() {
                   ) : c.label}
                 </TableHead>
               ))}
+              <TableHead className="text-right">Action</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody data-testid="policies-table-body">
@@ -501,9 +502,8 @@ export default function Policies() {
               <TableRow
                 key={p.id}
                 data-testid={`policy-row-${p.id}`}
-                onClick={() => navigate(`/policies/${p.id}`)}
                 data-partial={isPartial(p) || undefined}
-                className={cn("group cursor-pointer transition-colors duration-150", isPartial(p) && "bg-yellow-400/[0.07] shadow-[inset_3px_0_0_0_rgb(250_204_21)]")}
+                className={cn("group transition-colors duration-150", isPartial(p) && "bg-yellow-400/[0.07] shadow-[inset_3px_0_0_0_rgb(250_204_21)]")}
               >
                 {canSelect && (
                   <TableCell onClick={(e) => e.stopPropagation()}>
@@ -528,11 +528,16 @@ export default function Policies() {
                     {c.render(p)}
                   </TableCell>
                 ))}
+                <TableCell className="text-right">
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => navigate(`/policies/${p.id}`)} data-testid={`policy-view-${p.id}`}>
+                    <Eye className="size-3.5" /> View
+                  </Button>
+                </TableCell>
               </TableRow>
             ))}
             {!policies.isLoading && rows.length === 0 && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={columns.length + (canSelect ? 1 : 0)} className="py-12 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={columns.length + (canSelect ? 2 : 1)} className="py-12 text-center text-sm text-muted-foreground">
                   No policies match these filters.
                 </TableCell>
               </TableRow>
