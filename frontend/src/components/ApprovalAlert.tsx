@@ -33,7 +33,7 @@ export function ApprovalAlert() {
       </div>
       <ul className="mt-2 grid gap-1.5 sm:grid-cols-2" data-testid="approval-alert-list">
         {list.slice(0, 6).map((s) => (
-          <li key={s.id} className="flex items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs" data-testid={`approval-alert-item-${s.number}`}>
+          <li key={s.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs" data-testid={`approval-alert-item-${s.number}`}>
             <div className="min-w-0 flex-1">
               <b className="text-foreground">{s.number}</b> · {s.agent_name}
               <div className="truncate text-muted-foreground">{s.from_date} → {s.to_date} · {money(s.net_payable)} · by {s.created_by_name}</div>

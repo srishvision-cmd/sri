@@ -1,176 +1,383 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useOutletContext } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, FileStack, IndianRupee, UploadCloud, Wallet } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { buttonVariants } from "@/components/ui/button";
+import { Link, useNavigate, useOutletContext } from "react-router-dom";
+import {
+  AlertTriangle, BarChart3, CheckCircle2, CloudUpload, Eye, FileStack, FileText, IndianRupee, Percent, ScanLine, Scale, Users, Wallet, XCircle,
+} from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
+import { SimpleSelect } from "@/components/SimpleSelect";
 import { apiGet } from "@/lib/api";
-import { compactInr, fmtDateTime, money } from "@/lib/fields";
+import { useMeta } from "@/lib/auth";
+import { compactInr, filterQuery, fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { AgentRateCard, GroupStat, Policy, Stats, User } from "@/lib/types";
+import type { AgentRateCard, GroupStat, Policy, Role, Stats, User } from "@/lib/types";
 import { RateAlerts } from "@/components/RateAlerts";
 import { HoldNotice } from "@/components/HoldNotice";
 import { MissingPayablesAlert } from "@/components/MissingPayablesAlert";
 import { ApprovalAlert } from "@/components/ApprovalAlert";
 
-function Kpi({ label, value, sub, icon: Icon, tone, testId }: { label: string; value: string; sub?: string; icon: typeof FileStack; tone: string; testId: string }) {
+const LOW_NET = 10000; // partners below this net premium are highlighted
+const BAR_COLORS = ["#2563EB", "#10B981", "#2DD4BF", "#FACC15", "#F9A8B4", "#A78BFA", "#38BDF8", "#FB923C"];
+const AGE_COLORS = ["#0F9F6E", "#34C38F", "#5EE0D6", "#9ED8F7", "#BFE3FB", "#D4ECFC"];
+
+const pct = (v: number, total: number) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
+type ChartRow = GroupStat & { share: number; tag: string };
+
+/* ---------- date presets (upload date, IST) ---------- */
+const istToday = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+const shift = (iso: string, days: number) => new Date(Date.parse(iso) + days * 86400e3).toISOString().slice(0, 10);
+const RANGES: { value: string; label: string; from: () => string }[] = [
+  { value: "today", label: "Today", from: () => istToday() },
+  { value: "7", label: "Last 7 Days", from: () => shift(istToday(), -6) },
+  { value: "30", label: "Last 30 Days", from: () => shift(istToday(), -29) },
+  { value: "month", label: "This Month", from: () => `${istToday().slice(0, 7)}-01` },
+];
+type DashFilters = { branch: string; range: string; product: string; insurer: string };
+const NO_FILTERS: DashFilters = { branch: "", range: "", product: "", insurer: "" };
+function filtersToQuery(f: DashFilters): string {
+  const r = RANGES.find((x) => x.value === f.range);
+  return filterQuery({ branch: f.branch, product: f.product, insurer: f.insurer, ...(r ? { date_from: r.from(), date_to: istToday() } : {}) } as Record<string, string>);
+}
+
+/* ---------- small building blocks ---------- */
+function Card({ title, action, children, testId, className }: { title: string; action?: React.ReactNode; children: React.ReactNode; testId: string; className?: string }) {
   return (
-    <div className="rounded-xl border border-border bg-card p-5 transition-transform duration-150 hover:-translate-y-0.5">
-      <div className="flex items-center justify-between">
-        <span className="label-caps">{label}</span>
-        <Icon className={cn("size-4", tone)} />
+    <section data-testid={testId} className={cn("card-soft min-w-0 p-4 sm:p-5", className)}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">{title}</h3>
+        {action}
       </div>
-      <div data-testid={testId} className="mt-3 font-mono text-2xl font-semibold tracking-tight tabular">{value}</div>
-      {sub && <div className="mt-1 text-xs text-muted-foreground">{sub}</div>}
+      {children}
+    </section>
+  );
+}
+
+function ViewLink({ to, testId, label = "View Details" }: { to: string; testId: string; label?: string }) {
+  return <Link to={to} data-testid={testId} className="text-xs font-medium text-[#2563EB] transition-colors duration-150 hover:text-[#166534] hover:underline">{label}</Link>;
+}
+
+function Empty() {
+  return <div className="grid h-40 place-items-center text-sm text-muted-foreground">No data yet</div>;
+}
+
+const ICON_TONES = {
+  green: "bg-[#F0FDF4] text-[#16A34A]", blue: "bg-[#EFF6FF] text-[#2563EB]", orange: "bg-[#FFF7ED] text-[#EA580C]",
+  purple: "bg-[#F5F3FF] text-[#7C3AED]", teal: "bg-[#F0FDFA] text-[#0D9488]", amber: "bg-[#FFFBEB] text-[#D97706]",
+} as const;
+type Tone = keyof typeof ICON_TONES;
+
+function Kpi({ label, value, sub, icon: Icon, tone, testId }: { label: string; value: string; sub?: string; icon: typeof FileStack; tone: Tone; testId: string }) {
+  return (
+    <div className="card-soft flex items-start gap-3.5 p-4 transition-transform duration-150 hover:-translate-y-0.5" data-testid={`${testId}-card`}>
+      <div className={cn("grid size-11 shrink-0 place-items-center rounded-xl", ICON_TONES[tone])}><Icon className="size-5" /></div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-[#64748B]">{label}</span>
+          <BarChart3 className="size-3.5 shrink-0 text-[#2563EB]/70" />
+        </div>
+        <div data-testid={testId} className="mt-1 font-heading text-[22px] font-bold tracking-tight text-[#0F2747] tabular">{value}</div>
+        {sub && <div className="truncate text-xs text-[#64748B]">{sub}</div>}
+      </div>
     </div>
   );
 }
 
-const LOW_NET = 10000; // agents below this net premium are highlighted
+const QUICK: { to: string; label: string; icon: typeof FileStack; tone: Tone; roles: Role[]; testId: string; title?: string }[] = [
+  { to: "/upload", label: "Upload Policies (OCR)", icon: CloudUpload, tone: "green", roles: ["admin", "agent", "backoffice"], testId: "dashboard-upload-cta" },
+  { to: "/policies", label: "Policy MIS", icon: ScanLine, tone: "blue", roles: ["admin", "agent", "backoffice"], testId: "dashboard-open-mis" },
+  { to: "/commission", label: "Commission Grid", icon: Percent, tone: "orange", roles: ["admin"], testId: "quick-commission-grid" },
+  { to: "/outstanding", label: "Partner Outstanding", icon: Users, tone: "orange", roles: ["admin", "agent", "backoffice"], testId: "quick-partner-outstanding" },
+  { to: "/recon", label: "Premium Recon", icon: Scale, tone: "teal", roles: ["admin"], testId: "quick-premium-recon" },
+  { to: "/statements", label: "Reports", icon: FileText, tone: "purple", roles: ["admin", "agent"], testId: "quick-reports", title: "Commission Statements" },
+  { to: "/users", label: "Users & Access", icon: Users, tone: "blue", roles: ["admin"], testId: "quick-users-access" },
+];
 
-const pct = (v: number, total: number) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
-type ChartRow = GroupStat & { share: number; tag: string; axis: string };
+/** Horizontal bars: label · bar · value. Hover a row for net premium, policy count and share. */
+function HBars({ data, value, testId, lowBelow }: { data: GroupStat[]; value: "share" | "premium"; testId: string; lowBelow?: number }) {
+  const rows: ChartRow[] = useMemo(() => {
+    const total = data.reduce((a, d) => a + d.premium, 0);
+    return [...data].sort((a, b) => b.premium - a.premium).map((d) => { const share = pct(d.premium, total); return { ...d, share, tag: `${compactInr(d.premium)} · ${share}%` }; });
+  }, [data]);
+  const max = Math.max(1, ...rows.map((r) => r.premium));
+  if (!rows.length) return <Empty />;
+  return (
+    <ul data-testid={testId} className="max-h-56 space-y-2.5 overflow-y-auto pr-1">
+      {rows.map((r, i) => {
+        const low = lowBelow != null && r.premium < lowBelow;
+        return (
+          <li key={r.label} className="grid grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 text-[13px]" data-testid={`${testId}-row-${i}`}
+            title={`${r.label}\nNet premium: ${money(r.premium)}${low ? ` (below ${compactInr(lowBelow!)})` : ""}\nPolicies: ${r.count}\nShare of net premium: ${r.share}%`}>
+            <span className="truncate text-[#0F2747]">{r.label}</span>
+            <span className="h-3.5 overflow-hidden rounded-sm bg-[#F1F5F9]">
+              <span className="block h-full rounded-sm transition-[width] duration-500" style={{ width: `${Math.max(2, (r.premium / max) * 100)}%`, background: low ? "#DC2626" : BAR_COLORS[i % BAR_COLORS.length] }} />
+            </span>
+            <span className="w-16 text-right font-mono text-xs text-[#0F2747] tabular">{value === "share" ? `${r.share}%` : compactInr(r.premium)}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
-function ChartTip({ active, payload, lowBelow }: { active?: boolean; payload?: { payload: ChartRow }[]; lowBelow?: number }) {
+function ChartTip({ active, payload }: { active?: boolean; payload?: { payload: ChartRow }[] }) {
   const d = active && payload?.[0]?.payload;
   if (!d) return null;
-  const low = lowBelow != null && d.premium < lowBelow;
   return (
-    <div className="rounded-lg border border-border bg-white px-3 py-2 text-xs text-[#102A43] shadow-md">
+    <div className="rounded-lg border border-border bg-white px-3 py-2 text-xs text-[#0F2747] shadow-md">
       <div className="mb-1 font-semibold">{d.label}</div>
-      <div>Net premium: <b className="font-mono">{money(d.premium)}</b>{low && <span className="ml-1 text-red-700">(below {compactInr(lowBelow)})</span>}</div>
+      <div>Net premium: <b className="font-mono">{money(d.premium)}</b></div>
       <div>Policies: <b className="font-mono">{d.count}</b></div>
       <div>Share of net premium: <b className="font-mono">{d.share}%</b></div>
     </div>
   );
 }
 
-/** One-line value label above a column (recharts' default label wraps inside the bar width). */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function TopLabel(props: any) {
-  const x = Number(props.x ?? 0) + Number(props.width ?? 0) / 2;
-  return <text x={x} y={Number(props.y ?? 0) - 6} textAnchor="middle" fontSize={10} fill="#334E68">{props.value}</text>;
-}
-
-/** Columns of net premium with policy count + share % per row (hover a bar for the details). */
-function PremiumChart({ title, data, testId, lowBelow, unit = "business share" }: { title: string; data: GroupStat[]; testId: string; lowBelow?: number; unit?: string }) {
+function AgeChart({ data }: { data: GroupStat[] }) {
   const rows: ChartRow[] = useMemo(() => {
     const total = data.reduce((a, d) => a + d.premium, 0);
-    return data.map((d) => { const share = pct(d.premium, total); return { ...d, share, tag: `${compactInr(d.premium)} · ${share}%`, axis: `${d.label} (${d.count})` }; });
+    return data.map((d) => { const share = pct(d.premium, total); return { ...d, share, tag: compactInr(d.premium) }; });
   }, [data]);
-  const low = lowBelow == null ? 0 : rows.filter((d) => d.premium < lowBelow).length;
-  const totalCount = rows.reduce((a, d) => a + d.count, 0);
+  if (!rows.length) return <Empty />;
   return (
-    <div data-testid={testId} className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5">
-      <div className="mb-3 flex items-baseline justify-between gap-2">
-        <h3 className="font-heading text-sm font-semibold">{title}</h3>
-        <span className="text-xs text-muted-foreground" data-testid={`${testId}-total`}>{totalCount} policies · net premium ₹ · {unit} %</span>
-      </div>
-      {lowBelow != null && low > 0 && (
-        <p data-testid={`${testId}-low-count`} className="-mt-1 mb-3 text-xs text-red-300">{low} partner{low === 1 ? "" : "s"} below {compactInr(lowBelow)} net premium (red bars)</p>
-      )}
-      {rows.length === 0 ? (
-        <div className="grid h-48 place-items-center text-sm text-muted-foreground">No data yet</div>
-      ) : (
-        <div className="overflow-x-auto" data-testid={`${testId}-scroll`}>
-          {/* vertical columns: categories on X, net premium on Y; scrolls sideways on small screens instead of squashing */}
-          <div style={{ minWidth: Math.max(280, rows.length * 92) }}>
-            <ResponsiveContainer width="100%" height={320}>
-              <BarChart data={rows} margin={{ top: 28, right: 12, left: 4, bottom: 8 }}>
-                <CartesianGrid vertical={false} stroke="#DCE4EE" />
-                <XAxis dataKey="axis" interval={0} angle={-30} textAnchor="end" height={78} stroke="#52647A" fontSize={11}
-                  tickFormatter={(v: string) => (v.length > 22 ? v.slice(0, 21) + "…" : v)} />
-                <YAxis type="number" tickFormatter={(v: number) => compactInr(v)} stroke="#52647A" fontSize={11} width={62} />
-                <Tooltip cursor={{ fill: "rgba(37,99,235,0.06)" }} content={<ChartTip lowBelow={lowBelow} />} />
-                <Bar dataKey="premium" fill="#2563EB" radius={[4, 4, 0, 0]} maxBarSize={44} isAnimationActive>
-                  {rows.map((d) => <Cell key={d.label} fill={lowBelow != null && d.premium < lowBelow ? "#B91C1C" : "#2563EB"} />)}
-                  <LabelList dataKey="tag" content={(p) => <TopLabel {...p} />} />
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
+    <div data-testid="chart-by-vehicle-age-plot" className="h-56">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={rows} margin={{ top: 22, right: 6, left: 0, bottom: 0 }}>
+          <CartesianGrid vertical={false} stroke="#E2E8F0" />
+          <XAxis dataKey="label" interval={0} stroke="#64748B" fontSize={11} tickLine={false} axisLine={false} />
+          <YAxis tickFormatter={(v: number) => compactInr(v)} stroke="#64748B" fontSize={10} width={70} tickLine={false} axisLine={false} />
+          <Tooltip cursor={{ fill: "rgba(22,163,74,0.06)" }} content={<ChartTip />} />
+          <Bar dataKey="premium" radius={[5, 5, 0, 0]} maxBarSize={42} isAnimationActive>
+            {rows.map((d, i) => <Cell key={d.label} fill={AGE_COLORS[i % AGE_COLORS.length]} />)}
+            <LabelList dataKey="tag" position="top" fontSize={10} fill="#0F2747" fontWeight={600} />
+          </Bar>
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }
 
+function StatusDonut({ s }: { s: Stats | undefined }) {
+  const total = s?.total ?? 0;
+  const parts = s
+    ? [
+        { key: "verified", label: "Verified", value: s.verified, color: "#16A34A" },
+        { key: "pending", label: "Pending Review", value: s.extracted + s.flagged, color: "#F59E0B" },
+        { key: "failed", label: "OCR Failed", value: s.failed, color: "#DC2626" },
+        ...(s.processing ? [{ key: "processing", label: "In OCR", value: s.processing, color: "#38BDF8" }] : []),
+      ]
+    : [];
+  const shown = parts.filter((p) => p.value > 0);
+  return (
+    <div className="flex flex-wrap items-center gap-6">
+      <div className="relative size-40 shrink-0">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={shown.length ? shown : [{ key: "none", label: "None", value: 1, color: "#E2E8F0" }]} dataKey="value" nameKey="label" innerRadius="70%" outerRadius="100%" startAngle={90} endAngle={-270} stroke="none" isAnimationActive>
+              {(shown.length ? shown : [{ key: "none", color: "#E2E8F0" }]).map((p) => <Cell key={p.key} fill={p.color} />)}
+            </Pie>
+            {shown.length > 0 && <Tooltip formatter={(v) => [`${v} (${pct(Number(v), total)}%)`, ""]} />}
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 grid place-content-center text-center">
+          <div className="font-heading text-2xl font-bold text-[#0F2747] tabular" data-testid="status-donut-total">{total}</div>
+          <div className="text-xs text-[#64748B]">Policies</div>
+        </div>
+      </div>
+      <ul className="min-w-40 flex-1 space-y-3 text-[13px]" data-testid="status-legend">
+        {parts.map((p) => (
+          <li key={p.key} className="flex items-center gap-2.5" data-testid={`status-legend-${p.key}`}>
+            <span className="size-2.5 rounded-full" style={{ background: p.color }} />
+            <span className="flex-1 text-[#0F2747]">{p.label}</span>
+            <span className="font-mono text-xs text-[#0F2747] tabular">{p.value} ({pct(p.value, total)}%)</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ago(iso: string): string {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min${m === 1 ? "" : "s"} ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} hr${h === 1 ? "" : "s"} ago`;
+  const d = Math.round(h / 24);
+  return d < 30 ? `${d} day${d === 1 ? "" : "s"} ago` : fmtDate(iso);
+}
+
+const ACTIVITY: Record<string, [string, typeof FileStack, Tone]> = {
+  verified: ["Policy verified", CheckCircle2, "green"], extracted: ["OCR completed — pending review", ScanLine, "blue"],
+  flagged: ["Policy flagged for review", AlertTriangle, "amber"], failed: ["OCR failed", XCircle, "orange"],
+  processing: ["OCR running", ScanLine, "blue"], uploaded: ["Policy uploaded", CloudUpload, "green"], duplicate: ["Duplicate rejected", XCircle, "orange"],
+};
+
+/** Latest policy events, from the same recent-policies list the table uses (no extra data source). */
+function RecentActivity({ items }: { items: Policy[] }) {
+  if (!items.length) return <Empty />;
+  return (
+    <ol className="relative space-y-3.5 before:absolute before:bottom-2 before:left-[15px] before:top-2 before:w-px before:bg-[#E2E8F0]" data-testid="recent-activity-list">
+      {items.slice(0, 5).map((p) => {
+        const [label, Icon, tone] = ACTIVITY[p.status] ?? ["Policy uploaded", CloudUpload, "green"];
+        const when = p.status === "verified" && p.verified_at ? p.verified_at : p.updated_at || p.created_at;
+        return (
+          <li key={p.id} className="relative flex gap-3" data-testid={`recent-activity-${p.id}`}>
+            <span className={cn("z-10 grid size-8 shrink-0 place-items-center rounded-full ring-4 ring-white", ICON_TONES[tone])}><Icon className="size-4" /></span>
+            <div className="min-w-0 text-xs">
+              <div className="font-semibold text-[#0F2747]">{label}</div>
+              <div className="truncate text-[#64748B]">{p.fields.vehicle_reg_no ?? p.fields.policy_number ?? p.file_name ?? "Policy"} · {ago(when)}</div>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+type TabKey = "" | "extracted" | "failed";
+
 export default function Dashboard() {
   const me = useOutletContext<User>();
-  const stats = useQuery({ queryKey: ["stats"], queryFn: () => apiGet<Stats>("/stats") });
-  const recent = useQuery({ queryKey: ["policies", "dashboard-recent"], queryFn: () => apiGet<Policy[]>("/policies?limit=6") });
+  const navigate = useNavigate();
+  const meta = useMeta();
+  const [draft, setDraft] = useState<DashFilters>(NO_FILTERS);
+  const [applied, setApplied] = useState<DashFilters>(NO_FILTERS);
+  const [tab, setTab] = useState<TabKey>("");
+  const [productBy, setProductBy] = useState<"product" | "lob">("product");
+  const qs = filtersToQuery(applied);
+  const stats = useQuery({ queryKey: ["stats", qs], queryFn: () => apiGet<Stats>(`/stats${qs ? `?${qs}` : ""}`) });
+  const recentQs = [qs, "limit=6", tab && `status=${tab}`].filter(Boolean).join("&");
+  const recent = useQuery({ queryKey: ["policies", "dashboard-recent", recentQs], queryFn: () => apiGet<Policy[]>(`/policies?${recentQs}`) });
+  const activityQs = [qs, "limit=6"].filter(Boolean).join("&");
+  const activity = useQuery({ queryKey: ["policies", "dashboard-recent", activityQs], queryFn: () => apiGet<Policy[]>(`/policies?${activityQs}`) });
   const myRates = useQuery({ queryKey: ["my-rates", ""], queryFn: () => apiGet<AgentRateCard>("/commission/my-rates"), enabled: me.role === "agent" });
   const s = stats.isError ? undefined : stats.data;
   const pending = s ? s.extracted + s.flagged + s.failed : 0;
-  const scopeLabel = me.role === "admin" ? "All branches" : me.role === "agent" ? "Your policies" : `${me.branch} branch + mapped team`;
+  const recentRows = recent.isError ? [] : recent.data ?? [];
+  const m = meta.data;
+  const sel = "h-10 w-full rounded-lg border-[#E2E8F0] bg-white text-[13px] font-medium text-[#0F2747] sm:w-40";
+  const tabs: { key: TabKey; label: string; count?: number }[] = [
+    { key: "", label: "All", count: s?.total }, { key: "extracted", label: "Pending Review", count: s?.extracted }, { key: "failed", label: "OCR Failed", count: s?.failed },
+  ];
 
   return (
-    <div className="space-y-6 animate-rise">
+    <div className="space-y-4 animate-rise">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p className="label-caps">{scopeLabel}</p>
-          <h2 data-testid="dashboard-greeting" className="mt-1 font-heading text-2xl font-bold tracking-tight">
-            Good to see you, {me.full_name.split(" ")[0]}
-          </h2>
+          <h2 className="font-heading text-[30px] font-extrabold leading-tight tracking-tight text-[#0F2747]">Dashboard</h2>
+          <p data-testid="dashboard-greeting" className="text-[15px] text-[#64748B]">Good to see you, {me.full_name.split(" ")[0]}</p>
         </div>
-        <div className="flex gap-2">
-          <Link to="/policies" data-testid="dashboard-open-mis" className={buttonVariants({ variant: "outline" })}>
-            <FileStack className="size-4" /> Open MIS
-          </Link>
-          <Link to="/upload" data-testid="dashboard-upload-cta" className={buttonVariants()}>
-            <UploadCloud className="size-4" /> Upload policies
-          </Link>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="dashboard-filters">
+          {me.role !== "agent" && (
+            <SimpleSelect value={draft.branch} onChange={(v) => setDraft({ ...draft, branch: v })} allLabel="All Branches" placeholder="All Branches" testId="dashboard-filter-branch" className={sel}
+              options={(m?.branches ?? []).map((b) => ({ value: b, label: b }))} />
+          )}
+          <SimpleSelect value={draft.range} onChange={(v) => setDraft({ ...draft, range: v })} allLabel="All Time" placeholder="All Time" testId="dashboard-filter-range" className={sel} searchable={false}
+            options={RANGES.map(({ value, label }) => ({ value, label }))} />
+          <SimpleSelect value={draft.product} onChange={(v) => setDraft({ ...draft, product: v })} allLabel="All Products" placeholder="All Products" testId="dashboard-filter-product" className={sel}
+            options={(m?.product_categories ?? []).map((p) => ({ value: p, label: p }))} />
+          <SimpleSelect value={draft.insurer} onChange={(v) => setDraft({ ...draft, insurer: v })} allLabel="All Insurers" placeholder="All Insurers" testId="dashboard-filter-insurer" className={sel}
+            options={(m?.insurers ?? []).map((p) => ({ value: p, label: p }))} />
+          <Button onClick={() => setApplied(draft)} className="h-10 rounded-lg bg-[#16A34A] px-6 text-[14px] font-semibold text-white shadow-sm hover:bg-[#15803D]" data-testid="dashboard-filter-apply">Apply</Button>
         </div>
       </div>
+
+      <nav className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7" data-testid="dashboard-quick-actions">
+        {QUICK.filter((q) => q.roles.includes(me.role)).map((q) => (
+          <Link key={q.testId} to={q.to} data-testid={q.testId} title={q.title}
+            className="card-soft group flex items-center gap-3 px-3.5 py-3.5 transition-[transform,border-color] duration-150 hover:-translate-y-0.5 hover:border-[#16A34A]/50">
+            <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", ICON_TONES[q.tone])}><q.icon className="size-5" /></span>
+            <span className="text-[13px] font-medium leading-snug text-[#0F2747]">{q.label}</span>
+          </Link>
+        ))}
+      </nav>
 
       {me.role === "agent" && <HoldNotice />}
       {me.role === "admin" && <ApprovalAlert />}
       {me.role === "admin" && <MissingPayablesAlert />}
       {myRates.data && <RateAlerts rates={myRates.data.rates} today={myRates.data.as_of} link max={4} />}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <Kpi label="Policies" value={s ? String(s.total) : "—"} sub={s ? `${s.processing} in OCR` : undefined} icon={FileStack} tone="text-sky-400" testId="kpi-total-policies" />
-        <Kpi label="Net premium" value={s ? compactInr(s.net_premium) : "—"} sub="OD + TP, before GST" icon={IndianRupee} tone="text-teal-400" testId="kpi-net-premium" />
-        <Kpi label="Pending review" value={s ? String(pending) : "—"} sub={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} icon={AlertTriangle} tone="text-amber-400" testId="kpi-pending-review" />
-        <Kpi label="Verified" value={s ? String(s.verified) : "—"} sub={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of book` : undefined} icon={CheckCircle2} tone="text-emerald-400" testId="kpi-verified" />
-        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub="Cash + partial-payment balances" icon={Wallet} tone="text-orange-400" testId="kpi-agent-outstanding" />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
+        <Kpi label="Policies" value={s ? String(s.total) : "—"} sub={s ? `${s.processing} in OCR` : undefined} icon={FileText} tone="blue" testId="kpi-total-policies" />
+        <Kpi label="Net premium" value={s ? compactInr(s.net_premium) : "—"} sub="OD + TP, before GST" icon={IndianRupee} tone="green" testId="kpi-net-premium" />
+        <Kpi label="Pending review" value={s ? String(pending) : "—"} sub={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} icon={AlertTriangle} tone="orange" testId="kpi-pending-review" />
+        <Kpi label="Verified" value={s ? String(s.verified) : "—"} sub={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of book` : undefined} icon={CheckCircle2} tone="green" testId="kpi-verified" />
+        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub="Cash + partial-payment balances" icon={Wallet} tone="purple" testId="kpi-agent-outstanding" />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        <PremiumChart title="Line of business" data={s?.by_lob ?? []} testId="chart-by-lob" />
-        <PremiumChart title="Vehicle age (motor)" data={s?.by_age ?? []} testId="chart-by-vehicle-age" unit="motor share" />
-        {me.role !== "agent" && <PremiumChart title="Partner-wise performance" data={s?.by_agent ?? []} testId="chart-all-agents" lowBelow={LOW_NET} unit="partner contribution" />}
-        <PremiumChart title="Insurance company-wise" data={s?.by_insurer ?? []} testId="chart-by-insurer" unit="company share" />
-        <PremiumChart title="Product-wise performance" data={s?.by_product ?? []} testId="chart-by-product" unit="product share" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <Card title="Policy Status" testId="chart-policy-status" action={<ViewLink to="/policies" testId="policy-status-view" />}>
+          <StatusDonut s={s} />
+        </Card>
+        <Card title="Product Wise" testId={productBy === "product" ? "chart-by-product" : "chart-by-lob"}
+          action={
+            <SimpleSelect value={productBy} onChange={(v) => setProductBy(v === "lob" ? "lob" : "product")} placeholder="By Product" testId="product-wise-by" searchable={false}
+              className="h-7 w-36 rounded-md text-xs" options={[{ value: "product", label: "By Product" }, { value: "lob", label: "By Line of Business" }]} />
+          }>
+          <HBars data={(productBy === "product" ? s?.by_product : s?.by_lob) ?? []} value="share" testId="product-wise-bars" />
+        </Card>
+        {me.role !== "agent" && (
+          <Card title="Partner Performance" testId="chart-all-agents" action={<span className="shrink-0 text-[11px] text-[#64748B]" title={`Red bars: below ${compactInr(LOW_NET)} net premium`}>By Net Premium</span>}>
+            <HBars data={s?.by_agent ?? []} value="premium" testId="partner-wise-bars" lowBelow={LOW_NET} />
+          </Card>
+        )}
+        <Card title="Vehicle Age (Motor)" testId="chart-by-vehicle-age" action={<span className="text-[11px] text-[#64748B]">Net premium</span>}>
+          <AgeChart data={s?.by_age ?? []} />
+        </Card>
+        <Card title="Top Insurers by Premium" testId="chart-by-insurer" action={<ViewLink to="/policies" testId="insurers-view" />}>
+          <HBars data={s?.by_insurer ?? []} value="premium" testId="insurer-bars" />
+        </Card>
+        <Card title="Recent Activity" testId="recent-activity" action={<ViewLink to="/policies" testId="recent-activity-view" label="View all" />}>
+          <RecentActivity items={activity.isError ? [] : activity.data ?? []} />
+        </Card>
       </div>
 
-      <div className="rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <h3 className="font-heading text-sm font-semibold">Recent documents</h3>
-          <Link to="/policies" className="text-xs text-sky-400 hover:underline">View all</Link>
+      <section className="card-soft overflow-hidden" data-testid="recent-policies">
+        <div className="flex flex-wrap items-center gap-3 px-5 py-3">
+          <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">Recent Uploaded Policies</h3>
+          <div className="flex flex-wrap gap-1.5" role="tablist">
+            {tabs.map((t) => (
+              <button key={t.key || "all"} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`recent-tab-${t.key || "all"}`}
+                className={cn("rounded-md border px-3 py-1 text-xs transition-colors duration-150",
+                  tab === t.key ? "border-[#16A34A]/40 bg-[#DCFCE7] font-semibold text-[#166534]" : "border-[#E2E8F0] bg-white text-[#0F2747] hover:bg-[#F0FDF4]")}>
+                {t.label}{t.count != null && <span className={cn("ml-1.5", t.key === "" ? "text-[#166534]" : "text-red-600")}>({t.count})</span>}
+              </button>
+            ))}
+          </div>
+          <Link to={tab ? `/policies?status=${tab}` : "/policies"} className="ml-auto text-xs font-medium text-[#2563EB] hover:underline" data-testid="recent-view-all">View all</Link>
         </div>
-        <ul data-testid="recent-policies-list" className="divide-y divide-border">
-          {(recent.isError ? [] : recent.data ?? []).slice(0, 6).map((p) => (
-            <li key={p.id}>
-              <Link to={`/policies/${p.id}`} data-testid={`recent-policy-${p.id}`} className="flex items-center gap-4 px-5 py-3 transition-colors duration-150 hover:bg-accent/40">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-mono text-sm">{p.fields.policy_number ?? p.file_name ?? "Untitled"}</div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {p.fields.insured_name ?? "—"} · {p.fields.insurer ?? "Insurer pending"} · {p.agent_name}
-                  </div>
-                </div>
-                <div className="hidden text-right font-mono text-sm tabular sm:block">{money(p.fields.net_premium)}<div className="font-sans text-[10px] text-muted-foreground">Net</div></div>
-                <StatusBadge status={p.status} />
-                <div className="hidden w-36 text-right text-xs text-muted-foreground lg:block">{fmtDateTime(p.created_at)}</div>
-              </Link>
-            </li>
-          ))}
-          {!recent.isLoading && (recent.isError || (recent.data ?? []).length === 0) && (
-            <li className="px-5 py-8 text-center text-sm text-muted-foreground">No documents yet — upload your first policy.</li>
-          )}
-        </ul>
-      </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-[13px]" data-testid="recent-policies-list">
+            <thead className="bg-[#F8FAFC] text-left text-xs text-[#0F2747]">
+              <tr>{["Policy No.", "Customer Name", "Vehicle", "Insurer", "Premium", "Status", "Upload Date", "Actions"].map((h) => <th key={h} className={cn("px-5 py-2 font-semibold", h === "Actions" && "text-right")}>{h}</th>)}</tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0]">
+              {recentRows.map((p) => (
+                <tr key={p.id} data-testid={`recent-policy-${p.id}`} className="transition-colors duration-150 hover:bg-[#F0FDF4]/60">
+                  <td className="px-5 py-2 font-mono text-xs">{p.fields.policy_number ?? p.file_name ?? "Untitled"}</td>
+                  <td className="max-w-44 truncate px-5 py-2">{p.fields.insured_name ?? "—"}</td>
+                  <td className="px-5 py-2 font-mono text-xs">{p.fields.vehicle_reg_no ?? "—"}</td>
+                  <td className="max-w-40 truncate px-5 py-2">{p.fields.insurer ?? "Insurer pending"}</td>
+                  <td className="px-5 py-2 font-mono text-xs tabular">{money(p.fields.gross_premium)}</td>
+                  <td className="px-5 py-2"><StatusBadge status={p.status} /></td>
+                  <td className="px-5 py-2 text-xs text-[#64748B]">{fmtDate(p.created_at)}</td>
+                  <td className="px-5 py-2 text-right">
+                    <Button size="icon-sm" variant="ghost" aria-label="View policy" onClick={() => navigate(`/policies/${p.id}`)} data-testid={`recent-policy-view-${p.id}`}>
+                      <Eye className="size-4 text-[#0F2747]" />
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+              {!recent.isLoading && recentRows.length === 0 && (
+                <tr><td colSpan={8} className="px-5 py-8 text-center text-sm text-muted-foreground">No policies here yet — upload your first policy.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }
+

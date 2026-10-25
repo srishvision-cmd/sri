@@ -1,6 +1,6 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { BadgePercent, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
+import { ArrowLeft, BadgePercent, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
@@ -65,14 +65,14 @@ export default function AppShell() {
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       {me && <ChangePasswordDialog open={pwOpen || me.must_change_password} onOpenChange={setPwOpen} forced={me.must_change_password} />}
-      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col dark sidebar-navy border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
-        <div className="flex items-center gap-2.5 px-5 py-5">
-          <div className="grid size-8 place-items-center rounded-md bg-primary">
-            <ShieldCheck className="size-4.5 text-white" />
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
+        <div className="flex items-center gap-3 px-5 py-5">
+          <div className="grid size-10 place-items-center rounded-xl bg-[#16A34A] shadow-sm">
+            <ShieldCheck className="size-5 text-white" />
           </div>
           <div className="leading-tight">
-            <div className="font-heading text-sm font-bold tracking-tight">GI·MIS</div>
-            <div className="text-[11px] text-muted-foreground">Policy operations</div>
+            <div className="font-heading text-[17px] font-extrabold tracking-tight text-[#0F2747]">GI-MIS</div>
+            <div className="text-xs text-[#64748B]">General Insurance</div>
           </div>
         </div>
         <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2" data-testid="sidebar-nav">
@@ -84,16 +84,16 @@ export default function AppShell() {
               data-testid={n.testId}
               className={({ isActive }) =>
                 cn(
-                  "group flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-150",
-                  isActive ? "bg-sidebar-accent text-white" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+                  "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14px] transition-colors duration-150",
+                  isActive ? "bg-sidebar-accent font-semibold text-[#166534]" : "text-[#0F2747] hover:bg-[#ECFDF3] hover:text-[#166534]",
                 )
               }
             >
               {({ isActive }) => (
                 <>
-                  <n.icon className={cn("size-4 transition-colors duration-150", isActive && "text-sky-400")} />
+                  {isActive && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-[#16A34A]" />}
+                  <n.icon className={cn("size-[18px] transition-colors duration-150", isActive ? "text-[#166534]" : "text-[#334155]")} />
                   {n.label}
-                  {isActive && <span className="ml-auto h-4 w-0.5 rounded-full bg-sky-400" />}
                 </>
               )}
             </NavLink>
@@ -102,15 +102,20 @@ export default function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-border bg-card/90 px-6 backdrop-blur-xl">
+        <header className="sticky top-0 z-20 flex h-16 min-w-0 items-center justify-between gap-2 overflow-x-clip border-b border-border bg-white/90 px-6 backdrop-blur-xl">
           <div className="flex items-center gap-3">
-            <span className="label-caps hidden sm:inline">General Insurance</span>
-            <span className="hidden text-muted-foreground sm:inline">/</span>
-            <h1 data-testid="page-title" className="max-w-24 truncate font-heading text-sm font-semibold sm:max-w-none">{title}</h1>
+            {location.pathname !== "/" && (
+              <button type="button" onClick={() => navigate(-1)} aria-label="Back" data-testid="header-back-button" className="hidden rounded p-1 text-[#0F2747] transition-colors duration-150 hover:bg-[#F0FDF4] sm:inline-flex">
+                <ArrowLeft className="size-4" />
+              </button>
+            )}
+            <span className="hidden text-sm text-[#64748B] sm:inline">General Insurance</span>
+            <span className="hidden text-[#64748B] sm:inline">/</span>
+            <h1 data-testid="page-title" className="max-w-24 truncate font-heading text-sm font-semibold text-[#0F2747] sm:max-w-none">{title}</h1>
           </div>
           <form
             data-testid="global-policy-search-form"
-            className="relative ml-auto mr-2 hidden w-full min-w-0 max-w-xs sm:block"
+            className="relative ml-auto mr-3 hidden w-full min-w-0 max-w-sm sm:block"
             onSubmit={(e) => {
               e.preventDefault();
               const q = search.trim();
@@ -123,7 +128,7 @@ export default function AppShell() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search policy no., customer, vehicle… ↵"
-              className="h-8 pl-8 text-xs"
+              className="h-10 rounded-lg border-[#E2E8F0] bg-white pl-8 text-[13px]"
             />
           </form>
           <div className="flex min-w-0 items-center gap-1 overflow-x-auto md:hidden" data-testid="mobile-nav">
@@ -140,9 +145,9 @@ export default function AppShell() {
             <DropdownMenu>
               <DropdownMenuTrigger
                 data-testid="header-user-menu"
-                className="ml-1 flex shrink-0 items-center gap-2 rounded-full border border-border bg-card/60 py-1 pl-1 pr-2.5 text-sm transition-colors duration-150 hover:border-sky-500/50 hover:bg-card"
+                className="ml-1 flex shrink-0 items-center gap-2 rounded-full border border-border bg-card/60 py-1 pl-1 pr-2.5 text-sm transition-colors duration-150 hover:border-[#16A34A]/50 hover:bg-card"
               >
-                <span className="grid size-7 place-items-center rounded-full bg-primary font-heading text-[11px] font-bold text-white">
+                <span className="grid size-8 place-items-center rounded-full bg-[#0F5B4B] font-heading text-[11px] font-bold text-white">
                   {me.full_name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}
                 </span>
                 <span className="hidden max-w-32 truncate font-medium lg:inline">{me.full_name}</span>
