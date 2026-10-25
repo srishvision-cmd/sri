@@ -247,8 +247,8 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10); // IST
   const typesInit = masters.data?.product_types ?? {};
   const initial: CommissionRuleIn = editing
-    ? { ...editing, makes: editing.makes ?? [], business_types: editing.business_types ?? [], valid_from: editing.valid_from && editing.valid_from > today ? editing.valid_from : today, apply_to_past: false }
-    : { ...BLANK(kind), ...preset };
+    ? { ...editing, makes: editing.makes ?? [], business_types: editing.business_types ?? [], valid_from: editing.valid_from ?? null, apply_to_past: false }
+    : { ...BLANK(kind), ...preset, valid_from: null };
   const typeOfProducts = (products: string[]) => Object.keys(typesInit).find((t) => products.length > 0 && products.every((p) => typesInit[t].includes(p))) ?? "";
   const initType = typeOfProducts(initial.products);
   // PCV: product must be chosen — never default to every PCV product on a new rule
@@ -261,14 +261,31 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
 
   const types = masters.data?.product_types ?? {};
   const show = showsFor(ptype);
-  const subValue = ptype && r.products.length === 1 && types[ptype].length > 1 ? r.products[0] : "";
+  const ALL_OF_TYPE = "*all-of-type*";
+  const subValue = !ptype || !r.products.length ? "" : r.products.length === 1 && types[ptype]?.length > 1 ? r.products[0]
+    : types[ptype]?.length && types[ptype].every((x) => r.products.includes(x)) ? ALL_OF_TYPE : "";
   const insurerOptions = [...new Set([...(masters.data?.insurers ?? []), ...(r.insurer ? [r.insurer] : [])])];
   const makeOptions = [...new Set([...(ptype ? masters.data?.makes[ptype] ?? [] : []), ...r.makes])];
   const modelOptions = [...new Set(r.makes.flatMap((m) => masters.data?.models[m] ?? []))].sort();
   const fuelOptions = masters.data?.fuel_by_type[ptype] ?? masters.data?.fuel_types ?? [];
   const pcvMissing = ptype === "PCV" && r.products.length === 0;
   const gvwMissing = ptype === "GCV" && r.gvw_min == null && r.gvw_max == null;
-  const blockers = [!r.name.trim() && "Rule name", pcvMissing && "PCV product", gvwMissing && "GVW slab"].filter(Boolean) as string[];
+  // mandatory fields — Save stays off until every one is filled
+  const month = today.slice(0, 7);
+  const productMissing = !ptype || r.products.length === 0;
+  const pctMissing = [r.od_percent, r.tp_percent, r.net_percent, r.odtp_percent].every((v) => v == null);
+  const dateMissing = !r.valid_from;
+  const dateOutside = !!r.valid_from && r.valid_from.slice(0, 7) !== month;
+  const missing = {
+    name: !r.name.trim(), insurer: !r.insurer, ptype: !ptype, product: productMissing, pct: pctMissing, date: dateMissing || dateOutside,
+  };
+  const blockers = [
+    missing.insurer && "Insurance company", missing.ptype && "Product type", ptype && productMissing && (ptype === "PCV" ? "PCV product" : "Product"),
+    missing.name && "Rule name", pctMissing && "Commission % (OD, TP, Net or OD+TP)",
+    dateMissing && "Revised rate applicable from", dateOutside && "Rate effective date must be within the current month", gvwMissing && "GVW slab",
+  ].filter(Boolean) as string[];
+  const [tried, setTried] = useState(false);
+  const bad = (k: keyof typeof missing) => missing[k] && "border-red-500/80 ring-1 ring-red-500/40";
   // auto-suggested rule name from the chosen conditions
   const zoneNames = (useCompanyZones().data ?? []).filter((z) => !z.insurer || z.insurer === r.insurer).concat((masters.data?.rto_zones ?? []).map((z) => ({ ...z, id: z.name, insurer: "", created_at: "" })));
   const rtoText = (() => {
@@ -295,7 +312,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
     setPtype(t);
     setR((x) => ({
       ...x,
-      products: t && t !== "PCV" ? [...(types[t] ?? [])] : [],
+      products: t && (types[t] ?? []).length === 1 ? [...types[t]] : [],  // several products → admin picks (or picks "All")
       makes: [], model: null, cc_min: null, cc_max: null, seating_min: null, seating_max: null, gvw_min: null, gvw_max: null,
       fuel_types: [],
       tw_segments: [],
@@ -342,16 +359,16 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-1 sm:col-span-2">
-            <Label className="text-xs">Rule name — pick the suggestion, an earlier name, or type a new one</Label>
-            <ComboBox value={r.name} onChange={(v) => set("name", v)} options={usedNames} suggestion={suggestion} placeholder="Select rule name" testId="rule-name-input" addLabel="Use new name" />
+            <Label className="text-xs">Rule name <Req /> — pick the suggestion, an earlier name, or type a new one</Label>
+            <div className={cn("rounded-md", tried && bad("name"))}><ComboBox value={r.name} onChange={(v) => set("name", v)} options={usedNames} suggestion={suggestion} placeholder="Select rule name" testId="rule-name-input" addLabel="Use new name" /></div>
           </div>
           <label className="flex items-end gap-2 pb-2 text-sm">
             <Checkbox data-testid="rule-active-checkbox" checked={r.active} onCheckedChange={(v) => set("active", !!v)} /> Active
           </label>
 
           <div className="space-y-1">
-            <Label className="text-xs">1. Insurance company</Label>
-            <SimpleSelect value={r.insurer ?? ""} onChange={(v) => set("insurer", v || null)} allLabel="All insurers" placeholder="Insurer" testId="rule-insurer-select" className="w-full"
+            <Label className="text-xs">1. Insurance company <Req /></Label>
+            <SimpleSelect value={r.insurer ?? ""} onChange={(v) => set("insurer", v || null)} placeholder="Select insurer" testId="rule-insurer-select" className={cn("w-full", tried && bad("insurer"))}
               options={insurerOptions.map((i) => ({ value: i, label: i }))} />
           </div>
           <div className="space-y-1">
@@ -373,22 +390,32 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
           ) : <div />}
 
           <div className="space-y-1">
-            <Label className="text-xs">3. Product type</Label>
-            <SimpleSelect value={ptype} onChange={changeType} allLabel="All products" placeholder="Product type" testId="rule-product-type-select" className="w-full"
+            <Label className="text-xs">3. Product type <Req /></Label>
+            <SimpleSelect value={ptype} onChange={changeType} placeholder="Select product type" testId="rule-product-type-select" className={cn("w-full", tried && bad("ptype"))}
               options={Object.keys(types).map((t) => ({ value: t, label: t }))} />
           </div>
           {ptype && types[ptype].length > 1 ? (
             <div className="space-y-1">
-              <Label className="text-xs">{ptype === "PCV" ? "Product (required)" : "Product"}</Label>
+              <Label className="text-xs">Product <Req /></Label>
               {ptype === "PCV" ? (
                 <MultiSelect value={r.products} onChange={(v) => set("products", v)} options={types[ptype]} placeholder="Select PCV product(s)" testId="rule-product-select"
-                  className={cn(pcvMissing && "border-amber-400/70")} />
+                  className={cn(pcvMissing && "border-amber-400/70", tried && bad("product"))} />
               ) : (
-                <SimpleSelect value={subValue} onChange={(v) => set("products", v ? [v] : [...types[ptype]])} allLabel={`All ${ptype}`} placeholder="Product" testId="rule-product-select" className="w-full"
-                  options={types[ptype].map((p) => ({ value: p, label: p }))} />
+                <SimpleSelect value={subValue} onChange={(v) => set("products", v === ALL_OF_TYPE ? [...types[ptype]] : v ? [v] : [])} placeholder="Select product" testId="rule-product-select"
+                  className={cn("w-full", tried && bad("product"))} options={[{ value: ALL_OF_TYPE, label: `All ${ptype}` }, ...types[ptype].map((p) => ({ value: p, label: p }))]} />
               )}
             </div>
-          ) : <div />}
+          ) : ptype ? (
+            <div className="space-y-1">
+              <Label className="text-xs">Product <Req /></Label>
+              <Input disabled value={r.products.join(", ") || ptype} data-testid="rule-product-single" />
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <Label className="text-xs">Product <Req /></Label>
+              <Input disabled placeholder="Pick a product type first" data-testid="rule-product-single" className={cn(tried && bad("product"))} />
+            </div>
+          )}
           {(
             <div className="space-y-1">
               <Label className="text-xs">NCB</Label>
@@ -441,8 +468,11 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
           <div className="space-y-1 sm:col-span-2" data-testid="rule-effective-from">
             <div className="grid grid-cols-2 gap-1.5">
               <div className="space-y-1">
-                <Label className="text-xs">{editing ? "Revised rate applicable from" : "Applicable from (optional)"}</Label>
-                <Input type="date" data-testid="rule-valid-from" value={r.valid_from ?? ""} onChange={(e) => set("valid_from", e.target.value || null)} />
+                <Label className="text-xs">{editing ? "Revised rate applicable from" : "Rate applicable from"} <Req /></Label>
+                <Input type="date" data-testid="rule-valid-from" value={r.valid_from ?? ""} min={`${month}-01`} max={`${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`}
+                  onChange={(e) => set("valid_from", e.target.value || null)} className={cn((tried || dateOutside) && bad("date"))} />
+                {dateOutside && <p className="text-[11px] text-red-400" data-testid="rule-valid-from-error">Rate effective date must be within the current month</p>}
+                {dateMissing && tried && <p className="text-[11px] text-red-400" data-testid="rule-valid-from-required">Select the date this rate applies from</p>}
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Applicable to (optional)</Label>
@@ -452,7 +482,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
             <p className="text-[11px] text-muted-foreground" data-testid="rule-date-help">
               {editing
                 ? "Default: the revised rate applies to new policies from this date. Set a From–To range to revise ONLY that period — the old rate stays before and after it."
-                : "Rates apply to new policies matched by risk start date (blank = no date limit)."}{" "}
+                : "Rates apply to new policies matched by risk start date, from the date you select (within the current month)."}{" "}
               <b className="text-foreground">Commission already saved on existing policies never changes</b> — an admin can recalculate selected policies explicitly.
             </p>
           </div>
@@ -475,8 +505,8 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
           {show.rto && <div className="sm:col-span-3"><RtoPicker value={r.rtos} onChange={(v) => set("rtos", v)} insurer={r.insurer} ptype={ptype} products={r.products} /></div>}
         </div>
 
-        <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3">
-          <p className="label-caps mb-2 text-sky-300">Commission — fill any (they are added together)</p>
+        <div className={cn("rounded-lg border border-sky-500/30 bg-sky-500/5 p-3", tried && bad("pct"))} data-testid="rule-commission-section">
+          <p className="label-caps mb-2 text-sky-300">Commission <Req /> — fill at least one % (they are added together)</p>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
             <NumInput label="On OD premium" suffix="%" testId="rule-od-percent" {...num("od_percent")} />
             <NumInput label="On TP premium" suffix="%" testId="rule-tp-percent" {...num("tp_percent")} />
@@ -499,20 +529,35 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
           </div>
         )}
 
+        {tried && blockers.length > 0 && (
+          <div data-testid="rule-validation-summary" role="alert" className="rounded-lg border border-red-500/50 bg-red-500/10 p-3 text-xs text-red-300">
+            <p className="mb-1 font-semibold">Fill these before saving:</p>
+            <ul className="list-disc pl-4">{blockers.map((b) => <li key={b}>{b}</li>)}</ul>
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} data-testid="rule-cancel-button">Cancel</Button>
-          {blockers.length > 0 && <span data-testid="rule-required-hint" className="mr-auto self-center text-xs text-amber-300">Required: {blockers.join(", ")}</span>}
+          {blockers.length > 0 && <span data-testid="rule-required-hint" className="mr-auto self-center text-xs text-red-400">Required: {blockers.join(", ")}</span>}
           {added > 0 && <span data-testid="rule-added-count" className="mr-auto self-center text-xs text-teal-300">{added} rule{added > 1 ? "s" : ""} added in this session</span>}
           {!editing && (
-            <Button variant="secondary" onClick={() => save.mutate(true)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-next-button">
-              Save & add next
-            </Button>
+            <span onClick={() => blockers.length > 0 && setTried(true)} data-testid="rule-save-next-wrap">
+              <Button variant="secondary" onClick={() => save.mutate(true)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-next-button">
+                Save & add next
+              </Button>
+            </span>
           )}
-          <Button onClick={() => save.mutate(false)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-button">{save.isPending ? "Saving…" : editing ? "Save rule" : "Save & close"}</Button>
+          <span onClick={() => blockers.length > 0 && setTried(true)} data-testid="rule-save-wrap">
+            <Button onClick={() => save.mutate(false)} disabled={blockers.length > 0 || save.isPending} data-testid="rule-save-button">{save.isPending ? "Saving…" : editing ? "Save rule" : "Save & close"}</Button>
+          </span>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Red "required" mark on mandatory rule fields. */
+function Req() {
+  return <span className="font-bold text-red-500" aria-label="required" title="Required">*</span>;
 }
 
 /** After a revision whose dates start in the past: existing policies of that range keep their saved commission unless the admin
