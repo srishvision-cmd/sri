@@ -103,6 +103,16 @@ def statement_pdf(s: CommissionStatement) -> bytes:
         rows.append(["", "", "", "", "", "", f"{len(s.not_included)} not included"])
         story.append(table(rows, [8 * mm, 40 * mm, 24 * mm, 40 * mm, 40 * mm, 26 * mm, 94 * mm]))
         story.append(Spacer(1, 4 * mm))
+    if s.onspot_lines:
+        story += [Paragraph("<b>D. On-Spot cases (commission already kept by the partner)</b>", st["Heading3"])]
+        rows = [["#", "Policy No", "Reg No", "Insured", "Total premium", "Commission kept", "Remarks", "Excess payment received", "Excess payable back"]]
+        for i, o in enumerate(s.onspot_lines, 1):
+            rows.append([i, Paragraph(o.policy_number or "-", small), o.reg_no or "-", Paragraph(o.insured_name or "-", small), _rs(o.gross_premium), _rs(o.commission_kept),
+                         Paragraph(o.remarks + (f"<br/>{o.excess_note}" if o.excess_note else ""), small), _rs(o.excess_received) if o.excess_received else "-",
+                         _rs(o.excess_balance) if o.excess_balance else "-"])
+        rows.append(["", "", "", "", "", "", "", "Total", _rs(s.onspot_excess_payable)])
+        story.append(table(rows, [8 * mm, 40 * mm, 24 * mm, 40 * mm, 28 * mm, 28 * mm, 40 * mm, 32 * mm, 32 * mm], (4, 5, 7, 8)))
+        story.append(Spacer(1, 4 * mm))
     summary = [
         ["Summary", ""],
         ["Total commission (A)", _rs(s.total_payable)],
@@ -110,6 +120,8 @@ def statement_pdf(s: CommissionStatement) -> bytes:
         ["Less: Partial payment (pending)", _rs(part_p)],
         [net_label, _rs(net_abs)],
     ]
+    if s.onspot_excess_payable:
+        summary.append(["Excess payment received — payable back to partner (until adjusted)", _rs(s.onspot_excess_payable)])
     if s.status == "paid":
         summary.append(["Paid on / UTR", f"{s.paid_date} / {s.utr}"])
     t = Table(summary, colWidths=[80 * mm, 50 * mm])
@@ -175,10 +187,18 @@ def statement_xlsx(s: CommissionStatement) -> bytes:
         for i, n in enumerate(s.not_included, 1):
             ws.append([i, n.policy_number, n.reg_no, n.insured_name, n.insurer, n.payment_mode, n.reason])
         ws.append([])
+    if s.onspot_lines:
+        ws.append(["D. On-Spot cases (commission already kept by the partner)"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        header(["#", "Policy No", "Reg No", "Insured", "Total premium", "Commission kept", "Remarks", "Excess payment received", "Excess payable back"])
+        for i, o in enumerate(s.onspot_lines, 1):
+            ws.append([i, o.policy_number, o.reg_no, o.insured_name, o.gross_premium, o.commission_kept, o.remarks + (f" · {o.excess_note}" if o.excess_note else ""),
+                       o.excess_received or None, o.excess_balance or None])
+        ws.append([])
     ws.append(["SUMMARY"])
     ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
     for k, v in (("Total commission (A)", s.total_payable), ("Less: Cash (premium pending)", cash_p), ("Less: Partial payment (pending)", part_p),
-                 (net_label, net_abs)):
+                 (net_label, net_abs)) + ((("Excess payment received — payable back to partner (until adjusted)", s.onspot_excess_payable),) if s.onspot_excess_payable else ()):
         ws.append([k, v])
         ws.cell(ws.max_row, 1).font = bold
         if k.startswith("Less: Partial"):

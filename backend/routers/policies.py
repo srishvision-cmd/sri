@@ -893,6 +893,9 @@ async def set_payment_mode(id: str, body: PaymentModeIn, user: User = Depends(re
                   **({"onspot_status": doc.get("onspot_status") or "pending"} if body.payment_mode == NET_OF_COMMISSION else {})},
          "$push": {"history": history(user, "Payment mode changed", f"{doc.get('payment_mode') or 'Not set'} → {body.payment_mode}")}},
     )
+    if doc.get("onspot_deposits"):  # leaving / re-entering On-Spot changes the partner's excess position
+        from lib.onspot_ledger import refresh_agent
+        await refresh_agent(doc["agent_id"])
     return Policy(**await load_scoped(id, user))
 
 
@@ -972,6 +975,19 @@ async def agent_outstanding(filters: PolicyFilters = Depends(), user: User = Dep
         a.total_premium = round(a.total_premium + (p.fields.gross_premium or 0), 2)
         a.paid = round(a.paid + (p.amount_paid or 0), 2)
         a.outstanding = round(a.outstanding + (p.outstanding or 0), 2)
+    # On-Spot cases with recorded deposits: shortfall adds to the outstanding, overpayment shows as Excess (never negative)
+    from lib.onspot_ledger import agent_ledgers, tracked_agents
+    for agent_id in await tracked_agents(query_base := filters.query(user)):
+        docs, led = await agent_ledgers(agent_id)
+        visible = {d["id"] for d in await db.policies.find({"$and": [query_base, {"agent_id": agent_id}]} if query_base else {"agent_id": agent_id}, {"_id": 0, "id": 1}).to_list(20000)}
+        for d in docs:
+            l = led.get(d["id"])
+            if not l or d["id"] not in visible or (l.outstanding <= 0 and l.excess_balance <= 0):
+                continue
+            a = agg.setdefault(agent_id, AgentOutstanding(agent_id=agent_id, agent_name=d["agent_name"], agent_code=d["agent_code"], branch=d.get("branch"), policies=0, total_premium=0, paid=0, outstanding=0))
+            a.outstanding = round(a.outstanding + l.outstanding, 2)
+            a.excess = round(a.excess + l.excess_balance, 2)
+            a.policies += 1 if l.outstanding > 0 else 0
     return sorted(agg.values(), key=lambda a: a.outstanding, reverse=True)
 
 

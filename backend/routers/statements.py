@@ -12,10 +12,11 @@ from lib.statement_docs import statement_pdf, statement_xlsx
 from models.common import now_utc
 from routers.recon import allocate_stale_batches
 from models.policy import NET_OF_COMMISSION, OUTSTANDING_MODES, Policy
-from models.statement import (CommissionStatement, NotIncludedLine, OutstandingLine, StatementAudit, StatementDecisionIn, StatementGenerateIn, StatementLine,
+from models.statement import (CommissionStatement, NotIncludedLine, OnSpotLine, OutstandingLine, StatementAudit, StatementDecisionIn, StatementGenerateIn, StatementLine,
                               StatementPaidIn, StatementRejectIn)
 from models.user import User
 from lib.history import history
+from lib.onspot_ledger import refresh_agent
 from lib.statement_adjust import record_adjustments, reverse_adjustments
 
 router = APIRouter(tags=["statements"])
@@ -88,6 +89,7 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         raise HTTPException(status_code=409, detail="This partner already has a statement pending approval / payment — finish, reject or delete it first")
     f, t = period_range(body)
     start, end = _utc_bounds(f, t)
+    await refresh_agent(body.agent_id)  # On-Spot excess / adjustments as of now
 
     docs = await db.policies.find(
         {**LIVE, "agent_id": body.agent_id, "created_at": {"$gte": start, "$lt": end},
@@ -95,12 +97,18 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         {"_id": 0},
     ).sort("created_at", 1).to_list(5000)
     comm = await commissions_for(docs)
-    lines, skipped = [], []
+    lines, skipped, onspot = [], [], []
     for d in docs:
         c = comm.get(d["id"])
         fl = Policy(**d).fields
-        why = ("Net of commission — partner already kept the commission on the spot" if d.get("payment_mode") == NET_OF_COMMISSION
-               else None if c and (c.payable or 0) > 0
+        if d.get("payment_mode") == NET_OF_COMMISSION:  # commission already kept on the spot — shown, never paid again
+            led = d.get("onspot_ledger") if d.get("onspot_deposits") else None
+            over, bal = (float(led.get("excess") or 0), float(led.get("excess_balance") or 0)) if led else (0.0, 0.0)
+            onspot.append(OnSpotLine(policy_id=d["id"], policy_number=fl.policy_number, reg_no=fl.vehicle_reg_no, insured_name=fl.insured_name, insurer=fl.insurer,
+                                     gross_premium=fl.gross_premium, commission_kept=round(c.payable, 2) if c and c.payable is not None else None,
+                                     excess_received=round(over, 2), excess_balance=round(bal, 2), excess_note="Excess payment received" if over > 0 else None))
+            continue
+        why = (None if c and (c.payable or 0) > 0
                else (c.note if c and c.note else "Commission on hold for this partner" if c and c.held
                      else "No payable rate matched for this partner — set / fix the payable rule, then delete & regenerate"))
         if why:  # listed in "Not included" instead of silently dropping out; never locked to this statement
@@ -124,7 +132,7 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         budget = round(budget - ded, 2)
         outs.append(OutstandingLine(policy_id=p.id, policy_number=p.fields.policy_number, reg_no=p.fields.vehicle_reg_no, insured_name=p.fields.insured_name,
                                     payment_mode=p.payment_mode, gross_premium=p.fields.gross_premium, outstanding=p.outstanding, deducted=ded))
-    if not lines and not outs:
+    if not lines and not outs and not onspot:
         raise HTTPException(status_code=400, detail="No commission or outstanding for this partner in the selected period")
     total_out = round(sum(o.outstanding for o in outs), 2)
     deducted = round(sum(o.deducted for o in outs), 2)
@@ -132,6 +140,7 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
     s = CommissionStatement(
         number=f"CS-{f[:7].replace('-', '')}-{seq:04d}", agent_id=agent["id"], agent_name=agent["full_name"], agent_code=agent["username"].upper(),
         branch=agent.get("branch"), period_type=body.period_type, from_date=f, to_date=t, lines=lines, outstanding_lines=outs, not_included=skipped,
+        onspot_lines=onspot, onspot_excess_payable=round(sum(o.excess_balance for o in onspot), 2),
         total_payable=total_payable, total_outstanding=total_out, outstanding_deducted=deducted,
         outstanding_balance=round(total_out - deducted, 2), net_payable=round(total_payable - deducted, 2), created_by_name=user.full_name,
         status="pending_approval", approval_log=[StatementAudit(**_audit(user, "generated"))],

@@ -151,6 +151,37 @@ export interface AgentOutstanding {
   total_premium: number;
   paid: number;
   outstanding: number;
+  excess: number; // On-Spot excess not yet adjusted (payable back to the partner)
+}
+
+// mirrors backend/models/policy.py OnSpotLink, OnSpotLedger, OnSpotExcessRow
+export interface OnSpotLink {
+  policy_id: string;
+  policy_number: string | null;
+  amount: number;
+}
+export interface OnSpotLedger {
+  net_payable: number;
+  deposited: number;
+  excess: number;
+  excess_balance: number;
+  outstanding: number;
+  adjusted_from: OnSpotLink[];
+  adjusted_to: OnSpotLink[];
+}
+export interface OnSpotExcessRow {
+  policy_id: string;
+  policy_number: string | null;
+  insured_name: string | null;
+  agent_id: string;
+  agent_name: string;
+  agent_code: string;
+  net_payable: number;
+  deposited: number;
+  excess: number;
+  adjusted: number;
+  excess_balance: number;
+  adjusted_to: OnSpotLink[];
 }
 
 export interface Policy {
@@ -205,6 +236,8 @@ export interface Policy {
   onspot_checked_by_name: string | null;
   onspot_checked_at: string | null;
   onspot_note: string | null;
+  onspot_deposits: PaymentEntry[];
+  onspot_ledger: OnSpotLedger | null;
   file_size: number | null;
   original_size: number | null;
   amount_paid: number | null; // computed by backend
@@ -648,6 +681,20 @@ export interface NotIncludedLine {
   reason: string;
 }
 
+export interface OnSpotLine {
+  policy_id: string;
+  policy_number: string | null;
+  reg_no: string | null;
+  insured_name: string | null;
+  insurer: string | null;
+  gross_premium: number | null;
+  commission_kept: number | null;
+  remarks: string; // always "On spot paid"
+  excess_received: number;
+  excess_balance: number;
+  excess_note: string | null; // "Excess payment received"
+}
+
 export interface BusinessTypeInfo {
   status: "classified" | "review_required" | "manual";
   reason: string;
@@ -693,6 +740,8 @@ export interface CommissionStatement {
   lines: StatementLine[];
   outstanding_lines: OutstandingLine[];
   not_included: NotIncludedLine[]; // partner policies of the period left out of section A, with the reason
+  onspot_lines: OnSpotLine[];
+  onspot_excess_payable: number;
   total_payable: number;
   total_outstanding: number;
   outstanding_deducted: number;

@@ -10,6 +10,7 @@ import { BROKER_PAID_MODES, BROKER_PAY_MODES, errorMessage, fmtDate, money, PAYM
 import { cn } from "@/lib/utils";
 import type { PaymentIn, Policy, User } from "@/lib/types";
 import { OnSpotProof } from "@/components/OnSpotProof";
+import { OnSpotDeposits } from "@/components/OnSpotDeposits";
 
 interface Props {
   policy: Policy;
@@ -82,8 +83,9 @@ export function PaymentPanel({ policy, me, onUpdated }: Props) {
           {policy.commission?.payable != null && policy.fields.gross_premium != null ? (
             <> <b className="font-mono">{money(policy.fields.gross_premium - policy.commission.payable)}</b> (premium {money(policy.fields.gross_premium)} − commission {money(policy.commission.payable)})</>
           ) : " premium minus their commission"}
-          . Commission is settled — it won't appear in the Commission Statement.
+          . Commission is settled — the statement shows it as "On spot paid" and never pays it again. A deposit above the net payable is accepted and held as the partner's excess.
           <OnSpotProof policy={policy} canManage={canManage} onUpdated={onUpdated} />
+          <OnSpotDeposits policy={policy} me={me} onUpdated={onUpdated} />
         </div>
       )}
       <div className="grid grid-cols-3 gap-3 text-sm">

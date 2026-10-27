@@ -237,6 +237,14 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - users.allowed_broker_ids (empty = all): GET /api/brokers returns only these; policy scope_filter adds broker_id ∈ allowed (no-broker policies only when uploaded by that user); upload / set-broker / bulk set-broker with another broker → 403.
 - users.portal_access (default true): false → portals _scope matches nothing (list, view, OTP request/messages) and the "Insurer Portals & OTP" nav item is hidden.
 
+## On-Spot deposits + excess (lib/onspot_ledger.py)
+- policy.onspot_deposits [PaymentEntry]; only cases with ≥1 deposit are "tracked" (older On-Spot cases stay settled: outstanding 0). net payable = gross − payable commission (0 if none).
+- Per partner, full recompute on every change (refresh_agent, idempotent $set of policy.onspot_ledger {net_payable, deposited, excess, excess_balance, outstanding ≥0, adjusted_from[], adjusted_to[]}): oldest excess clears oldest shortfall first (older shortfalls too). Never across partners.
+- For tracked On-Spot cases Policy.amount_paid = deposited and Policy.outstanding = ledger outstanding. Cash / Partial payment_totals unchanged.
+- API (routers/onspot.py): POST /api/policies/{id}/onspot-deposits (admin/backoffice, no upper cap), PUT/DELETE /api/policies/{id}/onspot-deposits/{entry_id} (admin) → recompute + history. GET /api/onspot/excess (scoped like MIS). /api/outstanding adds On-Spot shortfall to outstanding and `excess` (unadjusted balance) per partner. Payment-mode change re-runs the partner ledger.
+- Statement: On-Spot cases go to `onspot_lines` (section D, remarks exactly "On spot paid", commission_kept, excess_received, excess_balance, excess_note "Excess payment received"); `onspot_excess_payable` shown in summary as payable back (NOT subtracted/added in net_payable). Not in "Not included" anymore.
+- UI: PaymentPanel On-Spot block → OnSpotDeposits (net / deposited / outstanding / excess, links, add/edit/delete); Partner Outstanding has Excess column + per-case Excess list.
+
 ## On-Spot bank proof + admin bank check
 - Upload with payment_mode "Net of Commission" requires payment_reference (UTR / receipt) OR multipart `onspot_proof` file (else 400). Stored: policy.onspot_reference, onspot_proof_path (internal) / has_onspot_proof, onspot_status pending|confirmed|not_received, onspot_checked_by_name/at, onspot_note. Switching mode to Net of Commission sets status pending.
 - routers/onspot.py: GET /api/onspot?status= (admin; rows with expected_amount = gross − payable), PUT /api/policies/{id}/onspot-check (admin), POST /api/policies/{id}/onspot-proof (admin/backoffice, form reference/proof), GET /api/policies/{id}/onspot-proof (image/pdf).

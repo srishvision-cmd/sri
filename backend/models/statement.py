@@ -46,6 +46,21 @@ class OutstandingLine(BaseModel):
     deducted: float = 0.0  # part of this outstanding recovered from the commission
 
 
+class OnSpotLine(BaseModel):
+    """On-Spot (Net of Commission) case of the period: commission already kept by the partner — never paid again."""
+    policy_id: str
+    policy_number: Optional[str] = None
+    reg_no: Optional[str] = None
+    insured_name: Optional[str] = None
+    insurer: Optional[str] = None
+    gross_premium: Optional[float] = None
+    commission_kept: Optional[float] = None
+    remarks: str = "On spot paid"
+    excess_received: float = 0.0  # deposited above the net payable
+    excess_balance: float = 0.0  # still payable back to the partner (not yet adjusted)
+    excess_note: Optional[str] = None  # "Excess payment received"
+
+
 class CommissionStatement(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     number: str
@@ -59,6 +74,8 @@ class CommissionStatement(BaseModel):
     lines: List[StatementLine] = []
     outstanding_lines: List[OutstandingLine] = []
     not_included: List[NotIncludedLine] = []
+    onspot_lines: List[OnSpotLine] = []
+    onspot_excess_payable: float = 0.0  # Σ unadjusted excess on this period's On-Spot cases (payable back until adjusted)
     total_payable: float = 0.0
     total_outstanding: float = 0.0
     outstanding_deducted: float = 0.0

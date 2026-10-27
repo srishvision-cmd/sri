@@ -5,14 +5,16 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 
-from lib.auth import require_roles
+from lib.auth import current_user, require_roles
 from lib.commission import commissions_for
+from lib.dates import today_iso
 from lib.db import db
+from lib.onspot_ledger import agent_ledgers, describe, refresh_agent, tracked_agents
 from lib.storage import get_object
 from models.common import now_utc
-from models.policy import NET_OF_COMMISSION, OnSpotCheckIn, OnSpotRow, Policy
+from models.policy import NET_OF_COMMISSION, OnSpotCheckIn, OnSpotExcessRow, OnSpotRow, PaymentEntry, PaymentIn, Policy
 from models.user import User
-from routers.policies import history, load_scoped, read_proof, reviewers, store_proof
+from routers.policies import PolicyFilters, history, load_scoped, read_proof, reviewers, store_proof
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -88,3 +90,71 @@ async def get_onspot_proof(id: str, user: User = Depends(reviewers)):
         logger.exception("On-spot proof download failed")
         raise HTTPException(status_code=502, detail="Could not load the screenshot from storage")
     return Response(content=data, media_type=mime or "application/octet-stream", headers={"Cache-Control": "private, max-age=300"})
+
+
+# ---------- On-Spot deposits: excess above the net payable is accepted, held per partner + policy and auto-adjusted ----------
+
+async def _onspot_doc(id: str, user: User) -> dict:
+    doc = await load_scoped(id, user)
+    if doc.get("payment_mode") != NET_OF_COMMISSION:
+        raise HTTPException(status_code=400, detail="Deposits are recorded here only for On-Spot (Net of Commission) policies")
+    if (doc.get("fields") or {}).get("gross_premium") is None:
+        raise HTTPException(status_code=400, detail="Total premium is not captured yet — save it before recording the deposit")
+    return doc
+
+
+async def _after_change(id: str, agent_id: str, user: User, action: str, note: str) -> Policy:
+    led = await refresh_agent(agent_id)  # full partner recompute — no duplicate adjustments
+    pos = led.get(id)
+    await db.policies.update_one({"id": id}, {"$push": {"history": history(user, action, note + (f" → {describe(pos)}" if pos else ""))}, "$set": {"updated_at": now_utc()}})
+    return Policy(**await load_scoped(id, user))
+
+
+@router.post("/policies/{id}/onspot-deposits", response_model=Policy)
+async def add_onspot_deposit(id: str, body: PaymentIn, user: User = Depends(reviewers)):
+    """No upper limit: a deposit above the net payable is accepted and the extra is held as the partner's excess."""
+    doc = await _onspot_doc(id, user)
+    entry = PaymentEntry(amount=round(body.amount, 2), reference=(body.reference or "").strip() or None, paid_on=body.paid_on or today_iso(), recorded_by_name=user.full_name)
+    await db.policies.update_one({"id": id}, {"$push": {"onspot_deposits": entry.model_dump()}})
+    return await _after_change(id, doc["agent_id"], user, "On-Spot deposit recorded", f"₹{entry.amount:,.2f}" + (f" · {entry.reference}" if entry.reference else ""))
+
+
+@router.put("/policies/{id}/onspot-deposits/{entry_id}", response_model=Policy)
+async def edit_onspot_deposit(id: str, entry_id: str, body: PaymentIn, user: User = Depends(admin_only)):
+    doc = await _onspot_doc(id, user)
+    old = next((p for p in doc.get("onspot_deposits") or [] if p.get("id") == entry_id), None)
+    if not old:
+        raise HTTPException(status_code=404, detail="Deposit entry not found")
+    sets = {"onspot_deposits.$.amount": round(body.amount, 2), "onspot_deposits.$.reference": (body.reference or "").strip() or None}
+    if body.paid_on:
+        sets["onspot_deposits.$.paid_on"] = body.paid_on
+    await db.policies.update_one({"id": id, "onspot_deposits.id": entry_id}, {"$set": sets})
+    return await _after_change(id, doc["agent_id"], user, "On-Spot deposit edited", f"₹{float(old['amount']):,.2f} → ₹{body.amount:,.2f}")
+
+
+@router.delete("/policies/{id}/onspot-deposits/{entry_id}", response_model=Policy)
+async def delete_onspot_deposit(id: str, entry_id: str, user: User = Depends(admin_only)):
+    doc = await load_scoped(id, user)
+    old = next((p for p in doc.get("onspot_deposits") or [] if p.get("id") == entry_id), None)
+    if not old:
+        raise HTTPException(status_code=404, detail="Deposit entry not found")
+    await db.policies.update_one({"id": id}, {"$pull": {"onspot_deposits": {"id": entry_id}}})
+    return await _after_change(id, doc["agent_id"], user, "On-Spot deposit removed", f"₹{float(old['amount']):,.2f}")
+
+
+@router.get("/onspot/excess", response_model=List[OnSpotExcessRow])
+async def onspot_excess(filters: PolicyFilters = Depends(), user: User = Depends(current_user)):
+    """On-Spot cases that were overpaid (Outstanding Report 'Excess'), scoped like the rest of the MIS."""
+    query = filters.query(user)
+    rows: List[OnSpotExcessRow] = []
+    for agent_id in await tracked_agents(query):
+        docs, led = await agent_ledgers(agent_id)  # allocation always uses the partner's full set of cases
+        visible = {d["id"] for d in await db.policies.find({"$and": [query, {"agent_id": agent_id}]} if query else {"agent_id": agent_id}, {"_id": 0, "id": 1}).to_list(20000)}
+        for d in docs:
+            l = led.get(d["id"])
+            if not l or l.excess <= 0 or d["id"] not in visible:
+                continue
+            rows.append(OnSpotExcessRow(policy_id=d["id"], policy_number=(d.get("fields") or {}).get("policy_number"), insured_name=(d.get("fields") or {}).get("insured_name"),
+                                        agent_id=agent_id, agent_name=d["agent_name"], agent_code=d["agent_code"], net_payable=l.net_payable, deposited=l.deposited,
+                                        excess=l.excess, adjusted=round(l.excess - l.excess_balance, 2), excess_balance=l.excess_balance, adjusted_to=l.adjusted_to))
+    return rows

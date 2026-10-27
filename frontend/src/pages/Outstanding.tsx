@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiGet } from "@/lib/api";
 import { fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { AgentOutstanding, Policy, User } from "@/lib/types";
+import type { AgentOutstanding, OnSpotExcessRow, Policy, User } from "@/lib/types";
 
 function AgentPolicies({ agentId }: { agentId: string }) {
   const { data, isLoading } = useQuery({
@@ -33,6 +33,31 @@ function AgentPolicies({ agentId }: { agentId: string }) {
         </li>
       ))}
     </ul>
+  );
+}
+
+function AgentExcess({ agentId }: { agentId: string }) {
+  const { data } = useQuery({ queryKey: ["onspot-excess", agentId], queryFn: () => apiGet<OnSpotExcessRow[]>(`/onspot/excess?agent_id=${agentId}`) });
+  const rows = data ?? [];
+  if (rows.length === 0) return null;
+  return (
+    <div data-testid={`outstanding-excess-list-${agentId}`} className="rounded-md border border-sky-500/30 bg-sky-500/5">
+      <p className="label-caps px-3 pt-2 text-sky-300">Excess — On-Spot deposits above the net payable</p>
+      <ul className="divide-y divide-border">
+        {rows.map((x) => (
+          <li key={x.policy_id}>
+            <Link to={`/policies/${x.policy_id}`} data-testid={`outstanding-excess-${x.policy_id}`} className="flex flex-wrap items-center gap-4 px-3 py-2 text-xs transition-colors duration-150 hover:bg-accent/40">
+              <span className="font-mono">{x.policy_number ?? "—"}</span>
+              <span className="truncate text-muted-foreground">{x.insured_name ?? "—"}</span>
+              <span className="text-muted-foreground">net {money(x.net_payable)} · deposited {money(x.deposited)}</span>
+              {x.adjusted_to.map((a) => <span key={a.policy_id} className="text-teal-300">{money(a.amount)} adjusted → {a.policy_number ?? a.policy_id.slice(0, 8)}</span>)}
+              <span className="ml-auto font-mono tabular">Excess {money(x.excess)}</span>
+              <span data-testid={`outstanding-excess-balance-${x.policy_id}`} className="w-28 text-right font-mono font-semibold tabular text-sky-300">bal {money(x.excess_balance)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -78,6 +103,7 @@ export default function Outstanding() {
               <TableHead className="text-right">Total premium</TableHead>
               <TableHead className="text-right">Paid</TableHead>
               <TableHead className="text-right">Outstanding</TableHead>
+              <TableHead className="text-right">Excess</TableHead>
               {isAdmin && <TableHead className="w-36" />}
             </TableRow>
           </TableHeader>
@@ -100,6 +126,9 @@ export default function Outstanding() {
                   <TableCell data-testid={`outstanding-amount-${r.agent_code.toLowerCase()}`} className={cn("text-right font-mono font-semibold tabular", r.outstanding > 0 ? "text-orange-300" : "text-muted-foreground")}>
                     {money(r.outstanding)}
                   </TableCell>
+                  <TableCell data-testid={`outstanding-excess-${r.agent_code.toLowerCase()}`} className={cn("text-right font-mono tabular", r.excess > 0 ? "text-sky-300" : "text-muted-foreground")}>
+                    {money(r.excess)}
+                  </TableCell>
                   {isAdmin && (
                     <TableCell className="text-right">
                       <Button size="sm" variant="outline" data-testid={`outstanding-record-payment-${r.agent_code.toLowerCase()}`}
@@ -111,8 +140,9 @@ export default function Outstanding() {
                 </TableRow>
                 {open === r.agent_id && (
                   <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={isAdmin ? 8 : 7} className="space-y-3 whitespace-normal bg-muted/20 p-3">
+                    <TableCell colSpan={isAdmin ? 9 : 8} className="space-y-3 whitespace-normal bg-muted/20 p-3">
                       <AgentPolicies agentId={r.agent_id} />
+                      <AgentExcess agentId={r.agent_id} />
                       {isAdmin && <PartnerPaymentLog agentId={r.agent_id} />}
                     </TableCell>
                   </TableRow>
@@ -121,7 +151,7 @@ export default function Outstanding() {
             ))}
             {!isLoading && rows.length === 0 && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={isAdmin ? 8 : 7} className="py-12 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={isAdmin ? 9 : 8} className="py-12 text-center text-sm text-muted-foreground">
                   <Wallet className="mx-auto mb-2 size-5" /> No outstanding premium.
                 </TableCell>
               </TableRow>

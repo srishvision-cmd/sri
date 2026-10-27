@@ -429,6 +429,28 @@ def partial_label(doc: dict) -> Optional[str]:
     return f"Partial ({' + '.join(sides)})" + (f" · batch {b[:8]}" if b else "")
 
 
+class OnSpotLink(BaseModel):
+    """Excess of one On-Spot case used against another case's shortfall (same partner only)."""
+    policy_id: str
+    policy_number: Optional[str] = None
+    amount: float
+
+
+class OnSpotLedger(BaseModel):
+    """On-Spot (Net of Commission) deposit position — fully recomputed per partner on every deposit change (never appended)."""
+    net_payable: float  # gross − commission the partner kept
+    deposited: float
+    excess: float = 0.0  # deposited above the net payable on this case
+    excess_balance: float = 0.0  # excess not yet adjusted (payable back to the partner)
+    outstanding: float = 0.0  # never negative
+    adjusted_from: List[OnSpotLink] = []  # excess of other cases that cleared this case's shortfall
+    adjusted_to: List[OnSpotLink] = []  # cases this case's excess was used against
+
+
+def onspot_tracked(doc: dict) -> bool:
+    return doc.get("payment_mode") == NET_OF_COMMISSION and bool(doc.get("onspot_deposits")) and bool(doc.get("onspot_ledger"))
+
+
 class BusinessTypeInfo(BaseModel):
     """How fields.business_type was decided (NCB / previous-policy rules, printed type, or a reviewer)."""
     status: Literal["classified", "review_required", "manual"]
@@ -502,17 +524,23 @@ class Policy(BaseModel):
     onspot_checked_by_name: Optional[str] = None
     onspot_checked_at: Optional[UtcDatetime] = None
     onspot_note: Optional[str] = None
+    onspot_deposits: List[PaymentEntry] = []  # amounts the partner actually deposited for this On-Spot case
+    onspot_ledger: Optional[OnSpotLedger] = None  # set only once a deposit is recorded (older cases stay settled as before)
     file_size: Optional[int] = None  # stored (compressed) bytes
     original_size: Optional[int] = None  # bytes as uploaded
 
     @computed_field
     @property
     def amount_paid(self) -> Optional[float]:
+        if self.payment_mode == NET_OF_COMMISSION and self.onspot_deposits and self.onspot_ledger:
+            return self.onspot_ledger.deposited
         return payment_totals(self.payment_mode, self.payments, self.fields.gross_premium)[0]
 
     @computed_field
     @property
     def outstanding(self) -> Optional[float]:
+        if self.payment_mode == NET_OF_COMMISSION and self.onspot_deposits and self.onspot_ledger:
+            return self.onspot_ledger.outstanding
         return payment_totals(self.payment_mode, self.payments, self.fields.gross_premium)[1]
 
     @computed_field
@@ -578,6 +606,22 @@ class AgentOutstanding(BaseModel):
     total_premium: float
     paid: float
     outstanding: float
+    excess: float = 0.0  # On-Spot excess deposits not yet adjusted (payable back to the partner)
+
+
+class OnSpotExcessRow(BaseModel):
+    policy_id: str
+    policy_number: Optional[str] = None
+    insured_name: Optional[str] = None
+    agent_id: str
+    agent_name: str
+    agent_code: str
+    net_payable: float
+    deposited: float
+    excess: float
+    adjusted: float
+    excess_balance: float
+    adjusted_to: List[OnSpotLink] = []
 
 
 class PolicyUpdate(BaseModel):

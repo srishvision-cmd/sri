@@ -251,6 +251,29 @@ function StatementView({ s }: { s: CommissionStatement }) {
           </ul>
         </div>
       )}
+      {(s.onspot_lines ?? []).length > 0 && (
+        <div data-testid="statement-onspot">
+          <p className="label-caps mb-1.5">D. On-Spot cases — commission already kept by the partner ({s.onspot_lines.length})</p>
+          <Table data-testid="statement-onspot-lines">
+            <TableHeader><TableRow><TableHead>Policy no</TableHead><TableHead>Insured</TableHead><TableHead className="text-right">Total premium</TableHead><TableHead className="text-right">Commission kept</TableHead><TableHead>Remarks</TableHead><TableHead className="text-right">Excess payment received</TableHead><TableHead className="text-right">Payable back</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {s.onspot_lines.map((o) => (
+                <TableRow key={o.policy_id} data-testid={`statement-onspot-${o.policy_id}`}>
+                  <TableCell className="font-mono text-xs">{o.policy_number}</TableCell><TableCell>{o.insured_name}</TableCell>
+                  <TableCell className="text-right font-mono">{money(o.gross_premium)}</TableCell>
+                  <TableCell className="text-right font-mono text-sky-300">{money(o.commission_kept)}</TableCell>
+                  <TableCell className="text-xs"><span data-testid={`statement-onspot-remarks-${o.policy_id}`}>{o.remarks}</span>{o.excess_note && <div data-testid={`statement-onspot-excess-note-${o.policy_id}`} className="text-sky-300">{o.excess_note}</div>}</TableCell>
+                  <TableCell className="text-right font-mono">{o.excess_received ? money(o.excess_received) : "—"}</TableCell>
+                  <TableCell data-testid={`statement-onspot-payable-back-${o.policy_id}`} className="text-right font-mono text-teal-300">{o.excess_balance ? money(o.excess_balance) : "—"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {s.onspot_excess_payable > 0 && (
+            <p data-testid="statement-onspot-excess-total" className="mt-1.5 text-xs text-teal-300">Excess payment received — {money(s.onspot_excess_payable)} payable back to the partner until it is adjusted against their next On-Spot shortfall.</p>
+          )}
+        </div>
+      )}
       <ApprovalLog s={s} />
       <div>
         <p className="label-caps mb-1.5">B. Premium outstanding deducted ({s.outstanding_lines.length})</p>
