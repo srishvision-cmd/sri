@@ -208,7 +208,7 @@ async def deactivate_master(kind: MasterKind, id: str, user: User = Depends(admi
 
 
 # ---------- insurer enable / restrict + logo ----------
-@router.put("/insurers/{name}", response_model=CalcInsurer)
+@router.put("/insurers/{name:path}", response_model=CalcInsurer)
 async def set_insurer(name: str, body: CalcInsurerIn, user: User = Depends(admin_only)):
     if name not in await _insurer_names():
         raise HTTPException(status_code=404, detail="Insurance company not in the Insurer Master")
@@ -225,7 +225,7 @@ async def set_insurer(name: str, body: CalcInsurerIn, user: User = Depends(admin
     return CalcInsurer(**(await db.calc_insurers.find_one({"name": name}, {"_id": 0})))
 
 
-@router.post("/insurers/{name}/logo", response_model=CalcInsurer)
+@router.post("/insurers/{name:path}/logo", response_model=CalcInsurer)
 async def upload_logo(name: str, file: UploadFile = File(...), user: User = Depends(admin_only)):
     if name not in await _insurer_names():
         raise HTTPException(status_code=404, detail="Insurance company not in the Insurer Master")
@@ -250,7 +250,7 @@ async def _logo_bytes(name: str) -> Optional[bytes]:
         return None  # PDF falls back to the insurer name as text
 
 
-@router.get("/insurers/{name}/logo")
+@router.get("/insurers/{name:path}/logo")
 async def get_logo(name: str, _: User = Depends(staff)):
     data = await _logo_bytes(name)
     if not data:
