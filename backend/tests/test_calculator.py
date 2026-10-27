@@ -14,7 +14,10 @@ API = os.environ.get("CALC_API", "http://localhost:8001/api")
 
 def _ctx(**extra):
     rows = lambda kind, data: [{"id": f"{kind}-{i}", "kind": kind, "data": d, "version": 1} for i, d in enumerate(data)]  # noqa: E731
-    m = {"od_rates": rows("od", OD_DEFAULTS), "tp_rates": rows("tp", TP_DEFAULTS), "addon_rates": [], "addon_bundles": [], "rto_declines": [], "eligibility": [], "od_discounts": []}
+    pa = [{"insurer": n, "product_type": p, "premium": 300 + i * 25} for i, n in enumerate(["HDFC ERGO", "ICICI Lombard", "Acko", "Tata AIG", "A", "B", "C", "D", "X"]) for p in ("Private Car", "Two Wheeler", "GCV")]
+    m = {"od_rates": rows("od", OD_DEFAULTS), "tp_rates": rows("tp", TP_DEFAULTS), "addon_rates": [], "addon_bundles": [], "rto_declines": [], "eligibility": [], "od_discounts": [],
+         "pa_owner_rates": rows("pa", pa), "unnamed_pa_rates": rows("up", [{"insurer": "HDFC ERGO", "product_type": "Private Car", "rate_per_10000": 50}]),
+         "tppd_discounts": rows("tppd", [{"insurer": None, "product_type": "Private Car", "segment": None, "tppd_limit": "6000", "discount": 100}])}
     m.update(extra.pop("masters", {}))
     return {"settings": CalcSettings(), "settings_version": 1, "masters": m, "insurer_cfg": extra.pop("cfg", {}), "today": date(2026, 10, 27), "can_override": False, **extra}
 
@@ -32,7 +35,7 @@ def test_private_car_breakdown_decimal_safe():
 
 def test_private_car_needs_portal_od_discount():
     q = compute(PC, InsurerInputs(insurer="HDFC ERGO"), _ctx())
-    assert q.status == "incomplete" and any("portal" in r for r in q.reasons)
+    assert q.status == "incomplete" and any("No OD discount rule" in r for r in q.reasons)
 
 
 def test_gcv_gst_5_percent_on_tp_only_and_no_paid_driver():
@@ -48,15 +51,40 @@ def test_two_wheeler_compulsory_paid_driver_and_corporate_no_pa_owner():
 
 
 def test_rto_decline_only_for_that_insurer_and_product():
-    dec = {"masters": {"rto_declines": [{"id": "d1", "data": {"rto_code": "TN09", "insurer": "HDFC ERGO", "product_type": "Private Car", "policy_type": None,
-                                                              "reason": "Loss making", "approval": "approved"}}]}}
-    ctx = _ctx(**dec)
+    dec = lambda v, ins: {"id": "d1", "text": "TN09"} if ins == "HDFC ERGO" and v.product_type == "Private Car" else None  # noqa: E731
+    ctx = _ctx(decline_of=dec)
     a = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), ctx)
     b = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10), ctx)
     tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=0), ctx)
     assert a.status == "declined" and b.status == "ok" and tw.status == "ok"
-    pending = _ctx(masters={"rto_declines": [{"id": "d2", "data": {**dec["masters"]["rto_declines"][0]["data"], "approval": "pending"}}]})
-    assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), pending).status == "ok"
+    assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), _ctx()).status == "ok"  # no rule ≠ declined
+
+
+def test_pa_owner_company_wise_unnamed_pa_and_tppd():
+    h = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, unnamed_pa=True, unnamed_pa_si=100000, unnamed_pa_seats=5, tppd_restricted=True), _ctx())
+    i = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10), _ctx())
+    assert h.breakdown.pa_owner == 300 and i.breakdown.pa_owner == 325
+    assert h.breakdown.unnamed_pa == 2500 and h.breakdown.tppd_discount == 100
+    h2 = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, unnamed_pa=True, unnamed_pa_si=200000, unnamed_pa_seats=5), _ctx())
+    assert h2.breakdown.unnamed_pa == 5000
+    i2 = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10, unnamed_pa=True), _ctx())
+    assert i2.status == "incomplete" and i2.breakdown.unnamed_pa == 0  # no rate → warning, never another company's rate
+    nope = compute(PC, InsurerInputs(insurer="Nobody Ins", od_discount_percent=10), _ctx())
+    assert nope.status == "incomplete" and nope.breakdown.pa_owner == 0
+    tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000), InsurerInputs(insurer="Acko", od_discount_percent=0, tppd_restricted=True), _ctx())
+    assert tw.breakdown.tppd_discount == 0 and not tw.applied["tppd_available"]
+
+
+def test_od_discount_rule_uses_grid_matcher():
+    from lib.commission import best_rule
+    from routers.calculator import _grid_ctx
+    rows = [{"insurer": "HDFC ERGO", "ncb": "with", "rtos": ["TN09"], "discount_percent": 60, "updated_at": "1"},
+            {"insurer": "HDFC ERGO", "ncb": "without", "discount_percent": 40, "updated_at": "2"},
+            {"insurer": "HDFC ERGO", "ncb": "with", "makes": ["Maruti"], "rtos": ["TN09"], "discount_percent": 70, "updated_at": "3"}]
+    v = PC.model_copy(update={"make": "Maruti Suzuki"})
+    assert best_rule(rows, _grid_ctx(v, "HDFC ERGO", 25, 3))["discount_percent"] == 70  # more conditions win (grid precedence)
+    assert best_rule(rows, _grid_ctx(PC, "HDFC ERGO", 25, 3))["discount_percent"] == 60
+    assert best_rule(rows, _grid_ctx(PC, "HDFC ERGO", 0, 3))["discount_percent"] == 40
 
 
 def test_restriction_global_and_product_scope():
@@ -70,7 +98,7 @@ def test_restriction_global_and_product_scope():
 
 def test_ranking_ties_and_exclusions():
     ctx = _ctx()
-    qs = [compute(PC, InsurerInputs(insurer=n, od_discount_percent=d), ctx) for n, d in (("A", 20), ("B", 20), ("C", 10))]
+    qs = [compute(PC, InsurerInputs(insurer=n, od_discount_percent=d, pa_owner=False), ctx) for n, d in (("A", 20), ("B", 20), ("C", 10))]
     qs.append(compute(PC, InsurerInputs(insurer="D"), ctx))  # incomplete — never ranked
     qs[0].commission, qs[1].commission, qs[2].commission, qs[3].commission = 500, 400, 900, 5000
     rank(qs)
@@ -100,7 +128,7 @@ def _login(u, p):
 
 
 BODY = {"vehicle": {"product_type": "Two Wheeler", "customer_name": "Test Rider", "reg_no": "TN09ZZ9999", "cc": 110, "idv": 50000, "manufacture_year": 2023},
-        "insurers": [{"insurer": "Acko", "od_discount_percent": 10}]}
+        "insurers": [{"insurer": "Acko", "od_discount_percent": 10, "pa_owner": False}]}
 
 
 def test_api_restriction_permissions_pdf_and_conversion():

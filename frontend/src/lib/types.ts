@@ -1785,7 +1785,7 @@ export type CalcProduct = "Two Wheeler" | "Private Car" | "PCV" | "GCV" | "Misc 
 export type CalcPolicyType = "Package" | "SAOD" | "SATP";
 export type Availability = "available" | "not_available" | "unknown";
 export type CalcQuoteStatus = "ok" | "declined" | "incomplete" | "ineligible" | "restricted";
-export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility";
+export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility" | "pa_owner_rates" | "unnamed_pa_rates" | "tppd_discounts";
 export interface VehicleDetails {
   product_type: CalcProduct;
   policy_type: CalcPolicyType;
@@ -1830,6 +1830,7 @@ export interface InsurerInputs {
   pa_owner_si?: number | null;
   unnamed_pa: boolean;
   unnamed_pa_si: number;
+  unnamed_pa_seats?: number | null;
   tppd_restricted: boolean;
   ll_paid_driver: boolean;
   override_decline: boolean;

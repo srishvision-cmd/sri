@@ -31,10 +31,10 @@ const logoUrl = (n: string) => `/api/calculator/insurers/${encodeURIComponent(n)
 function Card({ n, title, sub, right, children, className, testId }: { n?: number; title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string; testId: string }) {
   return (
     <section data-testid={testId} className={cn("rounded-lg border border-[#DBE4F3] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]", className)}>
-      <div className="mb-2.5 flex items-center gap-2">
+      <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
         {n && <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1D4ED8] text-sm font-semibold text-white">{n}</span>}
         <h3 className={cn("text-[15px] font-semibold text-[#1E3A8A]", !sub && "whitespace-nowrap")}>{title}{sub && <span className="font-normal text-[#2563EB]"> {sub}</span>}</h3>
-        <div className="ml-auto">{right}</div>
+        {right && <div className="ml-auto">{right}</div>}
       </div>
       {children}
     </section>
@@ -42,7 +42,7 @@ function Card({ n, title, sub, right, children, className, testId }: { n?: numbe
 }
 
 function Field({ label, req, children, className }: { label: string; req?: boolean; children: React.ReactNode; className?: string }) {
-  return <label className={cn("block space-y-1 text-[12px] text-[#334155]", className)}><span>{label}{req && <span className="text-[#DC2626]"> *</span>}</span>{children}</label>;
+  return <label className={cn("block min-w-0 space-y-1 text-[12px] text-[#334155]", className)}><span className="block truncate leading-4" title={label}>{label}{req && <span className="text-[#DC2626]"> *</span>}</span>{children}</label>;
 }
 
 function Logo({ name, has, className }: { name: string; has: boolean; className?: string }) {
@@ -83,7 +83,7 @@ export default function Calculator() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const editId = params.get("id");
-  const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
+  const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta"), staleTime: 0, refetchOnMount: "always" });
   const makes = useQuery({ queryKey: ["calc-master", "make_models"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/make_models") });
   const bundles = useQuery({ queryKey: ["calc-master", "addon_bundles"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/addon_bundles") });
   const agents = useAgentOptions(me.role !== "agent");
@@ -197,7 +197,7 @@ export default function Calculator() {
           <h2 className="text-[19px] font-bold leading-tight text-[#1E3A8A]">Motor Insurance Quotation</h2>
           <p className="text-[13px] text-[#475569]">Create quotation for one or more insurance companies and generate a single PDF {existing.data && <b data-testid="calc-editing-number" className="text-[#1D4ED8]">· Editing {existing.data.number} (rev {existing.data.revision})</b>}</p>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
+        <div className="flex max-w-full flex-wrap gap-2">
         <Button variant="outline" size="sm" data-testid="calc-save-draft-top" disabled={!ins.length || save.isPending} onClick={doSave}><Save className="size-4" /> Save Draft</Button>
         <Button variant="outline" size="sm" data-testid="calc-load-previous" onClick={() => nav("/calculator/quotes")}><FolderOpen className="size-4" /> Load from Previous</Button>
         {pdfUrl(false) ? <a href={pdfUrl(false)!} data-testid="calc-pdf-top"><Button size="sm" className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><FileDown className="size-4" /> Generate PDF (Selected)</Button></a>
@@ -205,13 +205,13 @@ export default function Calculator() {
         </div>
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_330px_270px]">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_330px_270px]">
         {/* 1 — Vehicle & Customer */}
-        <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card"
+        <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card" className="lg:row-span-2 2xl:row-span-1"
           right={<div className="flex items-center gap-3"><label className="flex items-center gap-1.5 text-[12px] text-[#334155]"><Checkbox data-testid="calc-use-master" checked={useMaster} onCheckedChange={(c) => setUseMaster(!!c)} /> Use Make &amp; Model Master (Optional)</label>
             <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={() => setV({ ...BLANK, product_type: v.product_type })}>Clear All</Button></div>}>
-          <div className="flex items-end gap-3">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+            <div className="min-w-[300px] flex-1">
               <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
               <div className="grid grid-cols-5 gap-1.5">
                 {PRODUCTS.map((p) => (
@@ -234,18 +234,18 @@ export default function Calculator() {
           </div>
           {me.role !== "agent" && (
             <div className="mt-3 flex flex-wrap items-end gap-3 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-2" data-testid="calc-partner-box">
-              <Field label="Quote issued for Partner" req className="min-w-64 flex-1"><SimpleSelect testId="calc-agent" value={agentId} onChange={setAgentId} placeholder="Select partner"
+              <Field label="Quote issued for Partner" req className="min-w-64 flex-1"><SimpleSelect testId="calc-agent" className="w-full" value={agentId} onChange={setAgentId} placeholder="Select partner"
                 options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} (${a.username})` }))} /></Field>
               <p className="pb-2 text-[11px] text-[#1E40AF]">Partner contact is printed under "For Assistance" on the PDF and the quote counts in that partner's conversion.</p>
             </div>
           )}
-          <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
+          <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] items-end gap-x-3 gap-y-2.5">
             <Field label="Customer Name" req><Input data-testid="calc-customer-name" className="h-9" value={v.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
             <Field label="Mobile No."><Input data-testid="calc-mobile" className="h-9" value={v.mobile ?? ""} onChange={(e) => set("mobile", e.target.value)} /></Field>
             <Field label="Registration No." req><Input data-testid="calc-reg-no" className="h-9" value={v.reg_no ?? ""} onChange={(e) => set("reg_no", e.target.value.toUpperCase())} /></Field>
-            <Field label="Make" req>{useMaster && makeList.length ? <SimpleSelect testId="calc-make" value={v.make ?? ""} onChange={(x) => set("make", x)} placeholder="Make" options={makeList.map((m) => ({ value: m, label: m }))} />
+            <Field label="Make" req>{useMaster && makeList.length ? <SimpleSelect testId="calc-make" className="w-full" value={v.make ?? ""} onChange={(x) => set("make", x)} placeholder="Make" options={makeList.map((m) => ({ value: m, label: m }))} />
               : <Input data-testid="calc-make-input" className="h-9" value={v.make ?? ""} onChange={(e) => set("make", e.target.value)} />}</Field>
-            <Field label="Model" req>{useMaster && modelList.length ? <SimpleSelect testId="calc-model" value={v.model ?? ""} onChange={pickModel} placeholder="Model" options={modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) }))} />
+            <Field label="Model" req>{useMaster && modelList.length ? <SimpleSelect testId="calc-model" className="w-full" value={v.model ?? ""} onChange={pickModel} placeholder="Model" options={modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) }))} />
               : <Input data-testid="calc-model-input" className="h-9" value={v.model ?? ""} onChange={(e) => set("model", e.target.value)} />}</Field>
             <Field label="Variant"><Input data-testid="calc-variant" className="h-9" value={v.variant ?? ""} onChange={(e) => set("variant", e.target.value)} /></Field>
             <Field label={v.electric ? "Battery Capacity (kW)" : "Cubic Capacity (CC)"} req={!isGCV}>
@@ -256,29 +256,29 @@ export default function Calculator() {
             </Field>
             <Field label="IDV (₹)" req={v.policy_type !== "SATP"}><Input data-testid="calc-idv" type="number" className="h-9" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
-            <Field label="Policy Type" req><SimpleSelect testId="calc-policy-type" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
+          <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] items-end gap-x-3 gap-y-2.5">
+            <Field label="Policy Type" req><SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
               options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} /></Field>
             <Field label="Manufacture Year"><Input data-testid="calc-year" type="number" className="h-9" value={v.manufacture_year ?? ""} onChange={(e) => set("manufacture_year", num(e.target.value))} /></Field>
-            <Field label="Fuel"><SimpleSelect testId="calc-fuel" value={v.fuel ?? ""} onChange={(x) => setV((p) => ({ ...p, fuel: x, electric: x === "Electric" }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((f) => ({ value: f, label: f }))} /></Field>
+            <Field label="Fuel"><SimpleSelect testId="calc-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => setV((p) => ({ ...p, fuel: x, electric: x === "Electric" }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((f) => ({ value: f, label: f }))} /></Field>
             {isGCV ? <Field label="GVW (kg)" req><Input data-testid="calc-gvw" type="number" className="h-9" value={v.gvw ?? ""} onChange={(e) => set("gvw", num(e.target.value))} /></Field>
-              : v.product_type === "PCV" ? <Field label="PCV type"><SimpleSelect testId="calc-pcv-kind" value={v.pcv_kind} onChange={(x) => set("pcv_kind", x as VehicleDetails["pcv_kind"])} placeholder="Type" options={["Taxi", "Bus", "School Bus", "3W"].map((k) => ({ value: k, label: k }))} /></Field>
+              : v.product_type === "PCV" ? <Field label="PCV type"><SimpleSelect testId="calc-pcv-kind" className="w-full" value={v.pcv_kind} onChange={(x) => set("pcv_kind", x as VehicleDetails["pcv_kind"])} placeholder="Type" options={["Taxi", "Bus", "School Bus", "3W"].map((k) => ({ value: k, label: k }))} /></Field>
               : <Field label="Seating (passengers)"><Input data-testid="calc-seating" type="number" className="h-9" value={v.seating ?? ""} onChange={(e) => set("seating", num(e.target.value))} /></Field>}
-            {isGCV && <Field label="Carrier"><SimpleSelect testId="calc-gcv-carrier" value={v.gcv_carrier} onChange={(x) => set("gcv_carrier", x as VehicleDetails["gcv_carrier"])} placeholder="Carrier" options={[{ value: "Public", label: "Public carrier" }, { value: "Private", label: "Private carrier" }]} /></Field>}
+            {isGCV && <Field label="Carrier"><SimpleSelect testId="calc-gcv-carrier" className="w-full" value={v.gcv_carrier} onChange={(x) => set("gcv_carrier", x as VehicleDetails["gcv_carrier"])} placeholder="Carrier" options={[{ value: "Public", label: "Public carrier" }, { value: "Private", label: "Private carrier" }]} /></Field>}
             {(isGCV || v.product_type === "PCV") && <Field label="Seating (passengers)"><Input data-testid="calc-seating-cv" type="number" className="h-9" value={v.seating ?? ""} onChange={(e) => set("seating", num(e.target.value))} /></Field>}
           </div>
           <div className="mt-2.5 rounded-md bg-[#F8FAFC]" data-testid="calc-other-details">
             <button type="button" data-testid="calc-other-toggle" onClick={() => setOpenOther((o) => !o)} className="flex w-full items-center gap-2 px-2 py-1.5 text-[12px] font-semibold text-[#1D4ED8]">
               <ChevronDown className={cn("size-4 transition-transform duration-200", openOther ? "" : "-rotate-90")} /> Other Vehicle Details (Optional)
             </button>
-            <div className="grid grid-cols-2 items-end gap-x-3 gap-y-2 px-2 pb-2 md:grid-cols-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] items-end gap-x-3 gap-y-2 px-2 pb-2">
               <Field label="Engine No."><Input data-testid="calc-engine" className="h-8" value={v.engine_no ?? ""} onChange={(e) => set("engine_no", e.target.value)} /></Field>
               <Field label="Chassis No."><Input data-testid="calc-chassis" className="h-8" value={v.chassis_no ?? ""} onChange={(e) => set("chassis_no", e.target.value)} /></Field>
               <Field label="RTO"><Input data-testid="calc-rto" className="h-8" placeholder="from reg no." value={v.rto_code ?? ""} onChange={(e) => set("rto_code", e.target.value.toUpperCase())} /></Field>
-              <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>
+              <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" className="w-full" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>
               {openOther && <>
                 <Field label="RTO location"><Input data-testid="calc-rto-location" className="h-8" value={v.rto_location ?? ""} onChange={(e) => set("rto_location", e.target.value)} /></Field>
-                <Field label="Zone"><SimpleSelect testId="calc-zone" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto (${preview.data?.zone ?? "—"})`} placeholder="Zone" options={["A", "B", "C"].map((z) => ({ value: z, label: `Zone ${z}` }))} /></Field>
+                <Field label="Zone"><SimpleSelect testId="calc-zone" className="w-full" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto (${preview.data?.zone ?? "—"})`} placeholder="Zone" options={["A", "B", "C"].map((z) => ({ value: z, label: `Zone ${z}` }))} /></Field>
                 <label className="flex h-8 items-center gap-2 text-[12px]"><Checkbox data-testid="calc-claim" checked={v.claim_last_year} onCheckedChange={(c) => set("claim_last_year", !!c)} /> Claim last year</label>
                 <Field label="Policy start"><Input data-testid="calc-policy-start" type="date" className="h-8" value={v.policy_start ?? ""} onChange={(e) => set("policy_start", e.target.value || null)} /></Field>
                 <Field label="Existing TP insurer"><Input data-testid="calc-existing-tp" className="h-8" value={v.existing_tp_insurer ?? ""} onChange={(e) => set("existing_tp_insurer", e.target.value)} /></Field>
@@ -320,7 +320,7 @@ export default function Calculator() {
         </Card>
 
         {/* right column: summary + quick actions */}
-        <div className="space-y-3 xl:row-span-2">
+        <div className="space-y-3 2xl:row-span-2">
           <Card title="Customer & Vehicle Summary" testId="calc-summary-card" right={<button type="button" data-testid="calc-summary-edit" className="text-[12px] text-[#2563EB] underline" onClick={() => document.querySelector("[data-testid='calc-customer-name']")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Edit</button>}>
             <dl className="grid grid-cols-[104px_10px_1fr] gap-y-1.5 text-[13px]">
               {([["Customer Type", v.customer_type], ["Customer Name", v.customer_name], ["Mobile No.", v.mobile], ["Vehicle No.", v.reg_no], ["Product", v.product_type],
@@ -351,7 +351,7 @@ export default function Calculator() {
         </div>
 
         {/* 3 — Premium comparison + add-on availability */}
-        <Card n={3} title="Premium Comparison" sub="(Per Insurance Company)" testId="calc-comparison-card" className="xl:col-span-2"
+        <Card n={3} title="Premium Comparison" sub="(Per Insurance Company)" testId="calc-comparison-card" className="lg:col-span-2"
           right={cols.length > 0 && <label className="flex items-center gap-1.5 text-[12px] text-[#334155]"><Checkbox data-testid="calc-portal-edit" checked={portalEdit || v.product_type === "Private Car"} disabled={v.product_type === "Private Car"} onCheckedChange={(c) => setPortalEdit(!!c)} /> Enter insurer portal values</label>}>
           {cols.length === 0 ? <p className="py-6 text-center text-sm text-[#64748B]">Select one or more insurance companies.</p> : (
             <div className="overflow-x-auto">
@@ -457,7 +457,7 @@ export default function Calculator() {
         </Card>
 
         {/* 4 — Additional details */}
-        <Card n={4} title="Additional Details" sub="(Optional) – Coverage options, TPPD limit and other details (Per Insurance Company)" testId="calc-additional-card" className="xl:col-span-2 xl:self-start">
+        <Card n={4} title="Additional Details" sub="(Optional) – Coverage options, TPPD limit and other details (Per Insurance Company)" testId="calc-additional-card" className="lg:col-span-2 lg:self-start">
           {cols.length === 0 ? <p className="text-sm text-[#64748B]">Select insurers first.</p> : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-[12px]" data-testid="calc-additional-table">
@@ -465,10 +465,14 @@ export default function Calculator() {
                 <tbody>
                   <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">PA to Owner Cover</td><td className="whitespace-nowrap px-2">All (individual owner)</td><td className="px-2">Optional. Not allowed for Corporate customers.</td>
                     {cols.map((n) => { const i = inp(n); const corp = v.customer_type === "Corporate"; return <td key={n} className="border-l border-[#F1F5F9] px-2"><div className="flex items-center justify-center gap-2"><Toggle testId={`calc-pa-owner-${slug(n)}`} disabled={corp} on={i.pa_owner && !corp} onChange={(x) => setIn(n, { pa_owner: x })} /><Input data-testid={`calc-pa-owner-si-${slug(n)}`} disabled={corp || !i.pa_owner} className="h-7 w-[84px] px-1 text-center text-xs" value={corp ? 0 : (i.pa_owner_si ?? 1500000).toLocaleString("en-IN")} onChange={(e) => setIn(n, { pa_owner_si: num(e.target.value) })} /></div></td>; })}</tr>
-                  <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">Unnamed PA Cover</td><td className="whitespace-nowrap px-2">As per insurer</td><td className="px-2">Optional. As per insurer availability.</td>
-                    {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2"><div className="flex items-center justify-center gap-2"><Toggle testId={`calc-unnamed-pa-${slug(n)}`} on={i.unnamed_pa} onChange={(x) => setIn(n, { unnamed_pa: x })} /><Input data-testid={`calc-unnamed-pa-si-${slug(n)}`} disabled={!i.unnamed_pa} className="h-7 w-[84px] px-1 text-center text-xs" value={i.unnamed_pa ? i.unnamed_pa_si.toLocaleString("en-IN") : 0} onChange={(e) => setIn(n, { unnamed_pa_si: num(e.target.value) ?? 0 })} /></div></td>; })}</tr>
+                  <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">Unnamed PA Cover</td><td className="whitespace-nowrap px-2">As per insurer</td><td className="px-2">Optional. (SI ÷ ₹10,000) × company rate × covered seats.</td>
+                    {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2"><div className="flex items-center justify-center gap-2"><Toggle testId={`calc-unnamed-pa-${slug(n)}`} on={i.unnamed_pa} onChange={(x) => setIn(n, { unnamed_pa: x })} />
+                      <SimpleSelect testId={`calc-unnamed-pa-si-${slug(n)}`} className="w-[92px]" value={String(i.unnamed_pa_si)} onChange={(x) => setIn(n, { unnamed_pa_si: Number(x) })} placeholder="SI"
+                        options={[10000, 25000, 50000, 100000, 200000].map((x) => ({ value: String(x), label: `₹${x.toLocaleString("en-IN")}` }))} />
+                      <Input data-testid={`calc-unnamed-pa-seats-${slug(n)}`} type="number" min={1} title="Covered seats" placeholder="seats" disabled={!i.unnamed_pa} className="h-7 w-14 px-1 text-center text-xs" value={i.unnamed_pa_seats ?? v.seating ?? ""} onChange={(e) => setIn(n, { unnamed_pa_seats: num(e.target.value) })} /></div></td>; })}</tr>
                   <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">TPPD Limit</td><td className="whitespace-nowrap px-2">All products</td><td className="px-2">Optional. Select applicable TPPD limit.</td>
-                    {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1"><SimpleSelect testId={`calc-tppd-${slug(n)}`} value={i.tppd_restricted ? "r" : "d"} onChange={(x) => setIn(n, { tppd_restricted: x === "r" })} placeholder="TPPD" options={[{ value: "d", label: `Default (${settings?.tppd_default_limit ?? "7.5 Lakh"})` }, { value: "r", label: "Restricted (₹6,000)" }]} /></td>; })}</tr>
+                    {cols.map((n) => { const i = inp(n); const ok = qOf(n)?.applied.tppd_available !== false; return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1"><SimpleSelect testId={`calc-tppd-${slug(n)}`} value={i.tppd_restricted ? "r" : "d"} onChange={(x) => setIn(n, { tppd_restricted: x === "r" })} placeholder="TPPD"
+                      options={[{ value: "d", label: `Default (${settings?.tppd_default_limit ?? "7.5 Lakh"})` }, ...(ok || i.tppd_restricted ? [{ value: "r", label: "Restricted (₹6,000)" }] : [])]} />{!ok && <p className="mt-0.5 text-[10px] text-[#B45309]" data-testid={`calc-tppd-na-${slug(n)}`}>₹6,000 option not configured for this insurer / product</p>}</td>; })}</tr>
                   <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">LL or PA to Paid Driver</td><td className="whitespace-nowrap px-2">Except GCV</td><td className="px-2">{isTW ? `Two Wheeler: ₹${settings?.tw_pa_paid_driver ?? 50} PA to Paid Driver, compulsory.` : "Required for all products except Goods Carrying Vehicles."}</td>
                     {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1" data-testid={`calc-paid-driver-${slug(n)}`}>{isTW ? <span className="block text-center">Compulsory (₹{settings?.tw_pa_paid_driver ?? 50})</span> : isGCV ? <span className="block text-center text-[#64748B]">Not applicable</span>
                       : <SimpleSelect testId={`calc-ll-${slug(n)}`} value={i.ll_paid_driver ? "y" : "n"} onChange={(x) => setIn(n, { ll_paid_driver: x === "y" })} placeholder="LL" options={[{ value: "y", label: "Default (As per policy)" }, { value: "n", label: "Not opted" }]} />}</td>; })}</tr>
@@ -486,7 +490,7 @@ export default function Calculator() {
           )}
         </Card>
 
-        <section data-testid="calc-rules-card" className="self-start rounded-lg border border-[#BFDBFE] bg-[#F5F9FF] p-3">
+        <section data-testid="calc-rules-card" className="self-start rounded-lg lg:col-span-2 2xl:col-span-1 border border-[#BFDBFE] bg-[#F5F9FF] p-3">
           <h3 className="mb-2 flex items-center gap-2 text-[15px] font-semibold text-[#1E3A8A]"><Info className="size-5 text-[#2563EB]" /> Important Rules</h3>
           <ul className="list-disc space-y-1 pl-4 text-[12px] text-[#1D4ED8]">
             <li>GST @ {settings?.gst_tp_gcv_percent ?? 5}% on TP is applicable only for GCV (Goods Carrying Vehicle).</li>
@@ -496,7 +500,8 @@ export default function Calculator() {
             <li>LL or PA to Paid Driver is required for all products except GCV.</li>
             <li>TPPD limit is optional and configurable in Admin Master.</li>
             <li>Coverage options are subject to insurer availability and policy type.</li>
-            <li>Private Car OD discount must come from the insurer's portal / quotation.</li>
+            <li>OD discount comes from the matching OD Discount rule (Commission Grid matching); a typed portal discount overrides it.</li>
+            <li>Declined / excluded RTOs come from Commission Grid → Declined RTOs.</li>
             {settings && !settings.tax_verified && <li className="text-[#B45309]">Tax rules not yet marked verified by Admin.</li>}
           </ul>
         </section>

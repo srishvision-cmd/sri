@@ -153,6 +153,13 @@ def decline_hit(rows: List[dict], v: VehicleDetails, insurer: str) -> Optional[d
     return None
 
 
+def _pick(rows: List[dict], insurer: str, v: VehicleDetails, optional_insurer: bool = False) -> Optional[dict]:
+    """Company-wise master row for this insurer + product (insurer-specific beats an all-insurer row; segment-specific beats blank)."""
+    cands = [r for r in rows if r["data"]["product_type"] == v.product_type and (not r["data"].get("segment") or r["data"]["segment"] == segment_of(v))
+             and ((r["data"].get("insurer") and same_family(r["data"]["insurer"], insurer)) or (optional_insurer and not r["data"].get("insurer")))]
+    return max(cands, key=lambda r: (bool(r["data"].get("insurer")), bool(r["data"].get("segment")), str(r.get("updated_at") or ""))) if cands else None
+
+
 def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     """ctx: settings (CalcSettings), settings_version, masters {kind: [rows effective today]}, insurer_cfg {name: doc}, today (date),
     can_override (bool)."""
@@ -175,13 +182,13 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     if hit:
         q.status, q.reasons, q.applied = "restricted", [hit], applied
         return q
-    dec = decline_hit(m.get("rto_declines", []), v, inp.insurer)
+    dec = ctx["decline_of"](v, inp.insurer) if ctx.get("decline_of") else None  # Commission Grid declined / excluded list
     if dec:
         if inp.override_decline and ctx.get("can_override") and (inp.override_reason or "").strip():
             reasons.append(f"DECLINED RTO overridden by authorised user: {inp.override_reason}")
             applied["decline_overridden"] = dec["id"]
         else:
-            q.status, q.reasons, q.applied = "declined", [f"DECLINED — RTO {dec['data']['rto_code']} for {v.product_type}: {dec['data']['reason']}"], {**applied, "decline": dec["id"]}
+            q.status, q.reasons, q.applied = "declined", [f"DECLINED / EXCLUDED — {dec['text']}"], {**applied, "decline": dec["id"]}
             return q
     elig: List[str] = []
     for r in m.get("eligibility", []):
@@ -221,18 +228,18 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             basic = D(0)
             incomplete.append("No OD rate in the OD tariff master for this vehicle")
         disc_pct = inp.od_discount_percent
-        if disc_pct is None and v.product_type == "Private Car":
-            incomplete.append("Private Car OD discount must be entered from the insurer's portal / quotation")
-        if disc_pct is None:
-            drow = next((r for r in m.get("od_discounts", []) if same_family(r["data"]["insurer"], inp.insurer) and r["data"]["product_type"] == v.product_type), None)
-            if drow and v.product_type != "Private Car":
-                disc_pct = drow["data"]["discount_percent"]
-                applied["od_discount"] = {"id": drow["id"], "percent": disc_pct, "source": drow["data"]["source"]}
-        else:
+        ncb_pct = applicable_ncb(v, s, age)
+        if disc_pct is not None:
             applied["od_discount"] = {"percent": disc_pct, "source": "insurer portal / quotation"}
+        else:
+            rule = ctx["od_rule_of"](v, inp.insurer, ncb_pct, age) if ctx.get("od_rule_of") else None
+            if rule:
+                disc_pct = rule["data"]["discount_percent"]
+                applied["od_discount"] = {"id": rule["id"], "percent": disc_pct, "rule": rule["data"].get("name"), "version": rule.get("version"), "source": rule["data"].get("source")}
+            else:
+                incomplete.append("No OD discount rule matches this vehicle — add one in Calculator Masters → OD Discount or type the insurer's portal discount")
         b.basic_od = _f(basic)
         disc = _m(basic * D(str(disc_pct or 0)) / 100)
-        ncb_pct = applicable_ncb(v, s, age)
         ncb = _m((basic - disc) * D(str(ncb_pct)) / 100)
         applied["ncb_percent"] = ncb_pct
         b.od_discount, b.ncb, b.net_od = _f(disc), _f(ncb), _f(basic - disc - ncb)
@@ -279,15 +286,34 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(v.seating or 0)
             b.tp = _f(_m(tp))
             applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "version": tr.get("version")}
+        tp_rule = _pick(m.get("tppd_discounts", []), inp.insurer, v, optional_insurer=True)
+        applied["tppd_available"] = bool(tp_rule)
         if inp.tppd_restricted:
-            b.tppd_discount = _f(_m(s.tppd_restricted_discount.get(v.product_type, 0)))
+            if tp_rule:
+                b.tppd_discount = _f(_m(tp_rule["data"]["discount"]))
+                applied["tppd_rule"] = {"id": tp_rule["id"], "discount": tp_rule["data"]["discount"], "version": tp_rule.get("version")}
+            else:
+                reasons.append("Restricted TPPD (Rs 6,000) is not configured for this insurer / product — no deduction applied")
         if inp.pa_owner and v.customer_type == "Corporate":
             reasons.append("PA to Owner Cover is not allowed for Corporate customers — not charged")
         elif inp.pa_owner:
-            b.pa_owner = _f(_m(s.pa_owner_premium.get(v.product_type, 0)))
+            pr = _pick(m.get("pa_owner_rates", []), inp.insurer, v)
+            if pr:
+                b.pa_owner = _f(_m(pr["data"]["premium"]))
+                applied["pa_owner_rule"] = {"id": pr["id"], "premium": pr["data"]["premium"], "version": pr.get("version")}
+            else:
+                incomplete.append(f"PA to Owner premium is not set for {inp.insurer} ({v.product_type}) — add it in Calculator Masters")
         if inp.unnamed_pa:
-            seats = v.seating or (2 if v.product_type == "Two Wheeler" else 5)
-            b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * D(str(s.unnamed_pa_rate_per_10000.get(v.product_type, 0))) * seats))
+            ur = _pick(m.get("unnamed_pa_rates", []), inp.insurer, v)
+            seats = inp.unnamed_pa_seats or v.seating or (2 if v.product_type == "Two Wheeler" else 5)
+            if not ur:
+                incomplete.append(f"Unnamed PA rate is not set for {inp.insurer} ({v.product_type}) — add it in Calculator Masters")
+            elif inp.unnamed_pa_si <= 0:
+                incomplete.append("Enter the Unnamed PA sum insured per seat")
+            else:
+                rate = D(str(ur["data"]["rate_per_10000"]))
+                b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * rate * seats))
+                applied["unnamed_pa_rule"] = {"id": ur["id"], "rate_per_10000": ur["data"]["rate_per_10000"], "seats": seats, "si": inp.unnamed_pa_si, "version": ur.get("version")}
         if v.product_type == "Two Wheeler":
             b.paid_driver = _f(_m(s.tw_pa_paid_driver))  # compulsory ₹50 PA to paid driver — Two Wheelers only
         elif v.product_type != "GCV" and inp.ll_paid_driver:

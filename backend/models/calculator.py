@@ -12,8 +12,8 @@ CalcPolicyType = Literal["Package", "SAOD", "SATP"]
 Availability = Literal["available", "not_available", "unknown"]
 ADDON_COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"]
 QuoteStatus = Literal["ok", "declined", "incomplete", "ineligible", "restricted"]
-MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility"]
-MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility"]
+MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts"]
+MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts"]
 
 
 # ---------- master rows (validated per kind; stored in calc_masters with kind + data) ----------
@@ -46,10 +46,47 @@ class TpRateRow(BaseModel):
 
 
 class OdDiscountRow(BaseModel):
+    """Same condition fields as a Commission Grid rule — matched with the grid's own matcher (lib.commission.best_rule)."""
     insurer: str
-    product_type: CalcProduct
+    product_type: Optional[CalcProduct] = None
+    name: Optional[str] = None
+    products: List[str] = []
+    rtos: List[str] = []
+    ncb: Literal["any", "with", "without"] = "any"
+    cover: Literal["any", "package", "satp", "saod"] = "any"
+    makes: List[str] = []
+    model: Optional[str] = None
+    fuel_types: List[str] = []
+    vehicle_ages: List[str] = []
+    business_types: List[str] = []
+    cc_min: Optional[float] = None
+    cc_max: Optional[float] = None
+    gvw_min: Optional[float] = None
+    gvw_max: Optional[float] = None
+    seating_min: Optional[float] = None
+    seating_max: Optional[float] = None
     discount_percent: float = Field(ge=0, le=95)
     source: str = "Insurer supplied"
+
+
+class PaOwnerRateRow(BaseModel):
+    insurer: str
+    product_type: CalcProduct
+    premium: float = Field(ge=0)
+
+
+class UnnamedPaRateRow(BaseModel):
+    insurer: str
+    product_type: CalcProduct
+    rate_per_10000: float = Field(ge=0)  # Rs per Rs 10,000 sum insured per seat
+
+
+class TppdDiscountRow(BaseModel):
+    insurer: Optional[str] = None  # blank = every insurer
+    product_type: CalcProduct
+    segment: Optional[str] = None  # PCV kind / GCV carrier; blank = any
+    tppd_limit: str = "6000"
+    discount: float = Field(ge=0)
 
 
 class AddonRateRow(BaseModel):
@@ -104,7 +141,8 @@ class EligibilityRow(BaseModel):
 
 
 MASTER_MODELS = {"od_rates": OdRateRow, "tp_rates": TpRateRow, "od_discounts": OdDiscountRow, "addon_rates": AddonRateRow,
-                 "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow}
+                 "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow,
+                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow}
 
 
 class MasterIn(BaseModel):
@@ -216,6 +254,7 @@ class InsurerInputs(BaseModel):
     pa_owner_si: Optional[float] = None
     unnamed_pa: bool = False
     unnamed_pa_si: float = 100000
+    unnamed_pa_seats: Optional[int] = Field(default=None, ge=1, le=100)  # blank = vehicle seating
     tppd_restricted: bool = False
     ll_paid_driver: bool = True
     override_decline: bool = False

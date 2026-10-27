@@ -37,12 +37,27 @@ async def _audit(user: User, entity: str, entity_id: str, action: str, note: Opt
 
 
 async def _ensure_seed() -> None:
+    await _ensure_tppd_seed()
+    await _ensure_tariff_seed()
+
+
+async def _ensure_tariff_seed() -> None:
     """First use only: tariff OD / TP defaults into the calculator's own collection (existing data untouched)."""
     if await db.calc_masters.count_documents({"kind": {"$in": ["od_rates", "tp_rates"]}}, limit=1):
         return
     rows = [MasterRow(kind="od_rates", data=d, effective_from=SEED_FROM, updated_by_name="India Motor Tariff (seed)").model_dump() for d in OD_DEFAULTS]
     rows += [MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="TP rates (seed)").model_dump() for d in TP_DEFAULTS]
     await db.calc_masters.insert_many(rows)
+
+
+async def _ensure_tppd_seed() -> None:
+    """Supplied business values (configurable; verify against insurer / regulator documents before production)."""
+    if await db.calc_masters.count_documents({"kind": "tppd_discounts"}, limit=1):
+        return
+    vals = [("Private Car", None, 100), ("Two Wheeler", None, 50), ("PCV", "3W", 150), ("PCV", "Taxi", 150), ("PCV", "Bus", 200), ("PCV", "School Bus", 200),
+            ("GCV", None, 200), ("Misc D", None, 200)]
+    await db.calc_masters.insert_many([MasterRow(kind="tppd_discounts", data={"insurer": None, "product_type": p, "segment": sg, "tppd_limit": "6000", "discount": d},
+                                                 effective_from=SEED_FROM, updated_by_name="Supplied requirement (seed)").model_dump() for p, sg, d in vals])
 
 
 async def _settings() -> SettingsDoc:
@@ -78,11 +93,39 @@ async def _insurer_cfg() -> dict:
     return {d["name"]: d for d in await db.calc_insurers.find({}, {"_id": 0}).to_list(500)}
 
 
+def _grid_ctx(v, insurer: str, ncb: Optional[float] = None, age: Optional[float] = None) -> dict:
+    """Vehicle → the same matching context the Commission Grid builds for a policy."""
+    from lib.commission import policy_context
+    doc = {"id": "calc", "created_at": now_utc(), "fields": {
+        "insurer": insurer, "product_category": _product_category(v), "rto": (v.rto_code or "").upper() or None, "vehicle_reg_no": v.reg_no,
+        "ncb_percent": ncb, "cover_type": {"Package": "Package", "SAOD": "Standalone OD", "SATP": "Liability Only"}[v.policy_type], "gvw": v.gvw, "cc": v.cc,
+        "seating_capacity": v.seating, "vehicle_age_years": age, "fuel_type": v.fuel, "make": v.make, "model": v.model, "start_date": v.policy_start or today_iso()}}
+    return policy_context(doc)
+
+
 async def _ctx(user: User) -> dict:
+    """Declined / excluded RTOs come from the Commission Grid list; OD discount rules use the Commission Grid matcher + precedence."""
+    from lib.commission import best_rule, declined_hit, product_type_of, refresh_custom_insurers
     await _ensure_seed()
+    await refresh_custom_insurers()
     s = await _settings()
-    return {"settings": CalcSettings(**s.model_dump()), "settings_version": s.version, "masters": await _masters_today(), "insurer_cfg": await _insurer_cfg(),
-            "today": _today(), "can_override": user.role == "admin"}
+    masters = await _masters_today()
+    declined = await db.declined_rtos.find({}, {"_id": 0}).to_list(2000)
+
+    def decline_of(v, insurer):
+        c = _grid_ctx(v, insurer)
+        hit = declined_hit(declined, c, product_type_of([c["product"]]) or v.product_type)
+        return {"id": hit[0].get("id"), "text": f"{hit[0]['insurer']} declines {', '.join(hit[1])} for {c['product']}"} if hit else None
+
+    def od_rule_of(v, insurer, ncb, age):
+        c = _grid_ctx(v, insurer, ncb, age)
+        rows = [r for r in masters["od_discounts"] if same_family(r["data"]["insurer"], insurer) and (not r["data"].get("product_type") or r["data"]["product_type"] == v.product_type)]
+        flat = [{**r["data"], "_row": r, "valid_from": r.get("effective_from"), "valid_to": r.get("effective_to"), "updated_at": str(r.get("updated_at"))} for r in rows]
+        best = best_rule(flat, c)
+        return best["_row"] if best else None
+
+    return {"settings": CalcSettings(**s.model_dump()), "settings_version": s.version, "masters": masters, "insurer_cfg": await _insurer_cfg(),
+            "today": _today(), "can_override": user.role == "admin", "decline_of": decline_of, "od_rule_of": od_rule_of}
 
 
 PCV_PRODUCT = {"Taxi": "PCV - Taxi", "Bus": "PCV - Bus", "School Bus": "PCV - School Bus", "3W": "PCV - 3W Auto"}
@@ -180,7 +223,9 @@ def _validate(kind: str, data: dict) -> dict:
 @router.get("/masters/{kind}", response_model=List[MasterRow])
 async def list_master(kind: MasterKind, user: User = Depends(staff)):
     await _ensure_seed()
-    if kind == "rto_declines" and user.role != "admin":
+    if kind == "rto_declines":
+        raise HTTPException(status_code=410, detail="RTO declines now come from Commission Grid → Declined / Excluded RTOs")
+    if user.role != "admin" and kind not in ("make_models", "addon_bundles"):
         raise HTTPException(status_code=403, detail="Not permitted for your role")
     return [MasterRow(**d) for d in await db.calc_masters.find({"kind": kind}, {"_id": 0}).sort([("active", -1), ("updated_at", -1)]).to_list(5000)]
 
