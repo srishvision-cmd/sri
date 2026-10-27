@@ -130,7 +130,7 @@ def _grid(rows, widths, header_bg=SOFT, final_row: Optional[int] = None, zebra: 
 def _meta(q: Quotation, product: bool) -> Table:
     rows = [("Quotation Number", q.number), ("Quotation Date", q.updated_at.strftime("%d %b %Y")), ("Valid Till", (q.updated_at + timedelta(days=7)).strftime("%d %b %Y"))]
     if product:
-        rows.append(("Product", f"{q.vehicle.product_type} ({q.vehicle.policy_type})"))
+        rows.append(("Product", f"{q.vehicle.product_type} – {q.vehicle.product_code or q.vehicle.policy_type}"))
     t = _kv(rows, [27 * mm, 3 * mm, 32 * mm])
     box = Table([[t]], colWidths=[64 * mm])
     box.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), SOFT), ("BOX", (0, 0), (-1, -1), 0.5, LINE)]))
@@ -157,7 +157,7 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     v, b, i = q.vehicle, x.breakdown, x.inputs
     lg = _logo(logo, 14 * mm, 32 * mm) or Paragraph(f"<b>{x.insurer}</b>", P8B)
     title = [Paragraph(f"<b>{x.insurer}</b>", _s("t", fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=colors.HexColor("#0F2D63"))),
-             Paragraph("Motor Insurance Quotation", _s("t2", fontSize=10, leading=13)), Paragraph(f"{v.product_type} – {POLICY[v.policy_type]}", _s("t3", fontSize=9, leading=12))]
+             Paragraph("Motor Insurance Quotation", _s("t2", fontSize=10, leading=13)), Paragraph(f"{v.product_code or v.product_type} – {POLICY[v.policy_type]}", _s("t3", fontSize=9, leading=12))]
     head = Table([[lg, title, _meta(q, True)]], colWidths=[34 * mm, 83 * mm, 64 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     half = (W - 4 * mm) / 2
@@ -171,7 +171,7 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     vt = Table(vrows, colWidths=[17 * mm, 2.5 * mm, 27 * mm, 17 * mm, 2.5 * mm, half - 66 * mm])
     vt.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
     veh = _box("2.  Vehicle Details", vt, half)
-    pol = _box("3.  Policy Details", _side(_kv([("Product Category", v.product_type), ("Policy", POLICY[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]),
+    pol = _box("3.  Policy Details", _side(_kv([("Product Category", v.product_type), ("Product", v.product_code or POLICY[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]),
                                            _kv([("Policy Tenure", "1 Year"), ("Cover Type", COVER[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]), half, half), W)
     lines = [("Basic Own Damage (OD) Premium", b.basic_od), ("OD Discount (-)", b.od_discount), ("No Claim Bonus (-)", b.ncb), ("Net OD Premium", b.net_od),
              ("Third Party (TP) Premium", b.tp)]
@@ -214,7 +214,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     v = q.vehicle
     title = [Paragraph("<b>Motor Insurance Quotation – Comparison</b>", _s("ct", fontName="Helvetica-Bold", fontSize=15, leading=19, textColor=colors.HexColor("#0F2D63"))),
              Paragraph(f"Vehicle: {v.reg_no or '-'} &nbsp;|&nbsp; {' '.join(filter(None, [v.make, v.model, v.variant]))}{f' ({v.manufacture_year})' if v.manufacture_year else ''}", _s("c2", fontSize=10, leading=13)),
-             Paragraph(f"Customer: {v.customer_name} &nbsp;|&nbsp; {v.product_type} – {POLICY[v.policy_type]} &nbsp;|&nbsp; IDV: Rs {_rs(v.idv)}", _s("c3", fontSize=9, leading=12))]
+             Paragraph(f"Customer: {v.customer_name} &nbsp;|&nbsp; {v.product_code or v.product_type} – {POLICY[v.policy_type]} &nbsp;|&nbsp; IDV: Rs {_rs(v.idv)}", _s("c3", fontSize=9, leading=12))]
     head = Table([[title, _meta(q, False)]], colWidths=[117 * mm, 64 * mm], style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])
     first = 44 * mm
     col = (W - first) / len(quotes)

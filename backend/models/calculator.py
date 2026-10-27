@@ -211,6 +211,7 @@ class CalcInsurer(BaseModel):
 # ---------- quotation ----------
 class VehicleDetails(BaseModel):
     product_type: CalcProduct
+    product_code: Optional[str] = None  # Product Sub Category = existing Product Master code (same as Policy MIS product_category)
     policy_type: CalcPolicyType = "Package"
     customer_type: Literal["Individual", "Corporate"] = "Individual"
     customer_name: str = Field(min_length=2)
@@ -348,12 +349,25 @@ class PreviewOut(BaseModel):
 
 class CalcMeta(BaseModel):
     products: List[str] = CALC_PRODUCTS
+    product_subcategories: Dict[str, List[str]] = {}  # category → existing Product Master codes
+    unmapped_products: List[str] = []  # Product Master codes with no verified calculator category (Admin review)
     addon_covers: List[str] = ADDON_COVERS
     insurers: List[CalcInsurer]
     settings: SettingsDoc
     can_see_commission: bool
     can_manage_masters: bool
     future_workflows_enabled: bool = False
+
+
+class BulkRateError(BaseModel):
+    sheet: str
+    row: int
+    error: str
+
+
+class BulkRateResult(BaseModel):
+    imported: Dict[str, int] = {}  # master kind → rows added
+    errors: List[BulkRateError] = []  # any error → nothing is imported
 
 
 class AuditEntry(BaseModel):

@@ -1786,8 +1786,18 @@ export type CalcPolicyType = "Package" | "SAOD" | "SATP";
 export type Availability = "available" | "not_available" | "unknown";
 export type CalcQuoteStatus = "ok" | "declined" | "incomplete" | "ineligible" | "restricted";
 export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility" | "pa_owner_rates" | "unnamed_pa_rates" | "tppd_discounts";
+export interface BulkRateError {
+  sheet: string;
+  row: number;
+  error: string;
+}
+export interface BulkRateResult {
+  imported: Record<string, number>;
+  errors: BulkRateError[];
+}
 export interface VehicleDetails {
   product_type: CalcProduct;
+  product_code?: string | null;
   policy_type: CalcPolicyType;
   customer_type: "Individual" | "Corporate";
   customer_name: string;
@@ -1939,6 +1949,8 @@ export interface CalcSettingsDoc extends CalcSettings {
 }
 export interface CalcMeta {
   products: CalcProduct[];
+  product_subcategories: Record<string, string[]>;
+  unmapped_products: string[];
   addon_covers: string[];
   insurers: CalcInsurer[];
   settings: CalcSettingsDoc;

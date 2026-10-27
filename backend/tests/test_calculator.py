@@ -127,7 +127,7 @@ def _login(u, p):
     return c
 
 
-BODY = {"vehicle": {"product_type": "Two Wheeler", "customer_name": "Test Rider", "reg_no": "TN09ZZ9999", "cc": 110, "idv": 50000, "manufacture_year": 2023},
+BODY = {"vehicle": {"product_type": "Two Wheeler", "product_code": "Two Wheeler Package", "customer_name": "Test Rider", "reg_no": "TN09ZZ9999", "cc": 110, "idv": 50000, "manufacture_year": 2023},
         "insurers": [{"insurer": "Acko", "od_discount_percent": 10, "pa_owner": False}]}
 
 
@@ -140,7 +140,7 @@ def test_api_restriction_permissions_pdf_and_conversion():
         assert r.status_code == 200
         blocked = agent.post("/calculator/quotes", json=BODY)
         assert blocked.status_code == 400 and "restricted" in blocked.json()["detail"]
-        pc = {**BODY, "vehicle": {**BODY["vehicle"], "product_type": "Private Car", "cc": 1200, "idv": 500000}}
+        pc = {**BODY, "vehicle": {**BODY["vehicle"], "product_type": "Private Car", "product_code": "Private Car Package", "cc": 1200, "idv": 500000}}
         ok = agent.post("/calculator/quotes", json=pc)
         assert ok.status_code == 200, ok.text
         admin.put("/calculator/insurers/Acko", json={"status": "active"})
@@ -172,3 +172,52 @@ def test_api_restriction_permissions_pdf_and_conversion():
         load_dotenv("/app/backend/.env")
         MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]].calc_quotes.delete_many({"vehicle.customer_name": "Test Rider"})
     _ = uuid
+
+
+def test_api_product_subcategory_from_product_master():
+    agent, admin = _login("tscagt1001", "TsCheck@123"), _login("tscadmin", "TsCheck@123")
+    try:
+        meta = admin.get("/calculator/meta").json()
+        pm = agent.get("/meta").json()["product_categories"]  # Policy MIS product filter source
+        subs = meta["product_subcategories"]
+        assert subs["Private Car"] == [p for p in pm if p.startswith("Private Car")]
+        assert all(p in pm for ps in subs.values() for p in ps)
+        assert "Health" in meta["unmapped_products"] and agent.get("/calculator/meta").json()["unmapped_products"] == []
+        none = agent.post("/calculator/preview", json={**BODY, "vehicle": {k: v for k, v in BODY["vehicle"].items() if k != "product_code"}})
+        assert none.status_code == 400 and "Product Sub Category" in none.json()["detail"]
+        wrong = agent.post("/calculator/preview", json={**BODY, "vehicle": {**BODY["vehicle"], "product_code": "Private Car SAOD"}})
+        assert wrong.status_code == 400 and "not mapped" in wrong.json()["detail"]
+        saod = agent.post("/calculator/preview", json={**BODY, "vehicle": {**BODY["vehicle"], "product_code": "Two Wheeler SAOD"}}).json()
+        assert saod["quotes"][0]["breakdown"]["tp"] == 0  # SAOD sub category → no TP
+    finally:
+        agent.close()
+        admin.close()
+
+
+def test_api_bulk_rates_all_or_nothing():
+    import io
+    from openpyxl import Workbook
+    admin, agent = _login("tscadmin", "TsCheck@123"), _login("tscagt1001", "TsCheck@123")
+    try:
+        t = admin.get("/calculator/masters-bulk/template")
+        assert t.status_code == 200 and t.content[:2] == b"PK"
+        assert agent.get("/calculator/masters-bulk/template").status_code == 403
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "PA to Owner"
+        ws.append(["Insurer", "Product Category", "Premium (Rs)", "Effective From", "Effective To"])
+        ws.append(["HDFC ERGO", "Private Car", 333, "2099-01-01", None])
+        ws.append(["No Such Insurer", "Private Car", 300, None, None])
+        od = wb.create_sheet("OD Discount")
+        od.append(["Insurer", "Product Category", "Product Sub Categories", "NCB (any / with / without)", "RTOs", "Makes", "Model", "Fuel Types", "Discount %"])
+        od.append(["HDFC ERGO", "Private Car", "Two Wheeler SAOD", "with", "", "", "", "", 40])
+        buf = io.BytesIO()
+        wb.save(buf)
+        before = len(admin.get("/calculator/masters/pa_owner_rates").json())
+        r = admin.post("/calculator/masters-bulk", files={"file": ("r.xlsx", buf.getvalue())}).json()
+        assert r["imported"] == {} and len(r["errors"]) == 2
+        assert {e["sheet"] for e in r["errors"]} == {"PA to Owner", "OD Discount"}
+        assert len(admin.get("/calculator/masters/pa_owner_rates").json()) == before  # nothing imported
+    finally:
+        admin.close()
+        agent.close()

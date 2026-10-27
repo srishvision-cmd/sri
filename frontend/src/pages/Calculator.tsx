@@ -13,6 +13,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 
+const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
   { key: "Two Wheeler", label: "Two Wheeler", icon: Bike, color: "text-[#1E293B]" }, { key: "Private Car", label: "Private Car", icon: Car, color: "text-[#2563EB]" },
   { key: "PCV", label: "PCV (Bus/Taxi)", icon: Bus, color: "text-[#475569]" }, { key: "GCV", label: "GCV (Truck)", icon: Truck, color: "text-[#EA580C]" },
@@ -117,7 +118,7 @@ export default function Calculator() {
   const preview = useQuery({
     queryKey: ["calc-preview", JSON.stringify(debounced)],
     queryFn: () => apiPost<PreviewOut>("/calculator/preview", debounced),
-    enabled: debounced.insurers.length > 0 && debounced.vehicle.customer_name.trim().length >= 2,
+    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2,
     placeholderData: (p) => p,
   });
   const quotes: InsurerQuote[] = preview.data?.quotes ?? [];
@@ -156,6 +157,10 @@ export default function Calculator() {
     onError: (e) => toast.error(errorMessage(e)),
   });
   const doSave = () => {
+    if (!v.product_code) {
+      toast.error("Select the Product Sub Category before calculating premiums");
+      return;
+    }
     if (me.role !== "agent" && !agentId) {
       toast.error("Select the partner this quotation is issued for");
       document.querySelector("[data-testid='calc-partner-box']")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -168,6 +173,11 @@ export default function Calculator() {
   const showComm = meta.data?.can_see_commission ?? false;
   const covers = meta.data?.addon_covers ?? [];
   const isTW = v.product_type === "Two Wheeler";
+  const subcats = meta.data?.product_subcategories?.[v.product_type] ?? [];
+  const coverFixed = v.product_type === "Private Car" || v.product_type === "Two Wheeler";
+  const pickSub = (code: string) => setV((p) => ({ ...p, product_code: code || null,
+    ...(coverFixed && code ? { policy_type: code.endsWith("SAOD") ? "SAOD" : code.endsWith("SATP") ? "SATP" : "Package" } : {}),
+    ...(PCV_KIND_OF[code] ? { pcv_kind: PCV_KIND_OF[code] } : {}) }));
   const isGCV = v.product_type === "GCV";
   const settings = meta.data?.settings;
   const bundleOpts = (n: string) => (bundles.data ?? []).filter((b) => b.active && b.data.insurer === n && b.data.product_type === v.product_type);
@@ -215,13 +225,19 @@ export default function Calculator() {
               <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
               <div className="grid grid-cols-5 gap-1.5">
                 {PRODUCTS.map((p) => (
-                  <button key={p.key} type="button" data-testid={`calc-product-${slug(p.key)}`} onClick={() => set("product_type", p.key)}
+                  <button key={p.key} type="button" data-testid={`calc-product-${slug(p.key)}`} onClick={() => setV((x) => (x.product_type === p.key ? x : { ...x, product_type: p.key, product_code: null }))}
                     className={cn("flex min-w-0 flex-col items-center gap-0.5 rounded-md border px-1 py-1.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-150",
                       v.product_type === p.key ? "border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8]" : "border-[#E2E8F0] text-[#1E293B] hover:border-[#93C5FD]")}>
                     <p.icon className={cn("size-8", p.color)} strokeWidth={1.7} />{p.label}
                   </button>
                 ))}
               </div>
+              <Field label="Product Sub Category" req className="mt-2">
+                {subcats.length ? <SimpleSelect testId="calc-product-subcategory" searchable className="w-full" value={v.product_code ?? ""} onChange={pickSub} placeholder="Select product"
+                  options={subcats.map((c) => ({ value: c, label: c }))} />
+                  : <p data-testid="calc-subcategory-unmapped" className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[12px] text-amber-800">No Product Master product is mapped to {v.product_type} — ask Admin to review the product mapping.</p>}
+              </Field>
+              {subcats.length > 0 && !v.product_code && <p data-testid="calc-subcategory-required" className="mt-1 text-[11px] text-[#DC2626]">Select the Product Sub Category to calculate premiums.</p>}
             </div>
             <div className="shrink-0 pb-1">
               <p className="mb-1.5 text-[12px] text-[#334155]">Customer Type <span className="text-[#DC2626]">*</span></p>
@@ -257,8 +273,8 @@ export default function Calculator() {
             <Field label="IDV (₹)" req={v.policy_type !== "SATP"}><Input data-testid="calc-idv" type="number" className="h-9" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>
           </div>
           <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] items-end gap-x-3 gap-y-2.5">
-            <Field label="Policy Type" req><SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
-              options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} /></Field>
+            <Field label="Policy Type" req>{coverFixed ? <Input data-testid="calc-policy-type-fixed" className="h-9 bg-[#F1F5F9]" readOnly value={{ Package: "Package (OD + TP)", SAOD: "Standalone OD", SATP: "Liability only (SATP)" }[v.policy_type]} title="Set by the Product Sub Category" /> : <SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
+              options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} />}</Field>
             <Field label="Manufacture Year"><Input data-testid="calc-year" type="number" className="h-9" value={v.manufacture_year ?? ""} onChange={(e) => set("manufacture_year", num(e.target.value))} /></Field>
             <Field label="Fuel"><SimpleSelect testId="calc-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => setV((p) => ({ ...p, fuel: x, electric: x === "Electric" }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((f) => ({ value: f, label: f }))} /></Field>
             {isGCV ? <Field label="GVW (kg)" req><Input data-testid="calc-gvw" type="number" className="h-9" value={v.gvw ?? ""} onChange={(e) => set("gvw", num(e.target.value))} /></Field>
@@ -323,7 +339,7 @@ export default function Calculator() {
         <div className="space-y-3 2xl:row-span-2">
           <Card title="Customer & Vehicle Summary" testId="calc-summary-card" right={<button type="button" data-testid="calc-summary-edit" className="text-[12px] text-[#2563EB] underline" onClick={() => document.querySelector("[data-testid='calc-customer-name']")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Edit</button>}>
             <dl className="grid grid-cols-[104px_10px_1fr] gap-y-1.5 text-[13px]">
-              {([["Customer Type", v.customer_type], ["Customer Name", v.customer_name], ["Mobile No.", v.mobile], ["Vehicle No.", v.reg_no], ["Product", v.product_type],
+              {([["Customer Type", v.customer_type], ["Customer Name", v.customer_name], ["Mobile No.", v.mobile], ["Vehicle No.", v.reg_no], ["Product", v.product_code ? `${v.product_type} · ${v.product_code}` : v.product_type],
                 ["Make & Model", [v.make, v.model].filter(Boolean).join(" - ")], ["Variant", v.variant], ["Year", v.manufacture_year], ["Fuel Type", v.fuel], [v.electric ? "kW" : "CC", v.cc],
                 ["IDV", v.idv != null ? `₹ ${inr(v.idv)}` : null], ["Policy Type", v.policy_type]] as [string, unknown][]).map(([k, val]) => (
                 <div key={k} className="contents"><dt className="text-[#334155]">{k}</dt><dd className="text-[#64748B]">:</dd><dd data-testid={`calc-summary-${slug(k)}`} className={cn("text-[#0F172A]", (k === "Mobile No." || k === "Vehicle No." || k === "IDV") && "font-semibold")}>{val != null && val !== "" ? String(val) : "—"}</dd></div>

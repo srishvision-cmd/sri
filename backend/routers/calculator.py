@@ -15,9 +15,12 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (MASTER_KINDS, MASTER_MODELS, AuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcSettings, Conversion, FinaliseIn,
-                               InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision, SettingsDoc)
+from models.calculator import (CALC_PRODUCTS, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateError, BulkRateResult, CalcInsurer, CalcInsurerIn, CalcMeta,
+                               CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
+                               SettingsDoc)
 from models.common import now_utc
+from models.masters import PRODUCT_TYPES
+from models.policy import PRODUCT_CATEGORIES
 from models.user import User
 
 router = APIRouter(prefix="/calculator", tags=["calculator"])
@@ -129,9 +132,36 @@ async def _ctx(user: User) -> dict:
 
 
 PCV_PRODUCT = {"Taxi": "PCV - Taxi", "Bus": "PCV - Bus", "School Bus": "PCV - School Bus", "3W": "PCV - 3W Auto"}
+PCV_KIND_OF = {p: k for k, p in PCV_PRODUCT.items()}
+
+
+def _subcats() -> dict:
+    """Calculator category → existing Product Master codes (the same codes the Policy MIS product filter uses). Never invented here."""
+    return {c: [p for p in PRODUCT_TYPES.get(c, []) if p in PRODUCT_CATEGORIES] for c in CALC_PRODUCTS}
+
+
+def _unmapped() -> List[str]:
+    mapped = {p for ps in _subcats().values() for p in ps}
+    return [p for p in PRODUCT_CATEGORIES if p not in mapped]
+
+
+def _apply_product(v) -> None:
+    """Product Sub Category is mandatory and must be an existing product mapped to the chosen category; it fixes the cover / PCV kind."""
+    code = (v.product_code or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="Select the Product Sub Category before calculating premiums")
+    if code not in _subcats().get(v.product_type, []):
+        raise HTTPException(status_code=400, detail=f'"{code}" is not mapped to {v.product_type} in the Product Master — ask Admin to review the product mapping')
+    v.product_code = code
+    if v.product_type in ("Private Car", "Two Wheeler"):
+        v.policy_type = "SAOD" if code.endswith("SAOD") else "SATP" if code.endswith("SATP") else "Package"
+    if code in PCV_KIND_OF:
+        v.pcv_kind = PCV_KIND_OF[code]
 
 
 def _product_category(v) -> str:
+    if v.product_code:
+        return v.product_code
     if v.product_type in ("Private Car", "Two Wheeler"):
         return f"{v.product_type} {'Package' if v.policy_type == 'Package' else v.policy_type}"
     if v.product_type == "PCV":
@@ -200,7 +230,8 @@ async def meta(user: User = Depends(staff)):
     await _ensure_seed()
     cfg = await _insurer_cfg()
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
-    return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin")
+    return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
+                    product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [])
 
 
 @router.put("/settings", response_model=SettingsDoc)
@@ -346,6 +377,7 @@ def _out(doc: dict, user: User) -> Quotation:
 @router.post("/preview", response_model=PreviewOut)
 async def preview(body: QuoteIn, user: User = Depends(staff)):
     _check_override(body, user)
+    _apply_product(body.vehicle)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": _agent_for(body, user)}), user)
     first = quotes[0].applied if quotes else {}
     return PreviewOut(quotes=_strip(quotes, user), zone=first.get("zone", "B"), vehicle_age=first.get("vehicle_age"))
@@ -354,6 +386,7 @@ async def preview(body: QuoteIn, user: User = Depends(staff)):
 @router.post("/quotes", response_model=Quotation)
 async def create_quote(body: QuoteIn, user: User = Depends(staff)):
     _check_override(body, user)
+    _apply_product(body.vehicle)
     agent_id = _agent_for(body, user)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes)
@@ -390,6 +423,7 @@ async def edit_quote(id: str, body: QuoteIn, user: User = Depends(staff)):
     if doc["status"] == "finalised" and user.role == "agent":
         raise HTTPException(status_code=409, detail="A finalised quotation can be edited only by admin / back office")
     _check_override(body, user)
+    _apply_product(body.vehicle)
     agent_id = doc.get("agent_id") if user.role == "agent" else (body.agent_id or doc.get("agent_id"))
     agent = await _require_partner(agent_id)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
@@ -467,7 +501,8 @@ async def check_conversion(id: str, user: User = Depends(staff)):
     cands = [{"policy_id": p["id"], "policy_number": p["fields"].get("policy_number"), "insurer": p["fields"].get("insurer"),
               "product": p["fields"].get("product_category"), "start_date": p["fields"].get("start_date"),
               "insurer_match": any(same_family(p["fields"].get("insurer"), n) for n in quoted),
-              "product_match": (p["fields"].get("product_category") or "").startswith(q.vehicle.product_type.split()[0])} for p in pols]
+              "product_match": (p["fields"].get("product_category") or "") == q.vehicle.product_code if q.vehicle.product_code
+              else (p["fields"].get("product_category") or "").startswith(q.vehicle.product_type.split()[0])} for p in pols]
     strong = [c for c in cands if c["insurer_match"] and c["product_match"]]
     conv = Conversion(candidates=cands, checked_at=now_utc())
     if len(strong) == 1:
@@ -583,3 +618,134 @@ async def analysis_excel(months: int = 12, user: User = Depends(staff)):
     wb.save(out)
     return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="Quote_Analysis_{today_iso()}.xlsx"'})
+
+
+# ---------- bulk rate upload (PA to Owner, Unnamed PA, OD discount — one Excel workbook) ----------
+BULK_SHEETS = {
+    "PA to Owner": ("pa_owner_rates", ["Insurer", "Product Category", "Premium (Rs)", "Effective From", "Effective To"]),
+    "Unnamed PA": ("unnamed_pa_rates", ["Insurer", "Product Category", "Rate per Rs 10,000 per Seat", "Effective From", "Effective To"]),
+    "OD Discount": ("od_discounts", ["Insurer", "Product Category", "Product Sub Categories", "NCB (any / with / without)", "RTOs", "Makes", "Model",
+                                     "Fuel Types", "Discount %", "Rule Name", "Effective From", "Effective To"]),
+}
+
+
+def _cell_date(v, required: bool) -> Optional[str]:
+    from datetime import date, datetime
+    if v in (None, ""):
+        if required:
+            return today_iso()
+        return None
+    if isinstance(v, (datetime, date)):
+        return (v.date() if isinstance(v, datetime) else v).isoformat()
+    s = str(v).strip()
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            pass
+    raise ValueError(f'"{s}" is not a date (use YYYY-MM-DD or DD-MM-YYYY)')
+
+
+def _list(v) -> List[str]:
+    return [x.strip() for x in str(v or "").replace(";", ",").split(",") if x.strip()]
+
+
+@router.get("/masters-bulk/template")
+async def bulk_template(_: User = Depends(admin_only)):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from lib.excel_safe import neutralise_formulas
+    wb = Workbook()
+    wb.remove(wb.active)
+    eg = {"PA to Owner": ["HDFC ERGO", "Private Car", 320, today_iso(), ""], "Unnamed PA": ["HDFC ERGO", "Private Car", 50, today_iso(), ""],
+          "OD Discount": ["HDFC ERGO", "Private Car", "Private Car Package", "with", "TN01, TN02", "Maruti Suzuki", "", "Petrol", 55, "HDFC PC with NCB", today_iso(), ""]}
+    for sheet, (_, cols) in BULK_SHEETS.items():
+        ws = wb.create_sheet(sheet)
+        ws.append(cols)
+        for c in ws[1]:
+            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8")
+        ws.append(eg[sheet])
+        for i in range(len(cols)):
+            ws.column_dimensions[chr(65 + i)].width = 24
+    ls = wb.create_sheet("Lists")
+    ls.append(["Insurers (Insurance Company Master)", "Product Category", "Product Sub Categories (Product Master)"])
+    for c in ls[1]:
+        c.font = Font(bold=True)
+    names, sub = await _insurer_names(), _subcats()
+    pairs = [(c, p) for c in CALC_PRODUCTS for p in sub[c]]
+    for i in range(max(len(names), len(pairs))):
+        ls.append([names[i] if i < len(names) else None, pairs[i][0] if i < len(pairs) else None, pairs[i][1] if i < len(pairs) else None])
+    for col in "ABC":
+        ls.column_dimensions[col].width = 36
+    neutralise_formulas(wb)
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="Calculator_Rates_Template.xlsx"'})
+
+
+@router.post("/masters-bulk", response_model=BulkRateResult)
+async def bulk_upload(file: UploadFile = File(...), user: User = Depends(admin_only)):
+    """All-or-nothing: every row is validated first; any error → nothing imported. Existing rows stay (history); newest upload wins."""
+    from openpyxl import load_workbook
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File is larger than 5 MB")
+    try:
+        wb = load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Upload the Excel (.xlsx) template")
+    if not any(s in wb.sheetnames for s in BULK_SHEETS):
+        raise HTTPException(status_code=400, detail=f"No rate sheet found — expected sheets: {', '.join(BULK_SHEETS)}")
+    names, sub = await _insurer_names(), _subcats()
+    rows: List[MasterRow] = []
+    errors: List[BulkRateError] = []
+    for sheet, (kind, cols) in BULK_SHEETS.items():
+        if sheet not in wb.sheetnames:
+            continue
+        for n, vals in enumerate(wb[sheet].iter_rows(min_row=2, values_only=True), start=2):
+            r = dict(zip(cols, list(vals) + [None] * len(cols)))
+            if all(v in (None, "") for v in r.values()):
+                continue
+            try:
+                ins = next((x for x in names if same_family(x, str(r["Insurer"] or "").strip())), None)
+                if not ins:
+                    raise ValueError(f'Insurer "{r["Insurer"] or ""}" is not in the Insurance Company Master')
+                cat = str(r["Product Category"] or "").strip()
+                if cat not in CALC_PRODUCTS:
+                    raise ValueError(f'Product Category "{cat}" must be one of {", ".join(CALC_PRODUCTS)}')
+                if kind == "pa_owner_rates":
+                    data = {"insurer": ins, "product_type": cat, "premium": float(r["Premium (Rs)"])}
+                elif kind == "unnamed_pa_rates":
+                    data = {"insurer": ins, "product_type": cat, "rate_per_10000": float(r["Rate per Rs 10,000 per Seat"])}
+                else:
+                    prods = _list(r["Product Sub Categories"])
+                    bad = [p for p in prods if p not in sub[cat]]
+                    if bad:
+                        raise ValueError(f'{", ".join(bad)} not mapped to {cat} in the Product Master')
+                    ncb = str(r["NCB (any / with / without)"] or "any").strip().lower()
+                    if ncb not in ("any", "with", "without"):
+                        raise ValueError("NCB must be any, with or without")
+                    if r["Discount %"] in (None, ""):
+                        raise ValueError("Discount % is required")
+                    data = {"insurer": ins, "product_type": cat, "products": prods, "ncb": ncb, "rtos": [x.upper() for x in _list(r["RTOs"])],
+                            "makes": _list(r["Makes"]), "model": str(r["Model"]).strip() if r["Model"] else None, "fuel_types": _list(r["Fuel Types"]),
+                            "discount_percent": float(r["Discount %"]), "name": str(r["Rule Name"]).strip() if r["Rule Name"] else None, "source": "Bulk upload"}
+                data = MASTER_MODELS[kind](**data).model_dump()
+                frm, to = _cell_date(r["Effective From"], True), _cell_date(r["Effective To"], False)
+                if to and to < frm:
+                    raise ValueError("Effective To is before Effective From")
+                rows.append(MasterRow(kind=kind, data=data, effective_from=frm, effective_to=to, updated_by_name=user.full_name))
+            except (TypeError, ValueError) as e:  # float(None) / pydantic ValidationError (a ValueError)
+                msg = str(e).split("\n")[0] if not hasattr(e, "errors") else "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
+                errors.append(BulkRateError(sheet=sheet, row=n, error=msg if "float" not in msg else "A number is required"))
+    if errors:
+        return BulkRateResult(errors=errors)
+    if not rows:
+        raise HTTPException(status_code=400, detail="The workbook has no rate rows")
+    await db.calc_masters.insert_many([r.model_dump() for r in rows])
+    counts: dict = {}
+    for r in rows:
+        counts[r.kind] = counts.get(r.kind, 0) + 1
+    await _audit(user, "bulk_rates", file.filename or "upload", "bulk upload", ", ".join(f"{k}: {v}" for k, v in counts.items()))
+    return BulkRateResult(imported=counts)

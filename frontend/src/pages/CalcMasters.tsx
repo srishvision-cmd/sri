@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, CheckCircle2, Plus, Upload } from "lucide-react";
+import { Ban, CheckCircle2, FileDown, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
-import type { CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import type { BulkRateResult, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 
 type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select"; options?: string[] };
 const P = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
@@ -175,6 +175,48 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
   );
 }
 
+const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_rates: "Unnamed PA", od_discounts: "OD Discount" };
+
+function BulkRates({ unmapped }: { unmapped: string[] }) {
+  const qc = useQueryClient();
+  const [result, setResult] = useState<BulkRateResult | null>(null);
+  const up = useMutation({
+    mutationFn: (file: File) => { const fd = new FormData(); fd.append("file", file); return apiUpload<BulkRateResult>("/calculator/masters-bulk", fd); },
+    onSuccess: (r) => {
+      setResult(r);
+      if (r.errors.length) return toast.error(`${r.errors.length} row error(s) — nothing imported. Fix and upload again.`);
+      ["pa_owner_rates", "unnamed_pa_rates", "od_discounts"].forEach((k) => qc.invalidateQueries({ queryKey: ["calc-master", k] }));
+      qc.invalidateQueries({ queryKey: ["calc-audit"] });
+      toast.success(`Imported ${Object.entries(r.imported).map(([k, n]) => `${n} ${KIND_LABEL[k] ?? k}`).join(", ")} row(s)`);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  return (
+    <div className="space-y-2 rounded-lg border border-blue-100 bg-white p-3" data-testid="bulk-rates-box">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="mr-auto min-w-0">
+          <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
+          <p className="text-xs text-slate-500">One Excel with sheets PA to Owner, Unnamed PA and OD Discount. Every row is checked first — any error and nothing is imported. Older rates stay in history.</p>
+        </div>
+        <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">
+          <Upload className="size-4" /> {up.isPending ? "Uploading…" : "Upload Excel"}
+          <input type="file" accept=".xlsx" className="hidden" data-testid="bulk-rates-file" disabled={up.isPending}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) up.mutate(f); e.target.value = ""; }} />
+        </label>
+      </div>
+      {result && result.errors.length > 0 && (
+        <ul className="max-h-40 overflow-auto rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800" data-testid="bulk-rates-errors">
+          {result.errors.map((er, i) => <li key={i}><b>{er.sheet}</b> row {er.row}: {er.error}</li>)}
+        </ul>
+      )}
+      {unmapped.length > 0 && (
+        <p className="text-xs text-amber-700" data-testid="unmapped-products-note">Product Master items with no calculator category (not offered in New Quote — Admin review): {unmapped.join(", ")}</p>
+      )}
+    </div>
+  );
+}
+
 export default function CalcMasters() {
   const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
   const audit = useQuery({ queryKey: ["calc-audit"], queryFn: () => apiGet<CalcAuditEntry[]>("/calculator/audit") });
@@ -185,6 +227,7 @@ export default function CalcMasters() {
         <h2 className="font-heading text-2xl font-bold tracking-tight text-blue-900">Calculator Masters</h2>
         <p className="text-sm text-slate-500">Insurance companies (enable / restrict, logo), rates, eligibility, declined RTOs and tax rules for the Motor Insurance Calculator. Every change is audited; saved quotations never change silently.</p>
       </div>
+      <BulkRates unmapped={meta.data?.unmapped_products ?? []} />
       <Tabs defaultValue="insurers">
         <TabsList className="!h-auto mb-3 flex w-full flex-wrap justify-start gap-1 p-1">
           <TabsTrigger value="insurers" className="flex-none" data-testid="masters-tab-insurers">Insurance Companies</TabsTrigger>
