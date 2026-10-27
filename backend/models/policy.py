@@ -429,6 +429,15 @@ def partial_label(doc: dict) -> Optional[str]:
     return f"Partial ({' + '.join(sides)})" + (f" · batch {b[:8]}" if b else "")
 
 
+class BusinessTypeInfo(BaseModel):
+    """How fields.business_type was decided (NCB / previous-policy rules, printed type, or a reviewer)."""
+    status: Literal["classified", "review_required", "manual"]
+    reason: str
+    source: Literal["rule", "printed", "manual"]
+    at: Optional[str] = None
+    inputs: dict = {}  # source data used: ncb_percent, previous_insurer, previous_policy_number, insurer, dates, printed type
+
+
 class Policy(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     file_name: Optional[str] = None
@@ -447,6 +456,7 @@ class Policy(BaseModel):
     confidence: Dict[str, float] = {}
     ocr_error: Optional[str] = None
     duplicate_reason: Optional[str] = None
+    business_type_info: Optional[BusinessTypeInfo] = None
     duplicate_of_id: Optional[str] = None
     flag_reason: Optional[str] = None
     verified_by_name: Optional[str] = None

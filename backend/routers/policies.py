@@ -79,7 +79,7 @@ from models.policy import (
     VerifyIn,
 )
 from models.user import User
-from lib.business_type import infer_business_type
+from lib.business_type import CLASSIFY_INPUTS, REVIEW_REQUIRED, classify, manual_info
 from routers.users import agent_options_for
 from routers.insurers import master_name
 
@@ -113,9 +113,12 @@ def scope_filter(user: User) -> dict:
     ors: list = [{"branch": user.branch}, {"uploaded_by_id": user.id}]
     if user.assigned_agent_ids:
         ors.append({"agent_id": {"$in": user.assigned_agent_ids}})
+    # OCR-failed records: a back-office user sees only those assigned to them (uploaded by them / their assigned partners)
+    mine: list = [{"uploaded_by_id": user.id}, *([{"agent_id": {"$in": user.assigned_agent_ids}}] if user.assigned_agent_ids else [])]
+    failed_gate = {"$or": [{"status": {"$ne": "failed"}}, *mine]}
     if user.allowed_broker_ids:  # broker-restricted backoffice: only their brokers' policies (no-broker ones only if they uploaded them)
-        return {"$and": [{"$or": ors}, {"$or": [{"broker_id": {"$in": user.allowed_broker_ids}}, {"broker_id": None, "uploaded_by_id": user.id}]}]}
-    return {"$or": ors}
+        return {"$and": [{"$or": ors}, failed_gate, {"$or": [{"broker_id": {"$in": user.allowed_broker_ids}}, {"broker_id": None, "uploaded_by_id": user.id}]}]}
+    return {"$and": [{"$or": ors}, failed_gate]}
 
 
 async def read_proof(f: Optional[UploadFile]) -> Optional[tuple[bytes, str]]:
@@ -176,7 +179,8 @@ class PolicyFilters:
             ("fields.lob", self.lob),
             ("agent_id", self.agent_id),
             ("fields.vehicle_age_bucket", self.age_bucket),
-            ("fields.business_type", self.business_type),
+            ("fields.business_type", self.business_type if self.business_type != REVIEW_REQUIRED else None),
+            ("business_type_info.status", REVIEW_REQUIRED if self.business_type == REVIEW_REQUIRED else None),
             ("branch", self.branch),
             ("payment_mode", self.payment_mode),
             ("fields.insurer", self.insurer),
@@ -386,9 +390,10 @@ async def _run_ocr_job(policy_id: str, storage_path: str, mime: str, original: O
             tmp.write(data)
             tmp.flush()
             fields, confidence = await extract_policy(tmp.name, mime, f"ocr-{policy_id}")
-        fields["business_type"] = infer_business_type(fields)
         if fields.get("insurer"):  # an existing master company read with other case / punctuation → its master name
             fields["insurer"] = await master_name(fields["insurer"])
+        fields["business_type"], bt_info = classify(fields)
+        update["business_type_info"] = bt_info
         filled = sum(1 for v in fields.values() if v is not None)
         update.update(status="extracted", fields=fields, confidence=confidence, ocr_error=None, updated_at=now_utc())
         entry = history(None, "OCR extracted", f"{filled} fields captured")
@@ -719,12 +724,22 @@ async def update_policy(id: str, body: PolicyUpdate, user: User = Depends(curren
     dup = await find_duplicate(new, id)
     if dup and doc["status"] != "duplicate":
         raise HTTPException(status_code=409, detail=f"Duplicate — {dup[1]}")
+    bt_set: dict = {}
+    bt_note = ""
+    if "business_type" in changed:  # reviewer chose the type → manual, kept until a reviewer changes it again
+        bt_set = {"business_type_info": manual_info(new.get("business_type"), user.full_name)}
+    elif any(k in changed for k in CLASSIFY_INPUTS) and (doc.get("business_type_info") or {}).get("source") != "manual":
+        bt, info = classify({**new, "business_type": None if (doc.get("business_type_info") or {}).get("source") == "rule" else new.get("business_type")})
+        if info and bt != new.get("business_type"):
+            bt_note = f" · Business type {new.get('business_type') or 'blank'} → {bt or 'review required'} ({info['reason']})"
+        new["business_type"] = bt if info else new.get("business_type")
+        bt_set = {"business_type_info": info} if info else {}
     status = "extracted" if doc["status"] in ("failed", "duplicate") and not dup else doc["status"]
     note = (body.note + " · " if body.note else "") + (f"Changed: {', '.join(changed)}" if changed else "No field changes")
     dup_set = {"duplicate_reason": dup[1], "duplicate_of_id": dup[0]} if dup else {"duplicate_reason": None, "duplicate_of_id": None}
     await db.policies.update_one(
         {"id": id},
-        {"$set": {"fields": new, "status": status, "updated_at": now_utc(), **dup_set}, "$push": {"history": history(user, "Corrected", note)}},
+        {"$set": {"fields": new, "status": status, "updated_at": now_utc(), **dup_set, **bt_set}, "$push": {"history": history(user, "Corrected", note + bt_note)}},
     )
     if changed:
         await refresh_after_correction([id], user, ", ".join(changed[:5]))
@@ -743,6 +758,9 @@ async def verify_policy(id: str, body: VerifyIn, user: User = Depends(reviewers)
         raise HTTPException(status_code=400, detail="Policy number and gross premium are required before verification")
     if not doc.get("broker_id") and await db.brokers.count_documents({"active": {"$ne": False}}):
         raise HTTPException(status_code=400, detail="Select the broker before approving")
+    bti = doc.get("business_type_info") or {}
+    if bti.get("status") == REVIEW_REQUIRED and not f.get("business_type"):
+        raise HTTPException(status_code=400, detail=f"Business type needs review — {bti.get('reason')}. Select it before approving")
     dup = await find_duplicate(f, id)
     if dup or doc["status"] == "duplicate":
         raise HTTPException(status_code=409, detail=f"Duplicate — {dup[1] if dup else doc.get('duplicate_reason')}")
@@ -775,7 +793,9 @@ async def flag_policy(id: str, body: FlagIn, user: User = Depends(current_user))
 @router.post("/policies/{id}/reextract", response_model=Policy)
 async def reextract_policy(id: str, user: User = Depends(current_user)):
     doc = await load_scoped(id, user)
-    if user.role == "agent" and doc["status"] != "failed":  # agents may only retry their own OCR-failed upload; review stays with back office
+    if doc["status"] == "failed" and user.role != "admin":  # OCR-failed records are reprocessed by Admin only
+        raise HTTPException(status_code=403, detail="Only Admin can reprocess an OCR-failed policy")
+    if user.role == "agent":
         raise HTTPException(status_code=403, detail="Only Back Office / Admin can re-run OCR on this policy")
     if doc["status"] == "duplicate":
         raise HTTPException(status_code=409, detail="Rejected duplicates keep no document")

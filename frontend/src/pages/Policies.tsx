@@ -7,6 +7,7 @@ import { RecalcDialog } from "@/components/RecalcDialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Download, Eye, FileDown, FileSpreadsheet, RefreshCw, RotateCcw, Search } from "lucide-react";
 import { ProductRemap } from "@/components/ProductRemap";
+import { BusinessTypeReclassify } from "@/components/BusinessTypeReclassify";
 import { ColumnPicker } from "@/components/ColumnPicker";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -283,7 +284,8 @@ export default function Policies() {
             Export scope: <span className="text-foreground">{exportScope}</span> · current filters apply
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {me.role === "admin" && <BusinessTypeReclassify />}
           {extraOptions.length > 0 && <ColumnPicker options={extraOptions} value={extraCols.filter((id) => extraOptions.some((o) => o.id === id))} onChange={saveExtraCols} />}
           <a href={exportHref("csv")} data-testid="export-mis-csv" className={buttonVariants({ variant: "outline" })}>
             <Download className="size-4" /> CSV
@@ -354,7 +356,7 @@ export default function Policies() {
           placeholder="Business type"
           testId="policies-business-type-filter"
           className="min-w-40"
-          options={(meta.data?.business_types ?? []).map((b) => ({ value: b, label: b }))}
+          options={[...(meta.data?.business_types ?? []).map((b) => ({ value: b, label: b })), { value: "review_required", label: "Review required" }]}
         />
         <SimpleSelect
           value={filters.product}

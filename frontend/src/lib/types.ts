@@ -171,6 +171,7 @@ export interface Policy {
   confidence: Record<string, number>;
   ocr_error: string | null;
   duplicate_reason: string | null;
+  business_type_info: BusinessTypeInfo | null;
   duplicate_of_id: string | null;
   flag_reason: string | null;
   verified_by_name: string | null;
@@ -645,6 +646,38 @@ export interface NotIncludedLine {
   product: string | null;
   payment_mode: string | null;
   reason: string;
+}
+
+export interface BusinessTypeInfo {
+  status: "classified" | "review_required" | "manual";
+  reason: string;
+  source: "rule" | "printed" | "manual";
+  at: string | null;
+  inputs: Record<string, unknown>;
+}
+export interface ReclassifyRow {
+  policy_id: string;
+  policy_number: string | null;
+  insured_name: string | null;
+  agent_name: string | null;
+  current: string | null;
+  proposed: string | null; // null = review required
+  reason: string;
+  commission_saved: boolean;
+  on_statement: string | null;
+}
+export interface ReclassifyPreview {
+  rows: ReclassifyRow[];
+  scanned: number;
+  total_changes: number;
+}
+export interface ReclassifyApplyIn {
+  policy_ids: string[];
+  reason: string;
+}
+export interface ReclassifyResult {
+  updated: number;
+  skipped: number;
 }
 
 export interface CommissionStatement {

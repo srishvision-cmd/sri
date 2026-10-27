@@ -211,8 +211,8 @@ function VerificationForm({ policy, me }: { policy: Policy; me: User }) {
         {policy.status === "failed" && (
           <div data-testid="policy-ocr-error" className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-200">
             OCR could not read this document{policy.ocr_error ? ` (${policy.ocr_error})` : ""}. The original is kept for retry —{" "}
-            {canReview ? "Re-OCR it or capture the MIS details manually below." : "Back Office will re-read or capture it; you can retry OCR once."}
-            {policy.has_file && (
+            {me.role === "admin" ? "Re-OCR it or capture the MIS details manually below." : canReview ? "Capture the MIS details manually below; Admin can reprocess OCR." : "Back Office / Admin will re-read or capture it."}
+            {policy.has_file && me.role === "admin" && (
               <Button size="sm" variant="outline" className="ml-2 h-7" data-testid="policy-failed-reocr-btn" disabled={reextract.isPending} onClick={() => reextract.mutate()}>
                 <RefreshCw className="size-3.5" /> Re-OCR
               </Button>
@@ -220,9 +220,14 @@ function VerificationForm({ policy, me }: { policy: Policy; me: User }) {
           </div>
         )}
         {draft.lob === "Motor" && !draft.business_type && !processing && (
-          <div data-testid="policy-business-type-warning" className="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-200">
-            Business type could not be classified automatically (Renewal = same company as previous policy · Rollover = NCB above 0 · Used = NCB 0 and no previous policy). Please verify and select it manually.
+          <div data-testid="policy-business-type-warning" className="rounded-md border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-sm text-amber-700">
+            <b>Business type: review required</b>{policy.business_type_info?.reason ? ` — ${policy.business_type_info.reason}` : ""}. Rules: Rollover = NCB above 0% · Renewal = NCB 0% with previous policy from the same insurer · Used = NCB 0% and no previous policy. Select it before approving.
           </div>
+        )}
+        {draft.business_type && policy.business_type_info && (
+          <p data-testid="policy-business-type-info" className="text-xs text-muted-foreground">
+            Business type <b className="text-foreground">{draft.business_type}</b> · {policy.business_type_info.source === "manual" ? "set by reviewer" : policy.business_type_info.source === "printed" ? "printed on policy" : "auto-classified"} — {policy.business_type_info.reason}
+          </p>
         )}
         {draft.lob === "Motor" && <PremiumBreakdown f={draft} />}
         {policy.status === "verified" && (
@@ -339,7 +344,7 @@ function VerificationForm({ policy, me }: { policy: Policy; me: User }) {
               <Flag className="size-4" /> Flag discrepancy
             </Button>
           )}
-          {policy.has_file && !processing && (canReview || policy.status === "failed") && (
+          {policy.has_file && !processing && (policy.status === "failed" ? me.role === "admin" : canReview) && (
             <Button variant="ghost" data-testid="reextract-ocr-btn" disabled={reextract.isPending} onClick={() => reextract.mutate()}>
               <RefreshCw className="size-4" /> Re-run OCR
             </Button>
