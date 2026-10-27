@@ -1965,3 +1965,20 @@ export interface CalcAuditEntry {
   action: string;
   note: string | null;
 }
+export interface AnalysisMonth {
+  month: string;
+  quotes: number;
+  converted: number;
+  conversion_percent: number;
+}
+export interface QuoteAnalysis {
+  months: AnalysisMonth[];
+  total_quotes: number;
+  total_converted: number;
+  conversion_percent: number;
+  unchecked: number;
+}
+export interface RefreshResult {
+  checked: number;
+  converted: number;
+}

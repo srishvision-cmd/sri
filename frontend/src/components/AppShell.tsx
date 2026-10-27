@@ -1,6 +1,6 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { ArrowLeft, BadgePercent, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
+import { ArrowLeft, BadgePercent, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
@@ -20,6 +20,7 @@ const NAV: { to: string; label: string; icon: typeof LayoutDashboard; roles: Rol
   { to: "/outstanding", label: "Partner Outstanding", icon: Wallet, roles: ["admin", "agent", "backoffice"], testId: "nav-outstanding" },
   { to: "/calculator", label: "New Quotation", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
   { to: "/calculator/quotes", label: "Quote List", icon: ClipboardList, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-quotes" },
+  { to: "/calculator/analysis", label: "Quote Analysis", icon: BarChart3, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-analysis" },
   { to: "/calculator/masters", label: "Calculator Masters", icon: SlidersHorizontal, roles: ["admin"], testId: "nav-calc-masters" },
   { to: "/recon", label: "Premium Recon", icon: Scale, roles: ["admin"], testId: "nav-recon" },
   { to: "/onspot", label: "On-Spot Bank Check", icon: Landmark, roles: ["admin"], testId: "nav-onspot" },
@@ -46,6 +47,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/onspot/, "On-Spot Bank Check"],
   [/^\/calculator\/quotes/, "Quote List"],
   [/^\/calculator\/masters/, "Calculator Masters"],
+  [/^\/calculator\/analysis/, "Quote Analysis"],
   [/^\/calculator/, "Motor Insurance Calculator"],
   [/^\/my-rates/, "Commission Rates"],
 ];

@@ -323,3 +323,23 @@ class AuditEntry(BaseModel):
     entity_id: str
     action: str
     note: Optional[str] = None
+
+
+class AnalysisMonth(BaseModel):
+    month: str  # YYYY-MM (IST, by quotation date)
+    quotes: int
+    converted: int
+    conversion_percent: float
+
+
+class QuoteAnalysis(BaseModel):
+    months: List[AnalysisMonth]
+    total_quotes: int
+    total_converted: int
+    conversion_percent: float
+    unchecked: int  # quotes never matched against Policy MIS yet
+
+
+class RefreshResult(BaseModel):
+    checked: int
+    converted: int

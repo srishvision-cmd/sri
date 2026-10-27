@@ -21,6 +21,7 @@ const OnSpot = lazy(() => import("@/pages/OnSpot"));
 const Calculator = lazy(() => import("@/pages/Calculator"));
 const CalcQuotes = lazy(() => import("@/pages/CalcQuotes"));
 const CalcMasters = lazy(() => import("@/pages/CalcMasters"));
+const QuoteAnalysis = lazy(() => import("@/pages/QuoteAnalysis"));
 
 function NotBackoffice({ children }: { children: ReactNode }) {
   const me = useOutletContext<User>();
@@ -56,6 +57,7 @@ export default function App() {
         <Route path="/commission" element={<AdminOnly><Page><Commission /></Page></AdminOnly>} />
         <Route path="/calculator" element={<Page><Calculator /></Page>} />
         <Route path="/calculator/quotes" element={<Page><CalcQuotes /></Page>} />
+        <Route path="/calculator/analysis" element={<Page><QuoteAnalysis /></Page>} />
         <Route path="/calculator/masters" element={<AdminOnly><Page><CalcMasters /></Page></AdminOnly>} />
         <Route path="/my-rates" element={<NotBackoffice><Page><MyRates /></Page></NotBackoffice>} />
       </Route>

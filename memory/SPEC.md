@@ -455,3 +455,7 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 
 - Business type rule v2 (replaces the NCB rule): NCB is NOT used. New vehicle → New; no previous insurer (also when only a previous policy no. is read) → Used; previous insurer same company as current (lib/insurer_names.same_family — moved out of routers/insurers.py, re-exported there) → Renewal; different company → Rollover; only a missing current insurer → review_required. Printed type that contradicts the rule → review_required.
 - Test infra: tests/conftest.py upserts preview-only accounts tscadmin / tscagt1001-1003 / tscbo2001 (password TsCheck@123) and remaps the legacy demo logins (admin, kumararaja/Raja@1985, agt1001-3, bo2001) to them; shares one httpx keep-alive pool; need_asset() skips tests whose external sample files (/tmp/sample_policy.png, /tmp/mis_order.xlsx) are absent; the backend-restart test only runs with RUN_RESTART_TEST=1.
+
+## Quote Analysis (calculator)
+- GET /api/calculator/analysis?months=12 → per IST month {quotes, converted, conversion_percent} + totals + unchecked count (agent = own quotes). POST /api/calculator/analysis/refresh-conversions re-runs the read-only Policy MIS match for non-converted quotes in scope. GET /api/calculator/analysis/excel. UI /calculator/analysis ("Quote Analysis" nav, all roles).
+- Insurer logos: Admin uploads per insurer in Calculator Masters → Insurance Companies (PNG/JPG ≤ 500 KB, object storage); PDFs fall back to the insurer name as text.

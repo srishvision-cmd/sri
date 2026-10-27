@@ -431,3 +431,81 @@ async def check_conversion(id: str, user: User = Depends(staff)):
 async def future_workflow(id: str, user: User = Depends(staff)):
     await _load(id, user)
     raise HTTPException(status_code=403, detail="Send Quote Request / Policy Issuance Request is disabled until separately approved — nothing was sent")
+
+
+# ---------- Quote Analysis: monthly quotes vs conversions ----------
+from models.calculator import AnalysisMonth, QuoteAnalysis, RefreshResult  # noqa: E402
+
+
+def _scope(user: User) -> dict:
+    return {"$or": [{"created_by_id": user.id}, {"agent_id": user.id}]} if user.role == "agent" else {}
+
+
+async def _analysis(user: User, months: int) -> QuoteAnalysis:
+    from zoneinfo import ZoneInfo
+    ist = ZoneInfo("Asia/Kolkata")
+    docs = await db.calc_quotes.find(_scope(user), {"_id": 0, "created_at": 1, "conversion.status": 1}).to_list(50000)
+    agg: dict = {}
+    unchecked = 0
+    for d in docs:
+        at = d["created_at"]
+        at = at if at.tzinfo else at.replace(tzinfo=__import__("datetime").timezone.utc)
+        m = at.astimezone(ist).strftime("%Y-%m")
+        a = agg.setdefault(m, [0, 0])
+        a[0] += 1
+        st = (d.get("conversion") or {}).get("status", "not_checked")
+        a[1] += st == "converted"
+        unchecked += st == "not_checked"
+    keys = sorted(agg, reverse=True)[:months]
+    pct = lambda c, q: round(100 * c / q, 1) if q else 0.0  # noqa: E731
+    rows = [AnalysisMonth(month=k, quotes=agg[k][0], converted=agg[k][1], conversion_percent=pct(agg[k][1], agg[k][0])) for k in keys]
+    tq, tc = sum(r.quotes for r in rows), sum(r.converted for r in rows)
+    return QuoteAnalysis(months=rows, total_quotes=tq, total_converted=tc, conversion_percent=pct(tc, tq), unchecked=unchecked)
+
+
+@router.get("/analysis", response_model=QuoteAnalysis)
+async def analysis(months: int = 12, user: User = Depends(staff)):
+    return await _analysis(user, max(1, min(months, 60)))
+
+
+@router.post("/analysis/refresh-conversions", response_model=RefreshResult)
+async def refresh_conversions(user: User = Depends(staff)):
+    """Re-run the read-only Policy MIS match for every not-yet-converted quote in scope (Policy MIS is never changed)."""
+    ids = [d["id"] for d in await db.calc_quotes.find({**_scope(user), "conversion.status": {"$ne": "converted"}, "vehicle.reg_no": {"$nin": [None, ""]}},
+                                                      {"_id": 0, "id": 1}).to_list(5000)]
+    converted = 0
+    for qid in ids:
+        try:
+            q = await check_conversion(qid, user)
+            converted += q.conversion.status == "converted"
+        except HTTPException:
+            continue  # reg no too short etc.
+    return RefreshResult(checked=len(ids), converted=converted)
+
+
+@router.get("/analysis/excel")
+async def analysis_excel(months: int = 12, user: User = Depends(staff)):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from lib.excel_safe import neutralise_formulas
+    a = await _analysis(user, max(1, min(months, 60)))
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Quote Analysis"
+    ws.append(["Month", "Quotes", "Converted", "Conversion %"])
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in a.months:
+        ws.append([r.month, r.quotes, r.converted, r.conversion_percent])
+    ws.append(["Total", a.total_quotes, a.total_converted, a.conversion_percent])
+    for c in ws[ws.max_row]:
+        c.font = Font(bold=True)
+    ws.append([])
+    ws.append([f"{a.unchecked} quotation(s) not yet matched against Policy MIS"])
+    for col, w in zip("ABCD", (12, 10, 12, 14)):
+        ws.column_dimensions[col].width = w
+    neutralise_formulas(wb)
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="Quote_Analysis_{today_iso()}.xlsx"'})
