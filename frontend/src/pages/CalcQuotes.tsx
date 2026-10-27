@@ -35,7 +35,7 @@ export default function CalcQuotes() {
       <div className="overflow-hidden rounded-xl border border-blue-100 bg-white">
         <Table>
           <TableHeader><TableRow>
-            <TableHead>Quote</TableHead><TableHead>Customer</TableHead><TableHead>Vehicle</TableHead><TableHead>Insurers</TableHead><TableHead>Status</TableHead><TableHead>Conversion</TableHead><TableHead className="text-right">Actions</TableHead>
+            <TableHead>Quote</TableHead><TableHead>Customer</TableHead><TableHead>Partner</TableHead><TableHead>Vehicle</TableHead><TableHead>Insurers</TableHead><TableHead>Status</TableHead><TableHead>Conversion</TableHead><TableHead className="text-right">Actions</TableHead>
           </TableRow></TableHeader>
           <TableBody data-testid="quotes-table">
             {rows.map((q) => {
@@ -45,6 +45,7 @@ export default function CalcQuotes() {
                 <TableRow key={q.id} data-testid={`quote-row-${q.number}`}>
                   <TableCell className="font-mono text-xs">{q.number}<div className="text-[10px] text-slate-500">rev {q.revision} · {new Date(q.updated_at).toLocaleDateString("en-IN")} · {q.created_by_name}</div></TableCell>
                   <TableCell>{q.vehicle.customer_name}<div className="text-[11px] text-slate-500">{q.vehicle.customer_type}</div></TableCell>
+                  <TableCell className="text-xs" data-testid={`quote-partner-${q.number}`}>{q.agent_name ?? "—"}</TableCell>
                   <TableCell className="text-xs">{q.vehicle.reg_no ?? "—"}<div className="text-slate-500">{q.vehicle.product_type} · {q.vehicle.policy_type}</div></TableCell>
                   <TableCell className="text-xs">
                     {q.quotes.map((x) => <div key={x.insurer} className={x.status === "ok" ? "" : "text-red-600"}>{x.insurer}: {x.status === "ok" || x.status === "incomplete" ? money(x.breakdown.final_premium) : x.status.toUpperCase()}{low.includes(x.insurer) && <span className="ml-1 rounded bg-[#DCFCE7] px-1 text-[10px] text-[#166534]">Lowest</span>}</div>)}
@@ -68,7 +69,7 @@ export default function CalcQuotes() {
                 </TableRow>
               );
             })}
-            {!list.isLoading && rows.length === 0 && <TableRow><TableCell colSpan={7} className="py-10 text-center text-sm text-slate-500">No quotations yet.</TableCell></TableRow>}
+            {!list.isLoading && rows.length === 0 && <TableRow><TableCell colSpan={8} className="py-10 text-center text-sm text-slate-500">No quotations yet.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </div>

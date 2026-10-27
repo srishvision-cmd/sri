@@ -63,6 +63,22 @@ export default function QuoteAnalysis() {
           </TableBody>
         </Table>
       </div>
+      {(a?.partners.length ?? 0) > 0 && (
+        <div className="overflow-hidden rounded-xl border border-blue-100 bg-white" data-testid="analysis-partners">
+          <p className="px-4 pt-3 text-sm font-semibold text-blue-900">Partner-wise conversion</p>
+          <Table>
+            <TableHeader><TableRow><TableHead>Partner</TableHead><TableHead className="text-right">Quotes</TableHead><TableHead className="text-right">Converted</TableHead><TableHead className="text-right">Conversion %</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {a!.partners.map((p) => (
+                <TableRow key={p.agent_id ?? "none"} data-testid={`analysis-partner-${p.agent_id ?? "none"}`}>
+                  <TableCell>{p.agent_name}</TableCell><TableCell className="text-right font-mono">{p.quotes}</TableCell>
+                  <TableCell className="text-right font-mono text-[#166534]">{p.converted}</TableCell><TableCell className="text-right font-mono font-semibold">{p.conversion_percent}%</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
     </div>
   );
 }

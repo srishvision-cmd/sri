@@ -177,6 +177,8 @@ class VehicleDetails(BaseModel):
     customer_type: Literal["Individual", "Corporate"] = "Individual"
     customer_name: str = Field(min_length=2)
     mobile: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
     reg_no: Optional[str] = None
     rto_code: Optional[str] = None
     rto_location: Optional[str] = None
@@ -332,8 +334,17 @@ class AnalysisMonth(BaseModel):
     conversion_percent: float
 
 
+class PartnerAnalysis(BaseModel):
+    agent_id: Optional[str] = None
+    agent_name: str
+    quotes: int
+    converted: int
+    conversion_percent: float
+
+
 class QuoteAnalysis(BaseModel):
     months: List[AnalysisMonth]
+    partners: List[PartnerAnalysis] = []  # admin / back office only
     total_quotes: int
     total_converted: int
     conversion_percent: float

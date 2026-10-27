@@ -120,6 +120,14 @@ def test_api_restriction_permissions_pdf_and_conversion():
         assert q["number"].startswith("Q-") and q["quotes"][0]["status"] == "ok"
         assert "commission" in q["quotes"][0]
         assert bo.get(f"/calculator/quotes/{q['id']}").json()["quotes"][0]["commission"] is None
+        no_partner = bo.post("/calculator/quotes", json=BODY)
+        assert no_partner.status_code == 400 and "partner" in no_partner.json()["detail"].lower()
+        agent_id = agent.get("/auth/me").json()["id"]
+        bq = bo.post("/calculator/quotes", json={**BODY, "agent_id": agent_id}).json()
+        assert bq["agent_id"] == agent_id and bq["agent_name"]
+        an = admin.get("/calculator/analysis").json()
+        assert any(p["agent_id"] == agent_id and p["quotes"] >= 2 for p in an["partners"])
+        assert agent.get("/calculator/analysis").json()["partners"] == []
         pdf = agent.get(f"/calculator/quotes/{q['id']}/pdf")
         assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF" and b"Srish" not in pdf.content
         ed = agent.put(f"/calculator/quotes/{q['id']}", json={**BODY, "vehicle": {**BODY["vehicle"], "idv": 55000}}).json()

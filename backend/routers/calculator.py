@@ -141,6 +141,16 @@ def _agent_for(body: QuoteIn, user: User) -> Optional[str]:
     return user.id if user.role == "agent" else body.agent_id
 
 
+async def _require_partner(agent_id: Optional[str]) -> dict:
+    """Admin / back office must issue the quote for a partner — that is how partner-wise conversion is tracked."""
+    if not agent_id:
+        raise HTTPException(status_code=400, detail="Select the partner this quotation is issued for")
+    a = await db.users.find_one({"id": agent_id, "role": "agent"}, {"_id": 0, "full_name": 1})
+    if not a:
+        raise HTTPException(status_code=400, detail="Selected partner not found")
+    return a
+
+
 # ---------- meta / settings ----------
 @router.get("/meta", response_model=CalcMeta)
 async def meta(user: User = Depends(staff)):
@@ -302,7 +312,7 @@ async def create_quote(body: QuoteIn, user: User = Depends(staff)):
     agent_id = _agent_for(body, user)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes)
-    agent = await db.users.find_one({"id": agent_id}, {"_id": 0, "full_name": 1}) if agent_id else None
+    agent = await _require_partner(agent_id)
     month = today_iso()[:7].replace("-", "")
     seq = await db.calc_quotes.count_documents({"number": {"$regex": f"^Q-{month}-"}}) + 1
     s = await _settings()
@@ -336,12 +346,13 @@ async def edit_quote(id: str, body: QuoteIn, user: User = Depends(staff)):
         raise HTTPException(status_code=409, detail="A finalised quotation can be edited only by admin / back office")
     _check_override(body, user)
     agent_id = doc.get("agent_id") if user.role == "agent" else (body.agent_id or doc.get("agent_id"))
+    agent = await _require_partner(agent_id)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes, allowed={q["insurer"] for q in doc["quotes"]})  # newly added restricted insurers are refused
     s = await _settings()
     rev = Revision(revision=doc["revision"], by_name=user.full_name, vehicle=doc["vehicle"], quotes=doc["quotes"])
     sets = {"vehicle": body.vehicle.model_dump(), "quotes": [q.model_dump() for q in quotes], "revision": doc["revision"] + 1, "updated_at": now_utc(),
-            "settings_version": s.version, "status": "draft", "finalised_insurer": None, "verified_by_name": None}
+            "settings_version": s.version, "status": "draft", "finalised_insurer": None, "verified_by_name": None, "agent_id": agent_id, "agent_name": agent.get("full_name")}
     await db.calc_quotes.update_one({"id": id}, {"$set": sets, "$push": {"revisions": rev.model_dump()}})
     await _audit(user, "quotation", id, "edited", f"revision {doc['revision']} → {doc['revision'] + 1}")
     return _out(await _load(id, user), user)
@@ -382,7 +393,10 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     if not quotes:
         raise HTTPException(status_code=400, detail="Select at least one insurer for the PDF")
     s = await _settings()
-    pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer)
+    who = await db.users.find_one({"id": q.agent_id or q.created_by_id}, {"_id": 0, "full_name": 1, "username": 1, "mobile": 1, "email": 1}) or {}
+    contact = {"name": who.get("full_name") or q.agent_name or q.created_by_name, "code": (who.get("username") or "").upper() or None, "mobile": who.get("mobile"), "email": who.get("email")}
+    gst = {"od": s.gst_od_percent, "tp": s.gst_tp_gcv_percent if q.vehicle.product_type == "GCV" else s.gst_tp_other_percent}
+    pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer, contact, gst)
     await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes],
                                       "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
     return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{q.number}_r{q.revision}.pdf"'})
@@ -434,7 +448,7 @@ async def future_workflow(id: str, user: User = Depends(staff)):
 
 
 # ---------- Quote Analysis: monthly quotes vs conversions ----------
-from models.calculator import AnalysisMonth, QuoteAnalysis, RefreshResult  # noqa: E402
+from models.calculator import AnalysisMonth, PartnerAnalysis, QuoteAnalysis, RefreshResult  # noqa: E402
 
 
 def _scope(user: User) -> dict:
@@ -444,8 +458,9 @@ def _scope(user: User) -> dict:
 async def _analysis(user: User, months: int) -> QuoteAnalysis:
     from zoneinfo import ZoneInfo
     ist = ZoneInfo("Asia/Kolkata")
-    docs = await db.calc_quotes.find(_scope(user), {"_id": 0, "created_at": 1, "conversion.status": 1}).to_list(50000)
+    docs = await db.calc_quotes.find(_scope(user), {"_id": 0, "created_at": 1, "conversion.status": 1, "agent_id": 1, "agent_name": 1, "created_by_name": 1}).to_list(50000)
     agg: dict = {}
+    by_partner: dict = {}
     unchecked = 0
     for d in docs:
         at = d["created_at"]
@@ -456,11 +471,17 @@ async def _analysis(user: User, months: int) -> QuoteAnalysis:
         st = (d.get("conversion") or {}).get("status", "not_checked")
         a[1] += st == "converted"
         unchecked += st == "not_checked"
+        pa = by_partner.setdefault(d.get("agent_id") or "-", [d.get("agent_name") or "No partner selected", 0, 0])
+        pa[1] += 1
+        pa[2] += st == "converted"
     keys = sorted(agg, reverse=True)[:months]
     pct = lambda c, q: round(100 * c / q, 1) if q else 0.0  # noqa: E731
     rows = [AnalysisMonth(month=k, quotes=agg[k][0], converted=agg[k][1], conversion_percent=pct(agg[k][1], agg[k][0])) for k in keys]
     tq, tc = sum(r.quotes for r in rows), sum(r.converted for r in rows)
-    return QuoteAnalysis(months=rows, total_quotes=tq, total_converted=tc, conversion_percent=pct(tc, tq), unchecked=unchecked)
+    partners = [] if user.role == "agent" else sorted(
+        (PartnerAnalysis(agent_id=None if k == "-" else k, agent_name=v[0], quotes=v[1], converted=v[2], conversion_percent=pct(v[2], v[1])) for k, v in by_partner.items()),
+        key=lambda p: (-p.quotes, p.agent_name))
+    return QuoteAnalysis(months=rows, partners=partners, total_quotes=tq, total_converted=tc, conversion_percent=pct(tc, tq), unchecked=unchecked)
 
 
 @router.get("/analysis", response_model=QuoteAnalysis)
@@ -502,6 +523,14 @@ async def analysis_excel(months: int = 12, user: User = Depends(staff)):
         c.font = Font(bold=True)
     ws.append([])
     ws.append([f"{a.unchecked} quotation(s) not yet matched against Policy MIS"])
+    if a.partners:
+        ps = wb.create_sheet("By Partner")
+        ps.append(["Partner", "Quotes", "Converted", "Conversion %"])
+        for c in ps[1]:
+            c.font = Font(bold=True)
+        for p in a.partners:
+            ps.append([p.agent_name, p.quotes, p.converted, p.conversion_percent])
+        ps.column_dimensions["A"].width = 32
     for col, w in zip("ABCD", (12, 10, 12, 14)):
         ws.column_dimensions[col].width = w
     neutralise_formulas(wb)

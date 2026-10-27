@@ -1792,6 +1792,8 @@ export interface VehicleDetails {
   customer_type: "Individual" | "Corporate";
   customer_name: string;
   mobile?: string | null;
+  email?: string | null;
+  address?: string | null;
   reg_no?: string | null;
   rto_code?: string | null;
   rto_location?: string | null;
@@ -1971,8 +1973,16 @@ export interface AnalysisMonth {
   converted: number;
   conversion_percent: number;
 }
+export interface PartnerAnalysis {
+  agent_id: string | null;
+  agent_name: string;
+  quotes: number;
+  converted: number;
+  conversion_percent: number;
+}
 export interface QuoteAnalysis {
   months: AnalysisMonth[];
+  partners: PartnerAnalysis[];
   total_quotes: number;
   total_converted: number;
   conversion_percent: number;

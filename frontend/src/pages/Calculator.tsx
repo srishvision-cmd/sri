@@ -152,9 +152,17 @@ export default function Calculator() {
 
   const save = useMutation({
     mutationFn: () => (savedId ? apiPut<Quotation>(`/calculator/quotes/${savedId}`, body) : apiPost<Quotation>("/calculator/quotes", body)),
-    onSuccess: (q) => { setSavedId(q.id); qc.invalidateQueries({ queryKey: ["calc-quotes"] }); qc.invalidateQueries({ queryKey: ["calc-analysis"] }); qc.setQueryData(["calc-quote", q.id], q); toast.success(`${q.number} saved · revision ${q.revision}`); },
+    onSuccess: (q) => { setSavedId(q.id); setAgentId(q.agent_id ?? ""); qc.invalidateQueries({ queryKey: ["calc-quotes"] }); qc.invalidateQueries({ queryKey: ["calc-analysis"] }); qc.setQueryData(["calc-quote", q.id], q); toast.success(`${q.number} saved · revision ${q.revision}`); },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  const doSave = () => {
+    if (me.role !== "agent" && !agentId) {
+      toast.error("Select the partner this quotation is issued for");
+      document.querySelector("[data-testid='calc-partner-box']")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    save.mutate();
+  };
   const pdfUrl = (inline: boolean) => savedId ? `/api/calculator/quotes/${savedId}/pdf?insurers=${encodeURIComponent((pdfPick.length ? pdfPick : cols).join("|"))}${inline ? "&inline=true" : ""}` : null;
   const reset = () => { setV(BLANK); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
   const showComm = meta.data?.can_see_commission ?? false;
@@ -190,7 +198,7 @@ export default function Calculator() {
           <p className="text-[13px] text-[#475569]">Create quotation for one or more insurance companies and generate a single PDF {existing.data && <b data-testid="calc-editing-number" className="text-[#1D4ED8]">· Editing {existing.data.number} (rev {existing.data.revision})</b>}</p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
-        <Button variant="outline" size="sm" data-testid="calc-save-draft-top" disabled={!ins.length || save.isPending} onClick={() => save.mutate()}><Save className="size-4" /> Save Draft</Button>
+        <Button variant="outline" size="sm" data-testid="calc-save-draft-top" disabled={!ins.length || save.isPending} onClick={doSave}><Save className="size-4" /> Save Draft</Button>
         <Button variant="outline" size="sm" data-testid="calc-load-previous" onClick={() => nav("/calculator/quotes")}><FolderOpen className="size-4" /> Load from Previous</Button>
         {pdfUrl(false) ? <a href={pdfUrl(false)!} data-testid="calc-pdf-top"><Button size="sm" className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><FileDown className="size-4" /> Generate PDF (Selected)</Button></a>
           : <Button size="sm" disabled className="bg-[#1D4ED8] text-white" data-testid="calc-pdf-top-disabled" title="Save the quotation first"><FileDown className="size-4" /> Generate PDF (Selected)</Button>}
@@ -224,6 +232,13 @@ export default function Calculator() {
               </div>
             </div>
           </div>
+          {me.role !== "agent" && (
+            <div className="mt-3 flex flex-wrap items-end gap-3 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-2" data-testid="calc-partner-box">
+              <Field label="Quote issued for Partner" req className="min-w-64 flex-1"><SimpleSelect testId="calc-agent" value={agentId} onChange={setAgentId} placeholder="Select partner"
+                options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} (${a.username})` }))} /></Field>
+              <p className="pb-2 text-[11px] text-[#1E40AF]">Partner contact is printed under "For Assistance" on the PDF and the quote counts in that partner's conversion.</p>
+            </div>
+          )}
           <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 md:grid-cols-4">
             <Field label="Customer Name" req><Input data-testid="calc-customer-name" className="h-9" value={v.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
             <Field label="Mobile No."><Input data-testid="calc-mobile" className="h-9" value={v.mobile ?? ""} onChange={(e) => set("mobile", e.target.value)} /></Field>
@@ -268,7 +283,8 @@ export default function Calculator() {
                 <Field label="Policy start"><Input data-testid="calc-policy-start" type="date" className="h-8" value={v.policy_start ?? ""} onChange={(e) => set("policy_start", e.target.value || null)} /></Field>
                 <Field label="Existing TP insurer"><Input data-testid="calc-existing-tp" className="h-8" value={v.existing_tp_insurer ?? ""} onChange={(e) => set("existing_tp_insurer", e.target.value)} /></Field>
                 <Field label="Existing TP expiry"><Input data-testid="calc-existing-tp-expiry" type="date" className="h-8" value={v.existing_tp_expiry ?? ""} onChange={(e) => set("existing_tp_expiry", e.target.value || null)} /></Field>
-                {me.role !== "agent" && <Field label="Partner (for commission)" className="col-span-2"><SimpleSelect testId="calc-agent" value={agentId} onChange={setAgentId} allLabel="None" placeholder="Partner" options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} (${a.username})` }))} /></Field>}
+                <Field label="Customer Email"><Input data-testid="calc-email" className="h-8" value={v.email ?? ""} onChange={(e) => set("email", e.target.value)} /></Field>
+                <Field label="Customer Address" className="col-span-2"><Input data-testid="calc-address" className="h-8" value={v.address ?? ""} onChange={(e) => set("address", e.target.value)} /></Field>
               </>}
             </div>
           </div>
@@ -326,7 +342,7 @@ export default function Calculator() {
                 : <Button disabled className="w-full bg-[#1D4ED8] text-white" data-testid="calc-generate-pdf-disabled" title="Save the quotation first">Generate PDF (Selected)</Button>}
               {pdfUrl(true) ? <a href={pdfUrl(true)!} target="_blank" rel="noreferrer" className="block" data-testid="calc-preview-pdf"><Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]">Preview PDF</Button></a>
                 : <Button variant="outline" disabled className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-preview-pdf-disabled">Preview PDF</Button>}
-              <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-save-draft" disabled={!ins.length || save.isPending} onClick={() => save.mutate()}>{savedId ? "Save Changes (new revision)" : "Save Draft"}</Button>
+              <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-save-draft" disabled={!ins.length || save.isPending} onClick={doSave}>{savedId ? "Save Changes (new revision)" : "Save Draft"}</Button>
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-reset" onClick={reset}>Reset Form</Button>
               <Button variant="outline" className="w-full text-xs" disabled data-testid="calc-send-quote-request" title="Disabled until separately approved"><Send className="size-3.5" /> Send Quote Request (not enabled)</Button>
               <Button variant="outline" className="w-full text-xs" disabled data-testid="calc-issuance-request" title="Disabled until separately approved"><ShieldCheck className="size-3.5" /> Policy Issuance Request (not enabled)</Button>
