@@ -7,6 +7,8 @@ import httpx
 
 from .conftest import API_URL
 
+from .conftest import need_asset  # noqa: E402
+
 SAMPLE_IMAGE = "/tmp/sample_policy.png"
 
 
@@ -19,7 +21,7 @@ def _login(username, password):
 
 def test_upload_png_runs_ocr_and_extracts_expected_fields():
     c = _login("agt1001", "Agent@123")
-    with open(SAMPLE_IMAGE, "rb") as f:
+    with open(need_asset(SAMPLE_IMAGE), "rb") as f:
         resp = c.post(
             "/policies/upload",
             files={"file": ("sample_policy.png", f, "image/png")},
@@ -56,7 +58,7 @@ def test_upload_unsupported_file_type_rejected():
     resp = c.post(
         "/policies/upload",
         files={"file": ("tscheck-notes.txt", b"not a policy document", "text/plain")},
-        data={"payment_mode": "Cash"},
+        data={"payment_mode": "Online"},  # partners may upload Online-paid policies only
     )
     assert resp.status_code == 415, resp.text
     c.close()

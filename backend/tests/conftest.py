@@ -49,6 +49,13 @@ async def aclient():
 import time
 
 
+def need_asset(path: str) -> str:
+    """Business sample files (a real policy scan, the MIS reference sheet) live outside the repo; skip when absent."""
+    if not os.path.exists(path):
+        pytest.skip(f"sample asset {path} not present on this machine")
+    return path
+
+
 def login(username: str, password: str) -> httpx.Client:
     c = httpx.Client(base_url=API_URL, timeout=30.0)
     r = c.post("/auth/login", json={"username": username, "password": password})
@@ -64,6 +71,7 @@ def upload_and_wait(
     amount_paid: float | None = None,
 ) -> dict:
     """Upload a sample doc and poll until OCR leaves 'processing'. Returns the policy dict."""
+    need_asset(path)
     data = {"payment_mode": payment_mode}
     if amount_paid is not None:
         data["amount_paid"] = amount_paid
@@ -79,3 +87,77 @@ def upload_and_wait(
             return doc
         time.sleep(3)
     return doc
+
+
+# --- legacy demo logins → preview-only test accounts -------------------------------------------------------------
+# The old demo users (admin, kumararaja's original password, agt1001-3, bo2001) were wiped at go-live. Tests still log in
+# with those credentials, so a session fixture upserts test-owned accounts with the same shape (branches / team mapping)
+# and transparently remaps the legacy credentials on /auth/login. Real users are never touched.
+_LEGACY = {
+    ("admin", "Admin@123"): "tscadmin", ("kumararaja", "Raja@1985"): "tscadmin",
+    ("agt1001", "Agent@123"): "tscagt1001", ("agt1002", "Agent@123"): "tscagt1002", ("agt1003", "Agent@123"): "tscagt1003",
+    ("bo2001", "Back@123"): "tscbo2001",
+}
+_TEST_PASSWORD = "TsCheck@123"
+
+
+def _remap(kwargs: dict, url) -> dict:
+    body = kwargs.get("json")
+    if str(url).endswith("/auth/change-password") and isinstance(body, dict):  # legacy admin password ↔ the test admin's
+        legacy = {"Raja@1985", "Admin@123"}
+        kwargs = {**kwargs, "json": {k: (_TEST_PASSWORD if k in ("current_password", "new_password") and v in legacy else v) for k, v in body.items()}}
+    if str(url).endswith("/auth/login") and isinstance(body, dict):
+        to = _LEGACY.get((str(body.get("username", "")).strip().lower(), body.get("password")))
+        if to:
+            kwargs = {**kwargs, "json": {"username": to, "password": _TEST_PASSWORD}}
+    return kwargs
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _legacy_test_accounts():
+    try:
+        from datetime import datetime, timezone
+
+        from pymongo import MongoClient
+
+        from lib.auth import hash_password
+
+        users = MongoClient(os.environ.get("MONGO_URL", "mongodb://localhost:27017"), serverSelectionTimeoutMS=3000)[os.environ.get("DB_NAME", "app")].users
+        h = hash_password(_TEST_PASSWORD)
+        ids = {u: f"tsc-{u}" for u in ("tscadmin", "tscagt1001", "tscagt1002", "tscagt1003", "tscbo2001")}
+        spec = {
+            "tscadmin": ("TsCheck Admin", "admin", "Chennai", {}),
+            "tscagt1001": ("TsCheck Agent 1001", "agent", "Mumbai", {"agent_code": "TSC1001"}),
+            "tscagt1002": ("TsCheck Agent 1002", "agent", "Chennai", {"agent_code": "TSC1002"}),
+            "tscagt1003": ("TsCheck Agent 1003", "agent", "Chennai", {"agent_code": "TSC1003"}),
+            "tscbo2001": ("TsCheck Backoffice", "backoffice", "Mumbai", {"assigned_agent_ids": [ids["tscagt1002"]], "allowed_broker_ids": []}),
+        }
+        for u, (name, role, branch, extra) in spec.items():
+            users.update_one({"username": u}, {"$set": {"id": ids[u], "full_name": name, "role": role, "branch": branch, "password_hash": h, "active": True,
+                                                         "must_change_password": False, **extra},
+                                                "$setOnInsert": {"created_at": datetime.now(timezone.utc)}}, upsert=True)
+    except Exception:  # Mongo unreachable → tests that need these logins fail on their own
+        pass
+    mp = pytest.MonkeyPatch()
+    # one shared keep-alive pool for every sync client: the pod has only ~1k ephemeral ports, and a fresh connection
+    # per client exhausted them (httpx.ConnectError: Cannot assign requested address) during a full run
+    shared = httpx.HTTPTransport(limits=httpx.Limits(max_connections=20, max_keepalive_connections=20))
+    sync_init = httpx.Client.__init__
+
+    def init(self, *a, **kw):
+        if "transport" not in kw and "app" not in kw:
+            kw["transport"] = shared
+        sync_init(self, *a, **kw)
+
+    mp.setattr(httpx.Client, "__init__", init)
+    orig_close = httpx.HTTPTransport.close
+    mp.setattr(httpx.HTTPTransport, "close", lambda self: None if self is shared else orig_close(self))
+    sync_post, async_post = httpx.Client.post, httpx.AsyncClient.post
+    mp.setattr(httpx.Client, "post", lambda self, url, *a, **kw: sync_post(self, url, *a, **_remap(kw, url)))
+
+    async def apost(self, url, *a, **kw):
+        return await async_post(self, url, *a, **_remap(kw, url))
+
+    mp.setattr(httpx.AsyncClient, "post", apost)
+    yield
+    mp.undo()

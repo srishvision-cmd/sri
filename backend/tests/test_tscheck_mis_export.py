@@ -1,3 +1,4 @@
+import pytest
 """MIS export criterion: CSV/XLSX export respects role scoping and filters.
 agt1001 export contains only AGT1001 rows; admin export with agent filter restricts to that agent."""
 import csv
@@ -16,6 +17,16 @@ def _login(username, password):
     return c
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _own_policy():
+    """The legacy-mapped test partner needs at least one policy of its own (old demo data is gone)."""
+    from ._commission_helpers import DB, delete_policy, insert_policy
+    u = DB.users.find_one({"username": "tscagt1001"}, {"_id": 0})
+    pid = insert_policy({"id": u["id"], "full_name": u["full_name"], "agent_code": u["agent_code"], "branch": u["branch"]}, "TATA AIG")
+    yield
+    delete_policy(pid)
+
+
 def test_agent_csv_export_scoped_to_own_policies():
     c = _login("agt1001", "Agent@123")
     resp = c.get("/mis/export", params={"format": "csv"})
@@ -24,10 +35,10 @@ def test_agent_csv_export_scoped_to_own_policies():
     rows = list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig"))))
     assert len(rows) > 1  # header + at least one data row
     header = rows[0]
-    agent_col = next((i for i, h in enumerate(header) if h == "Agent Name"), None)
+    agent_col = next((i for i, h in enumerate(header) if h in ("Partner Name", "Agent Name")), None)
     assert agent_col is not None, header
     for row in rows[1:]:
-        assert row[agent_col] == "Priya Sharma", row
+        assert row[agent_col] == "TsCheck Agent 1001", row  # legacy agt1001 login → test partner
     c.close()
 
 
@@ -45,8 +56,8 @@ def test_admin_xlsx_export_with_agent_filter_is_valid_xlsx():
     rows = list(ws.iter_rows(values_only=True))
     assert len(rows) > 1
     header = [str(h) for h in rows[0]]
-    agent_col = next((i for i, h in enumerate(header) if h == "Agent Name"), None)
+    agent_col = next((i for i, h in enumerate(header) if h in ("Partner Name", "Agent Name")), None)
     assert agent_col is not None, header
     for row in rows[1:]:
-        assert row[agent_col] == "Rohit Verma", row
+        assert row[agent_col] == agt1002["full_name"], row
     c.close()

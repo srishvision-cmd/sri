@@ -22,7 +22,7 @@ def test_mis_export_csv_appends_commission_columns_for_admin_only():
         r = admin.get("/mis/export", params={"format": "csv"})
         assert r.status_code == 200, r.text
         header_line = r.text.splitlines()[0]
-        assert header_line.rstrip().endswith(COMMISSION_HEADERS), header_line
+        assert COMMISSION_HEADERS in header_line, header_line  # statement / paid columns follow since the statements feature
 
         r_bo = bo.get("/mis/export", params={"format": "csv"})
         assert r_bo.status_code == 200, r_bo.text

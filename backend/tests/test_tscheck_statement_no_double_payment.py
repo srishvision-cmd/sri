@@ -36,6 +36,7 @@ def test_no_double_payment_and_delete_rules():
         assert r3.status_code == 200, r3.text
         s3 = r3.json()
         sid1 = s3["id"]
+        assert admin.post(f"/statements/{sid1}/approve", json={}).status_code == 200  # approval is required before paying
         pay_r = admin.post(f"/statements/{sid1}/paid", json={"paid_date": "2026-01-15", "utr": "NODBLPAY01"})
         assert pay_r.status_code == 200, pay_r.text
 

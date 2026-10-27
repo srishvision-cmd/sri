@@ -41,7 +41,7 @@ def test_bulk_reassign_moves_policies_and_logs_history(two_agents_two_policies):
         assert doc["agent_id"] == agent_b["id"], doc
         assert doc["agent_code"] == agent_b["agent_code"], doc
         last_history = doc["history"][-1]
-        assert last_history["action"] == "Agent changed", doc["history"]
+        assert last_history["action"] in ("Partner changed", "Agent changed"), doc["history"]  # UI term is now "Partner"
         assert agent_a["agent_code"] in last_history["note"]
         assert agent_b["agent_code"] in last_history["note"]
 

@@ -29,7 +29,7 @@ def test_upload_multipart_stores_chosen_broker():
             resp = admin.post(
                 "/policies/upload",
                 files={"file": ("tscheck_sample.pdf", fh, "application/pdf")},
-                data={"agent_id": agent["id"], "broker_id": broker["id"], "payment_mode": "Online"},
+                data={"agent_id": agent["id"], "broker_id": broker["id"], "payment_mode": "Online", "broker_payment_mode": "Online"},
             )
         assert resp.status_code == 200, resp.text
         body = resp.json()

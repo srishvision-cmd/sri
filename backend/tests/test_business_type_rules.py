@@ -16,20 +16,23 @@ M = {"lob": "Motor", "vehicle_reg_no": "TN10AB1234", "insurer": "TATA AIG Genera
 
 
 @pytest.mark.parametrize("extra,expected,status", [
-    ({"ncb_percent": 25}, "Rollover", "classified"),
-    ({"ncb_percent": 0, "previous_insurer": "TATA AIG", "previous_policy_number": "X1"}, "Renewal", "classified"),
+    ({"ncb_percent": 25}, "Used", "classified"),  # NCB is ignored; no previous insurer → Used
     ({"ncb_percent": 0}, "Used", "classified"),
-    ({"ncb_percent": 0, "previous_insurer": "ICICI Lombard"}, None, "review_required"),  # insurer mismatch
-    ({"ncb_percent": None}, None, "review_required"),  # NCB missing
-    ({"ncb_percent": 0, "previous_policy_number": "X1"}, None, "review_required"),  # incomplete (no previous insurer)
-    ({"ncb_percent": 20, "business_type": "Renewal"}, None, "review_required"),  # printed type conflicts with the rule
-    ({"ncb_percent": 20, "business_type": "Rollover"}, "Rollover", "classified"),
-    ({"ncb_percent": 20, "vehicle_reg_no": "NEW", "registration_date": None}, "New", "classified"),
+    ({"previous_insurer": "TATA AIG"}, "Renewal", "classified"),
+    ({"previous_insurer": "TATA AIG GENERAL INSURANCE CO. LTD.", "ncb_percent": 50}, "Renewal", "classified"),  # NCB does not matter
+    ({"insurer": "Liberty General Insurance Company Ltd.", "previous_insurer": "Liberty General Insurance Limited"}, "Renewal", "classified"),
+    ({"previous_insurer": "ICICI Lombard", "ncb_percent": 0}, "Rollover", "classified"),
+    ({"previous_insurer": "HDFC ERGO Health", "insurer": "HDFC ERGO General Insurance"}, "Rollover", "classified"),
+    ({"previous_policy_number": "X1"}, "Used", "classified"),  # previous insurer not read → no previous insurance
+    ({"insurer": None, "previous_insurer": "TATA AIG"}, None, "review_required"),  # only a missing current insurer needs review
+    ({"previous_insurer": "ICICI Lombard", "business_type": "Renewal"}, None, "review_required"),  # printed type conflicts with the rule
+    ({"previous_insurer": "ICICI Lombard", "business_type": "Rollover"}, "Rollover", "classified"),
+    ({"vehicle_reg_no": "NEW", "registration_date": None, "previous_insurer": "ICICI Lombard"}, "New", "classified"),
 ])
 def test_classification_rules(extra, expected, status):
     bt, info = classify({**M, **extra})
     assert bt == expected and info["status"] == status and info["reason"]
-    assert "ncb_percent" in info["inputs"]  # source data stored
+    assert "previous_insurer" in info["inputs"]  # source data stored
 
 
 def test_backoffice_sees_only_assigned_failed_ocr():
@@ -77,7 +80,7 @@ def test_historical_reclassify_preview_confirm_keeps_commission():
     a = create_agent(admin)
     pid = insert_policy(a, "TATA AIG General Insurance Company Limited")
     lock = {"locked_at": "2026-01-01T00:00:00+00:00", "receivable": {"receivable": 123.0, "receivable_rule_id": "old"}}
-    DB.policies.update_one({"id": pid}, {"$set": {"fields.ncb_percent": 25, "fields.business_type": "Renewal", "commission_lock": lock,
+    DB.policies.update_one({"id": pid}, {"$set": {"fields.previous_insurer": "ICICI Lombard General Insurance", "fields.business_type": "Renewal", "commission_lock": lock,
                                                   "business_type_info": {"status": "classified", "reason": "old", "source": "rule", "inputs": {}}}})
     try:
         pre = admin.get("/policies/business-type/reclassify/preview")
@@ -110,12 +113,12 @@ def test_edit_reclassifies_and_manual_sticks():
     pid = insert_policy(a, "TATA AIG General Insurance Company Limited")
     try:
         f = admin.get(f"/policies/{pid}").json()["fields"]
-        r = admin.patch(f"/policies/{pid}", json={"fields": {**f, "ncb_percent": 35, "business_type": f.get("business_type")}})
+        r = admin.patch(f"/policies/{pid}", json={"fields": {**f, "previous_insurer": "ICICI Lombard", "business_type": f.get("business_type")}})
         assert r.status_code == 200, r.text
         assert r.json()["fields"]["business_type"] == "Rollover" and r.json()["business_type_info"]["source"] == "rule"
         r = admin.patch(f"/policies/{pid}", json={"fields": {**r.json()["fields"], "business_type": "Used"}})
         assert r.json()["business_type_info"]["source"] == "manual"
-        r = admin.patch(f"/policies/{pid}", json={"fields": {**r.json()["fields"], "ncb_percent": 20}})
+        r = admin.patch(f"/policies/{pid}", json={"fields": {**r.json()["fields"], "previous_insurer": "TATA AIG"}})
         assert r.json()["fields"]["business_type"] == "Used"  # manual choice is not overwritten by later edits
     finally:
         delete_policy(pid)

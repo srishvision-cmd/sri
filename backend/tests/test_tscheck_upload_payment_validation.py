@@ -2,11 +2,13 @@
 Partial Payment without a positive amount_paid -> 400."""
 from .conftest import login
 
+from .conftest import need_asset  # noqa: E402
+
 SAMPLE_IMAGE = "/tmp/sample_policy.png"
 
 
 def _upload(c, data: dict):
-    with open(SAMPLE_IMAGE, "rb") as fh:
+    with open(need_asset(SAMPLE_IMAGE), "rb") as fh:
         return c.post("/policies/upload", files={"file": ("tscheck-payment-validation.png", fh, "image/png")}, data=data)
 
 

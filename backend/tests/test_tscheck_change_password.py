@@ -22,16 +22,19 @@ except Exception:  # pragma: no cover
 
 @pytest.fixture
 def admin_client_and_restore():
+    # own throwaway admin: never the real admin, never the shared test admin another worker is logged in with
+    _DB.users.update_one({"username": "tscpwadmin"}, {"$set": {"id": "tsc-tscpwadmin", "full_name": "TsCheck PW Admin", "role": "admin", "branch": "Chennai",
+                                                               "password_hash": hash_password("TsPw@1234"), "active": True, "must_change_password": True}}, upsert=True)
     c = httpx.Client(base_url=API_URL, timeout=30.0)
-    r = c.post("/auth/login", json={"username": "kumararaja", "password": "Raja@1985"})
+    r = c.post("/auth/login", json={"username": "tscpwadmin", "password": "TsPw@1234"})
     assert r.status_code == 200, r.text
     try:
         yield c
     finally:
         # always restore original credentials/flag regardless of test outcome
-        _DB.users.update_one(
-            {"username": "kumararaja"},
-            {"$set": {"password_hash": hash_password("Raja@1985"), "must_change_password": True}},
+        _DB.users.update_one(  # only the test-owned admin (legacy login is remapped in conftest) — never a real user
+            {"username": "tscpwadmin"},
+            {"$set": {"password_hash": hash_password("TsPw@1234"), "must_change_password": True}},
         )
         c.close()
 
@@ -44,20 +47,20 @@ def test_change_password_wrong_current_rejected(admin_client_and_restore):
 
 def test_change_password_weak_no_digit_rejected(admin_client_and_restore):
     c = admin_client_and_restore
-    r = c.post("/auth/change-password", json={"current_password": "Raja@1985", "new_password": "NoDigitsHere"})
+    r = c.post("/auth/change-password", json={"current_password": "TsPw@1234", "new_password": "NoDigitsHere"})
     assert r.status_code == 400, r.text
 
 
 def test_change_password_valid_succeeds_and_clears_flag(admin_client_and_restore):
     c = admin_client_and_restore
     new_pw = "Tscheck@2026"
-    r = c.post("/auth/change-password", json={"current_password": "Raja@1985", "new_password": new_pw})
+    r = c.post("/auth/change-password", json={"current_password": "TsPw@1234", "new_password": new_pw})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["must_change_password"] is False
 
     # confirm the new password actually works for a fresh login
     with httpx.Client(base_url=API_URL, timeout=30.0) as c2:
-        r2 = c2.post("/auth/login", json={"username": "kumararaja", "password": new_pw})
+        r2 = c2.post("/auth/login", json={"username": "tscpwadmin", "password": new_pw})
         assert r2.status_code == 200, r2.text
         assert r2.json()["must_change_password"] is False

@@ -48,8 +48,8 @@ def test_agent_can_list_brokers_and_upload_with_broker():
         assert upload_resp.status_code == 200, upload_resp.text
         body = upload_resp.json()
         policy_id = body["id"]
-        assert body["broker_id"] == broker["id"], body
-        assert body["broker_name"] == broker["name"], body
+        # partners upload Online-paid policies only; the broker is chosen by Admin / Back Office at review
+        assert body["broker_id"] is None, body
         assert body["agent_id"] == agent["id"], body
         agent_client.close()
     finally:

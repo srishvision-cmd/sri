@@ -2,7 +2,7 @@
 10642.08 outstanding -> outstanding 7642.08 and a ledger entry appears. Agent gets 403 on
 POST /api/policies/{id}/payments. Amount above outstanding -> 400. Payment before total premium
 known -> 400."""
-from .conftest import login, upload_and_wait
+from .conftest import need_asset, login, upload_and_wait
 
 
 def test_backoffice_records_payment_reduces_outstanding_and_agent_forbidden():
@@ -33,7 +33,7 @@ def test_backoffice_records_payment_reduces_outstanding_and_agent_forbidden():
 
 def test_payment_before_total_premium_known_rejected_400():
     agent = login("agt1001", "Agent@123")
-    with open("/tmp/sample_policy.png", "rb") as fh:
+    with open(need_asset("/tmp/sample_policy.png"), "rb") as fh:
         r = agent.post(
             "/policies/upload",
             files={"file": ("tscheck-no-premium.png", fh, "image/png")},

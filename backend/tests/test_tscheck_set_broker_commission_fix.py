@@ -16,7 +16,7 @@ def test_set_broker_makes_broker_scoped_rule_apply():
     try:
         rule = admin.post("/commission/rules", json=rule_body(
             "receivable", uniq("rec"), insurer="National Insurance", broker_id=broker["id"],
-            products=["GCV"], gvw_min=16500, gvw_max=34000, net_percent=15,
+            products=["Private Car Package"], gvw_min=16500, gvw_max=34000, net_percent=15,
         ))
         assert rule.status_code == 200, rule.text
         rule_id = rule.json()["id"]

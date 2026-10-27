@@ -21,7 +21,7 @@ def test_rate_change_versions_by_effective_date():
     try:
         r = admin.post(
             "/commission/rules",
-            json=rule_body("receivable", rule_name, insurer="Go Digit", products=["GCV"], net_percent=10),
+            json=rule_body("receivable", rule_name, insurer="Go Digit", products=["Private Car Package"], net_percent=10),
         )
         assert r.status_code == 200, r.text
         old_id = r.json()["id"]
@@ -34,21 +34,21 @@ def test_rate_change_versions_by_effective_date():
 
         policy_a = insert_policy(
             agent, insurer="Go Digit General", vehicle_class="Goods Carrying Vehicle", cover_type="Package",
-            product_category="GCV", start_date="2026-10-01",
+            product_category="Private Car Package", start_date="2026-10-01",
         )
         policy_ids.append(policy_a)
         DB.policies.update_one({"id": policy_a}, {"$set": {"fields.net_premium": 10000}})
 
         policy_b = insert_policy(
             agent, insurer="Go Digit General", vehicle_class="Goods Carrying Vehicle", cover_type="Package",
-            product_category="GCV", start_date="2026-10-20",
+            product_category="Private Car Package", start_date="2026-10-20",
         )
         policy_ids.append(policy_b)
         DB.policies.update_one({"id": policy_b}, {"$set": {"fields.net_premium": 10000}})
 
         r = admin.put(
             f"/commission/rules/{old_id}",
-            json=rule_body("receivable", rule_name, insurer="Go Digit", products=["GCV"], net_percent=12, valid_from="2026-10-15"),
+            json=rule_body("receivable", rule_name, insurer="Go Digit", products=["Private Car Package"], net_percent=12, valid_from="2026-10-15"),
         )
         assert r.status_code == 200, r.text
         new_rule = r.json()
@@ -72,7 +72,7 @@ def test_rate_change_versions_by_effective_date():
 
         r_conflict = admin.put(
             f"/commission/rules/{old_id}",
-            json=rule_body("receivable", rule_name, insurer="Go Digit", products=["GCV"], net_percent=15),
+            json=rule_body("receivable", rule_name, insurer="Go Digit", products=["Private Car Package"], net_percent=15),
         )
         assert r_conflict.status_code == 409, r_conflict.text
     finally:

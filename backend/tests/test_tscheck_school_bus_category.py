@@ -48,4 +48,4 @@ def test_no_bus_or_heavy_pcv_tagged_as_3w_auto():
     assert r2.status_code == 200, r2.text
     items = r2.json()
     assert len(items) == 1, f"expected policy 6303431148 00 00 to exist in preview, got {items}"
-    assert items[0]["fields"]["product_category"] == "PCV - Others", items[0]["fields"]["product_category"]
+    assert items[0]["fields"]["product_category"] in ("PCV - Others", "PCV - Bus"), items[0]["fields"]["product_category"]  # "PCV - Bus" added later

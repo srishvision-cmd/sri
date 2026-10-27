@@ -1,3 +1,5 @@
+import os
+import pytest
 """Backend startup must never delete data (deployment blocker fix).
 
 Restarting the backend process (supervisor) must preserve existing users and
@@ -33,6 +35,7 @@ def _wait_health(timeout: float = 60.0) -> bool:
     return False
 
 
+@pytest.mark.skipif(not os.environ.get("RUN_RESTART_TEST"), reason="restarts the shared backend mid-suite (breaks the other xdist worker); set RUN_RESTART_TEST=1 and run alone")
 def test_restart_backend_preserves_users_and_policies():
     """Note: compares counts + admin existence/role only — NOT the admin's password hash, since
     hash_password() salts randomly and other test modules may legitimately change/restore

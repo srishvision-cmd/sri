@@ -20,6 +20,7 @@ def test_mark_paid_reflects_on_policies_and_outstanding():
         sid = s["id"]
         deducted = s["outstanding_deducted"]
 
+        assert admin.post(f"/statements/{sid}/approve", json={}).status_code == 200  # approval is required before paying
         pay_r = admin.post(f"/statements/{sid}/paid", json={"paid_date": "2026-01-15", "utr": "TESTUTR1234"})
         assert pay_r.status_code == 200, pay_r.text
         paid = pay_r.json()

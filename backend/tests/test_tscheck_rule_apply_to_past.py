@@ -17,7 +17,7 @@ def test_apply_to_past_overwrites_and_collapses_version_chain():
     try:
         r = admin.post(
             "/commission/rules",
-            json=rule_body("receivable", rule_name, insurer="Reliance QA", products=["GCV"], net_percent=10),
+            json=rule_body("receivable", rule_name, insurer="Reliance QA", products=["Private Car Package"], net_percent=10),
         )
         assert r.status_code == 200, r.text
         old_id = r.json()["id"]
@@ -28,7 +28,7 @@ def test_apply_to_past_overwrites_and_collapses_version_chain():
         tomorrow = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%d")
         r = admin.put(
             f"/commission/rules/{old_id}",
-            json=rule_body("receivable", rule_name, insurer="Reliance QA", products=["GCV"], net_percent=12, valid_from=tomorrow),
+            json=rule_body("receivable", rule_name, insurer="Reliance QA", products=["Private Car Package"], net_percent=12, valid_from=tomorrow),
         )
         assert r.status_code == 200, r.text
         current = r.json()
@@ -38,7 +38,7 @@ def test_apply_to_past_overwrites_and_collapses_version_chain():
         assert current["valid_from"] == tomorrow
 
         # policy whose risk start is BEFORE the effective date -> falls in the gap, no rule matches
-        policy = insert_policy(agent, insurer="Reliance QA", product_category="GCV", start_date="2026-10-05")
+        policy = insert_policy(agent, insurer="Reliance QA", product_category="Private Car Package", start_date="2026-10-05")
         policy_ids.append(policy)
         DB.policies.update_one({"id": policy}, {"$set": {"fields.net_premium": 10000}})
 
@@ -49,7 +49,7 @@ def test_apply_to_past_overwrites_and_collapses_version_chain():
         # now edit the CURRENT rule with apply_to_past=True, clearing valid_from (as the UI does on tick)
         r = admin.put(
             f"/commission/rules/{current_id}",
-            json=rule_body("receivable", rule_name, insurer="Reliance QA", products=["GCV"], net_percent=15, valid_from=None, apply_to_past=True),
+            json=rule_body("receivable", rule_name, insurer="Reliance QA", products=["Private Car Package"], net_percent=15, valid_from=None, apply_to_past=True),
         )
         assert r.status_code == 200, r.text
         fixed = r.json()
@@ -81,7 +81,7 @@ def test_without_tick_versioning_still_applies_only_from_effective_date():
     rule_name = uniq("hdfc-net8")
     rule_ids = []
     try:
-        r = admin.post("/commission/rules", json=rule_body("receivable", rule_name, insurer="HDFC QA", products=["GCV"], net_percent=8))
+        r = admin.post("/commission/rules", json=rule_body("receivable", rule_name, insurer="HDFC QA", products=["Private Car Package"], net_percent=8))
         assert r.status_code == 200, r.text
         old_id = r.json()["id"]
         rule_ids.append(old_id)
@@ -90,7 +90,7 @@ def test_without_tick_versioning_still_applies_only_from_effective_date():
         tomorrow = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%d")
         r = admin.put(
             f"/commission/rules/{old_id}",
-            json=rule_body("receivable", rule_name, insurer="HDFC QA", products=["GCV"], net_percent=9, valid_from=tomorrow, apply_to_past=False),
+            json=rule_body("receivable", rule_name, insurer="HDFC QA", products=["Private Car Package"], net_percent=9, valid_from=tomorrow, apply_to_past=False),
         )
         assert r.status_code == 200, r.text
         new_rule = r.json()

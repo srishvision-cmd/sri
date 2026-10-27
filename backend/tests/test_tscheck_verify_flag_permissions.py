@@ -7,6 +7,8 @@ import httpx
 
 from .conftest import API_URL
 
+from .conftest import need_asset  # noqa: E402
+
 SAMPLE_IMAGE = "/tmp/sample_policy.png"
 
 
@@ -18,7 +20,7 @@ def _login(username, password):
 
 
 def _upload_and_wait_extracted(client):
-    with open(SAMPLE_IMAGE, "rb") as f:
+    with open(need_asset(SAMPLE_IMAGE), "rb") as f:
         resp = client.post(
             "/policies/upload",
             files={"file": ("tscheck-verify-sample.png", f, "image/png")},

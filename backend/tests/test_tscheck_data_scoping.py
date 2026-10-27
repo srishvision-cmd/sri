@@ -1,8 +1,24 @@
 """Data scoping criterion: agt1001 sees only own policies; bo2001 (team-mapped to agt1002) sees
 AGT1001+AGT1002 but not AGT1003; agt1003 gets 404 fetching another agent's policy; admin sees all."""
 import httpx
+import pytest
 
 from .conftest import API_URL
+from ._commission_helpers import DB, delete_policy, insert_policy
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _own_policies():
+    """One policy per legacy-mapped test partner (the old demo data no longer exists)."""
+    if DB is None:
+        pytest.skip("Mongo not reachable")
+    pids = []
+    for code in ("tscagt1001", "tscagt1002", "tscagt1003"):
+        u = DB.users.find_one({"username": code}, {"_id": 0})
+        pids.append(insert_policy({"id": u["id"], "full_name": u["full_name"], "agent_code": u["agent_code"], "branch": u["branch"]}, "TATA AIG"))
+    yield
+    for pid in pids:
+        delete_policy(pid)
 
 
 def _login(username, password):
@@ -19,7 +35,7 @@ def test_agent_sees_only_own_policies():
     items = resp.json()
     assert len(items) > 0
     for p in items:
-        assert p["agent_code"] == "AGT1001", p
+        assert p["agent_code"] == "TSC1001", p
     c.close()
 
 
@@ -29,9 +45,9 @@ def test_backoffice_sees_mapped_agents_not_others():
     assert resp.status_code == 200, resp.text
     items = resp.json()
     agent_codes = {p["agent_code"] for p in items}
-    assert "AGT1001" in agent_codes
-    assert "AGT1002" in agent_codes
-    assert "AGT1003" not in agent_codes
+    assert "TSC1001" in agent_codes
+    assert "TSC1002" in agent_codes
+    assert "TSC1003" not in agent_codes
     c.close()
 
 
@@ -56,5 +72,5 @@ def test_admin_sees_all_agents():
     assert resp.status_code == 200, resp.text
     items = resp.json()
     agent_codes = {p["agent_code"] for p in items}
-    assert {"AGT1001", "AGT1002", "AGT1003"}.issubset(agent_codes)
+    assert {"TSC1001", "TSC1002", "TSC1003"}.issubset(agent_codes)
     c.close()

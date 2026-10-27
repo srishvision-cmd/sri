@@ -10,7 +10,7 @@ def test_masters_list_new_product_codes():
     assert r.status_code == 200, r.text
     types = r.json()["product_types"]
     assert "Private Car 1+3 (Bundle)" in types["Private Car"], types["Private Car"]
-    assert "Private Car 1+5 (Long Term)" in types["Private Car"], types["Private Car"]
+    assert "Private Car 3+3 (Long Term)" in types["Private Car"], types["Private Car"]  # 1+5 renamed to 3+3
     assert "Two Wheeler 1+5 (Bundle)" in types["Two Wheeler"], types["Two Wheeler"]
     assert "Misc D - Tractor" in types["Misc D"], types["Misc D"]
     assert "Misc D - Others" in types["Misc D"], types["Misc D"]

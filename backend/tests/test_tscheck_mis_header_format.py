@@ -5,13 +5,13 @@ import io
 
 from openpyxl import load_workbook
 
-from .conftest import login
+from .conftest import login, need_asset
 
 REFERENCE_PATH = "/tmp/mis_order.xlsx"
 
 
 def _reference_headers() -> list[str]:
-    wb = load_workbook(REFERENCE_PATH)
+    wb = load_workbook(need_asset(REFERENCE_PATH))
     ws = wb.active
     row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True))
     return [str(c).strip() for c in row if c is not None]
