@@ -68,7 +68,7 @@ def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Opt
     first = 46 * mm
     col = (186 * mm - first) / max(n, 1)
 
-    def brand(x: InsurerQuote):
+    def brand(x: InsurerQuote, style=None):
         data = logos.get(x.insurer)
         parts = []
         if data:
@@ -77,10 +77,11 @@ def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Opt
                 ratio = img.imageWidth / float(img.imageHeight or 1)
                 h = 10 * mm
                 img.drawHeight, img.drawWidth = h, min(h * ratio, col - 4 * mm)
+                img.hAlign = "CENTER"
                 parts.append(img)
             except Exception:
                 pass
-        parts.append(Paragraph(f"<b>{x.insurer}</b>", cell))
+        parts.append(Paragraph(f"<b>{x.insurer}</b>", style or cell))
         return parts
 
     v = q.vehicle
@@ -100,7 +101,7 @@ def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Opt
     def grid(title_row, rows, final_idx=None):
         tb = Table([title_row, *rows], colWidths=[first] + [col] * n, repeatRows=1)
         style = [("BACKGROUND", (0, 0), (-1, 0), BLUE), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTSIZE", (0, 0), (-1, -1), 8),
-                 ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CBD5E1")), ("ALIGN", (1, 1), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
+                 ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#CBD5E1")), ("ALIGN", (1, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
         if final_idx is not None:
             style += [("BACKGROUND", (0, final_idx), (-1, final_idx), colors.HexColor("#FEF3C7")), ("FONTNAME", (0, final_idx), (-1, final_idx), "Helvetica-Bold"),
                       ("FONTSIZE", (0, final_idx), (-1, final_idx), 10)]
@@ -109,7 +110,7 @@ def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Opt
 
     hdr = [Paragraph("<b>Particulars</b>", head)] + [brand(x) if n > 1 else Paragraph(f"<b>{x.insurer}</b>", head) for x in quotes]
     if n > 1:
-        hdr = [Paragraph("<b>Particulars</b>", head)] + [brand(x) for x in quotes]
+        hdr = [Paragraph("<b>Particulars</b>", head)] + [brand(x, head) for x in quotes]
 
     def val(x: InsurerQuote, key: str) -> str:
         if x.status in STATUS_TEXT:  # declined / restricted / ineligible / incomplete never show a premium to the customer
