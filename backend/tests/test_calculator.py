@@ -1,0 +1,138 @@
+"""Motor Insurance Calculator: calculation, RTO declines, insurer restriction, ranking, permissions, PDF, conversion."""
+import os
+import uuid
+from datetime import date
+
+import httpx
+import pytest
+
+from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, compute, rank
+from models.calculator import CalcSettings, InsurerInputs, VehicleDetails
+
+API = os.environ.get("CALC_API", "http://localhost:8001/api")
+
+
+def _ctx(**extra):
+    rows = lambda kind, data: [{"id": f"{kind}-{i}", "kind": kind, "data": d, "version": 1} for i, d in enumerate(data)]  # noqa: E731
+    m = {"od_rates": rows("od", OD_DEFAULTS), "tp_rates": rows("tp", TP_DEFAULTS), "addon_rates": [], "addon_bundles": [], "rto_declines": [], "eligibility": [], "od_discounts": []}
+    m.update(extra.pop("masters", {}))
+    return {"settings": CalcSettings(), "settings_version": 1, "masters": m, "insurer_cfg": extra.pop("cfg", {}), "today": date(2026, 10, 27), "can_override": False, **extra}
+
+
+PC = VehicleDetails(product_type="Private Car", customer_name="Ramesh", reg_no="TN09AB1234", cc=1462, idv=950000, manufacture_year=2022, previous_ncb=20)
+
+
+def test_private_car_breakdown_decimal_safe():
+    q = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, addon_premiums={"Nil Depreciation": 2850}, selected_addons=["Nil Depreciation"]), _ctx())
+    b = q.breakdown
+    assert q.status == "ok" and q.applied["zone"] == "A" and q.applied["ncb_percent"] == 25
+    assert b.basic_od == 31189 and b.od_discount == 3119 and b.ncb == 7018 and b.net_od == 21052 and b.tp == 3416
+    assert b.gst_od == round((21052 + 2850) * 0.18) and b.final_premium == b.net_od + b.addons + b.tp + b.pa_owner + b.paid_driver + b.gst
+
+
+def test_private_car_needs_portal_od_discount():
+    q = compute(PC, InsurerInputs(insurer="HDFC ERGO"), _ctx())
+    assert q.status == "incomplete" and any("portal" in r for r in q.reasons)
+
+
+def test_gcv_gst_5_percent_on_tp_only_and_no_paid_driver():
+    v = VehicleDetails(product_type="GCV", customer_name="Raj", reg_no="TN29X1", gvw=7000, idv=800000, manufacture_year=2020)
+    q = compute(v, InsurerInputs(insurer="ICICI Lombard", pa_owner=False), _ctx())
+    assert q.breakdown.tp == 16049 and q.breakdown.paid_driver == 0 and q.breakdown.gst_tp == round(16049 * 0.05)
+
+
+def test_two_wheeler_compulsory_paid_driver_and_corporate_no_pa_owner():
+    v = VehicleDetails(product_type="Two Wheeler", customer_type="Corporate", customer_name="ABC Ltd", reg_no="KA01AA1", cc=125, idv=60000, manufacture_year=2023)
+    q = compute(v, InsurerInputs(insurer="Acko", od_discount_percent=0), _ctx())
+    assert q.breakdown.paid_driver == 50 and q.breakdown.pa_owner == 0 and any("Corporate" in r for r in q.reasons)
+
+
+def test_rto_decline_only_for_that_insurer_and_product():
+    dec = {"masters": {"rto_declines": [{"id": "d1", "data": {"rto_code": "TN09", "insurer": "HDFC ERGO", "product_type": "Private Car", "policy_type": None,
+                                                              "reason": "Loss making", "approval": "approved"}}]}}
+    ctx = _ctx(**dec)
+    a = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), ctx)
+    b = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10), ctx)
+    tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=0), ctx)
+    assert a.status == "declined" and b.status == "ok" and tw.status == "ok"
+    pending = _ctx(masters={"rto_declines": [{"id": "d2", "data": {**dec["masters"]["rto_declines"][0]["data"], "approval": "pending"}}]})
+    assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), pending).status == "ok"
+
+
+def test_restriction_global_and_product_scope():
+    glob = {"HDFC ERGO": {"status": "restricted", "restriction": {"scope": "global", "reason": "Paused", "effective_from": "2026-01-01"}}}
+    pc_only = {"HDFC ERGO": {"status": "restricted", "restriction": {"scope": "product", "product_types": ["Private Car"], "reason": "PC paused", "effective_from": "2026-01-01"}}}
+    tw = VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000)
+    assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx(cfg=glob)).status == "restricted"
+    assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx(cfg=pc_only)).status == "restricted"
+    assert compute(tw, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx(cfg=pc_only)).status == "ok"
+
+
+def test_ranking_ties_and_exclusions():
+    ctx = _ctx()
+    qs = [compute(PC, InsurerInputs(insurer=n, od_discount_percent=d), ctx) for n, d in (("A", 20), ("B", 20), ("C", 10))]
+    qs.append(compute(PC, InsurerInputs(insurer="D"), ctx))  # incomplete — never ranked
+    qs[0].commission, qs[1].commission, qs[2].commission, qs[3].commission = 500, 400, 900, 5000
+    rank(qs)
+    assert [q.lowest_premium for q in qs] == [True, True, False, False]
+    assert [q.highest_commission for q in qs] == [False, False, True, False]
+
+
+def test_bundle_not_double_counted():
+    bundle = {"addon_bundles": [{"id": "b1", "data": {"insurer": "Tata AIG", "product_type": "Private Car", "name": "Pearl", "covers": ["Nil Depreciation", "Consumables"], "flat_amount": 4000}}]}
+    q = compute(PC, InsurerInputs(insurer="Tata AIG", od_discount_percent=10, bundle_id="b1", selected_addons=["Nil Depreciation", "Key Replacement"],
+                                  addon_premiums={"Nil Depreciation": 3000, "Key Replacement": 500}), _ctx(masters=bundle))
+    assert q.breakdown.addons == 4500 and "Nil Depreciation" not in q.breakdown.addon_lines
+
+
+def test_availability_never_inferred_from_premium():
+    q = compute(PC, InsurerInputs(insurer="X", od_discount_percent=10, addon_premiums={"Tyre Cover": 700}, selected_addons=["Tyre Cover"]), _ctx())
+    assert q.availability["Tyre Cover"] == "unknown"
+
+
+# ---------- API (permissions, restriction bypass, PDF, conversion) ----------
+def _login(u, p):
+    c = httpx.Client(base_url=API, timeout=30)
+    r = c.post("/auth/login", json={"username": u, "password": p})
+    if r.status_code != 200:
+        pytest.skip(f"login {u} unavailable")
+    return c
+
+
+BODY = {"vehicle": {"product_type": "Two Wheeler", "customer_name": "Test Rider", "reg_no": "TN09ZZ9999", "cc": 110, "idv": 50000, "manufacture_year": 2023},
+        "insurers": [{"insurer": "Acko", "od_discount_percent": 10}]}
+
+
+def test_api_restriction_permissions_pdf_and_conversion():
+    admin, agent, bo = _login("tscadmin", "TsCheck@123"), _login("tscagt1001", "TsCheck@123"), _login("tscbo2001", "TsCheck@123")
+    try:
+        assert agent.put("/calculator/insurers/Acko", json={"status": "active"}).status_code == 403
+        assert agent.post("/calculator/masters/od_discounts", json={"data": {}, "effective_from": "2026-01-01"}).status_code == 403
+        r = admin.put("/calculator/insurers/Acko", json={"status": "restricted", "restriction": {"scope": "product", "product_types": ["Two Wheeler"], "reason": "QA test", "effective_from": "2026-01-01"}})
+        assert r.status_code == 200
+        blocked = agent.post("/calculator/quotes", json=BODY)
+        assert blocked.status_code == 400 and "restricted" in blocked.json()["detail"]
+        pc = {**BODY, "vehicle": {**BODY["vehicle"], "product_type": "Private Car", "cc": 1200, "idv": 500000}}
+        ok = agent.post("/calculator/quotes", json=pc)
+        assert ok.status_code == 200, ok.text
+        admin.put("/calculator/insurers/Acko", json={"status": "active"})
+        q = agent.post("/calculator/quotes", json=BODY).json()
+        assert q["number"].startswith("Q-") and q["quotes"][0]["status"] == "ok"
+        assert "commission" in q["quotes"][0]
+        assert bo.get(f"/calculator/quotes/{q['id']}").json()["quotes"][0]["commission"] is None
+        pdf = agent.get(f"/calculator/quotes/{q['id']}/pdf")
+        assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF" and b"Srish" not in pdf.content
+        ed = agent.put(f"/calculator/quotes/{q['id']}", json={**BODY, "vehicle": {**BODY["vehicle"], "idv": 55000}}).json()
+        assert ed["revision"] == 2 and len(ed["revisions"]) == 1
+        assert agent.post(f"/calculator/quotes/{q['id']}/quote-request").status_code == 403
+        conv = agent.post(f"/calculator/quotes/{q['id']}/conversion").json()["conversion"]
+        assert conv["status"] in ("not_found", "review", "converted")
+        audit = admin.get("/calculator/audit").json()
+        assert any(a["entity"] == "insurer" and a["action"] == "restricted" for a in audit)
+    finally:
+        admin.put("/calculator/insurers/Acko", json={"status": "active"})
+        from pymongo import MongoClient
+        from dotenv import load_dotenv
+        load_dotenv("/app/backend/.env")
+        MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]].calc_quotes.delete_many({"vehicle.customer_name": "Test Rider"})
+    _ = uuid

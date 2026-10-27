@@ -1,0 +1,323 @@
+"""Motor premium calculation (decimal-safe) + India Motor Tariff / TP rate defaults used to seed the calculator masters."""
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Dict, List, Optional
+
+from lib.insurer_names import same_family
+from models.calculator import ADDON_COVERS, Breakdown, CalcSettings, InsurerInputs, InsurerQuote, VehicleDetails
+
+RESTRICTED_MSG = "This insurance company is currently restricted. Please select another company."
+D = Decimal
+
+
+def _m(v) -> Decimal:
+    return D(str(v or 0)).quantize(D("1"), rounding=ROUND_HALF_UP)
+
+
+def _f(v: Decimal) -> float:
+    return float(v)
+
+
+# ---------- tariff defaults (seeded once into calc_masters; Admin edits them there) ----------
+def _bands(product, zones, cc_bands, age_bands, rates, segment=None):
+    rows = []
+    for z, table in zip(zones, rates):
+        for ai, (a0, a1) in enumerate(age_bands):
+            for ci, (c0, c1) in enumerate(cc_bands):
+                rows.append({"product_type": product, "zone": z, "segment": segment, "min_cc": c0, "max_cc": c1, "min_age": a0, "max_age": a1,
+                             "rate_percent": table[ai][ci] if isinstance(table[ai], list) else table[ai]})
+    return rows
+
+
+AGE3 = [(0, 5), (5, 10), (10, 99)]
+AGE_CV = [(0, 5), (5, 7), (7, 99)]
+OD_DEFAULTS = (
+    _bands("Private Car", ["A", "B"], [(0, 1000), (1000, 1500), (1500, 999999)], AGE3,
+           [[[3.127, 3.283, 3.440], [3.283, 3.447, 3.612], [3.362, 3.529, 3.698]], [[3.039, 3.191, 3.343], [3.191, 3.351, 3.510], [3.267, 3.430, 3.594]]])
+    + _bands("Two Wheeler", ["A", "B"], [(0, 150), (150, 350), (350, 999999)], AGE3,
+             [[[1.708, 1.793, 1.879], [1.793, 1.883, 1.973], [1.836, 1.928, 2.020]], [[1.676, 1.760, 1.844], [1.760, 1.848, 1.936], [1.802, 1.892, 1.982]]])
+    + _bands("GCV", ["A", "B", "C"], [(0, 999999)], [(0, 7), (7, 99)], [[1.751, 1.839], [1.743, 1.830], [1.726, 1.812]], "Public")
+    + _bands("GCV", ["A", "B", "C"], [(0, 999999)], [(0, 7), (7, 99)], [[1.226, 1.287], [1.220, 1.281], [1.208, 1.268]], "Private")
+    + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[3.284, 3.366, 3.448], [3.351, 3.435, 3.519], [3.191, 3.271, 3.351]], "Taxi")
+    + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[3.612, 3.703, 3.793], [3.447, 3.534, 3.519], [3.343, 3.510, 3.686]], "Bus")
+    + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[3.612, 3.703, 3.793], [3.447, 3.534, 3.519], [3.343, 3.510, 3.686]], "School Bus")
+    + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[1.785, 1.830, 1.874], [1.777, 1.821, 1.866], [1.759, 1.803, 1.847]], "3W")
+    + _bands("Misc D", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[1.708, 1.793, 1.836], [1.793, 1.883, 1.928], [1.676, 1.760, 1.844]])
+)
+
+
+def _tp(product, label, premium, electric=False, cc=(0, 999999), gvw=(0, 9999999), seats=(0, 999), per=0, segment=None):
+    return {"product_type": product, "label": label, "segment": segment, "electric": electric, "min_cc": cc[0], "max_cc": cc[1], "min_gvw": gvw[0], "max_gvw": gvw[1],
+            "min_seats": seats[0], "max_seats": seats[1], "premium": premium, "per_passenger": per}
+
+
+TP_DEFAULTS = [
+    _tp("Private Car", "≤1000 CC", 2094, cc=(0, 1000)), _tp("Private Car", "1000–1500 CC", 3416, cc=(1000, 1500)), _tp("Private Car", ">1500 CC", 7897, cc=(1500, 999999)),
+    _tp("Private Car", "EV ≤30 kW", 1780, True, (0, 30)), _tp("Private Car", "EV 30–65 kW", 2904, True, (30, 65)), _tp("Private Car", "EV >65 kW", 6712, True, (65, 999999)),
+    _tp("Two Wheeler", "≤75 CC", 538, cc=(0, 75)), _tp("Two Wheeler", "75–150 CC", 714, cc=(75, 150)), _tp("Two Wheeler", "150–350 CC", 1366, cc=(150, 350)),
+    _tp("Two Wheeler", ">350 CC", 2804, cc=(350, 999999)), _tp("Two Wheeler", "EV ≤3 kW", 457, True, (0, 3)), _tp("Two Wheeler", "EV 3–7 kW", 607, True, (3, 7)),
+    _tp("Two Wheeler", "EV 7–16 kW", 1161, True, (7, 16)), _tp("Two Wheeler", "EV >16 kW", 2383, True, (16, 999999)),
+    _tp("GCV", "GVW ≤7500", 16049, gvw=(0, 7500)), _tp("GCV", "GVW 7500–12000", 27186, gvw=(7500, 12000)), _tp("GCV", "GVW 12000–20000", 35313, gvw=(12000, 20000)),
+    _tp("GCV", "GVW 20000–40000", 43950, gvw=(20000, 40000)), _tp("GCV", "GVW >40000", 44242, gvw=(40000, 9999999)),
+    _tp("GCV", "EV GVW ≤7500", 13642, True, gvw=(0, 7500)), _tp("GCV", "EV GVW 7500–12000", 23108, True, gvw=(7500, 12000)),
+    _tp("GCV", "EV GVW 12000–20000", 30016, True, gvw=(12000, 20000)), _tp("GCV", "EV GVW 20000–40000", 37357, True, gvw=(20000, 40000)),
+    _tp("GCV", "EV GVW >40000", 37606, True, gvw=(40000, 9999999)),
+    _tp("PCV", "Taxi ≤1000 CC", 6040, cc=(0, 1000), per=1162, segment="Taxi"), _tp("PCV", "Taxi 1000–1500 CC", 7940, cc=(1000, 1500), per=978, segment="Taxi"),
+    _tp("PCV", "Taxi >1500 CC", 10523, cc=(1500, 999999), per=1117, segment="Taxi"),
+    _tp("PCV", "3W ≤6 passengers", 2539, seats=(0, 6), per=1214, segment="3W"), _tp("PCV", "3W 7–17 passengers", 6763, seats=(7, 17), per=1349, segment="3W"),
+    _tp("PCV", "School bus", 12192, per=745, segment="School Bus"), _tp("PCV", "Bus (other than school)", 14343, per=877, segment="Bus"),
+    _tp("Misc D", "Misc / special type", 7267),
+]
+
+
+# ---------- matching helpers ----------
+def _within(v: Optional[float], lo: float, hi: float) -> bool:
+    """lo < v <= hi ("not exceeding hi"); an unknown value only matches an open band."""
+    if v is None:
+        return lo <= 0 and hi >= 999999
+    return (lo < v or (lo == 0 and v == 0)) and v <= hi
+
+
+def vehicle_age(v: VehicleDetails, today: date) -> float:
+    return max(today.year - v.manufacture_year, 0) if v.manufacture_year else 0
+
+
+def rto_of(v: VehicleDetails) -> str:
+    raw = (v.rto_code or v.reg_no or "").upper().replace(" ", "").replace("-", "")
+    return raw[:4] if len(raw) >= 4 and raw[2:4].isdigit() else raw[:2]
+
+
+def zone_of(v: VehicleDetails, s: CalcSettings) -> str:
+    if v.zone:
+        return v.zone
+    r = rto_of(v)
+    return "A" if any(r.startswith(z) for z in s.zone_a_rtos) else "B"
+
+
+def segment_of(v: VehicleDetails) -> Optional[str]:
+    return v.gcv_carrier if v.product_type == "GCV" else v.pcv_kind if v.product_type == "PCV" else None
+
+
+def _seg_ok(row: dict, v: VehicleDetails) -> bool:
+    return not row.get("segment") or row["segment"] == segment_of(v)
+
+
+def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float) -> Optional[dict]:
+    for z in ([zone, "B"] if zone == "C" else [zone]):
+        for r in rows:
+            d = r["data"]
+            if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
+                    and d["min_age"] <= age < d["max_age"] and _within(v.gvw, d.get("min_gvw", 0), d.get("max_gvw", 9999999)):
+                return r
+    return None
+
+
+def tp_rate_row(rows: List[dict], v: VehicleDetails) -> Optional[dict]:
+    seats = v.seating or 0
+    for r in rows:
+        d = r["data"]
+        if d["product_type"] == v.product_type and bool(d.get("electric")) == v.electric and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
+                and _within(v.gvw, d["min_gvw"], d["max_gvw"]) and d["min_seats"] <= seats <= d["max_seats"]:
+            return r
+    return None
+
+
+def applicable_ncb(v: VehicleDetails, s: CalcSettings, age: float) -> float:
+    if v.claim_last_year or v.policy_type == "SATP" or age < 1:
+        return 0
+    slabs = sorted(s.ncb_slabs)
+    nxt = [x for x in slabs if x > v.previous_ncb]
+    return nxt[0] if nxt else slabs[-1]
+
+
+def restriction_hit(cfg: Optional[dict], product: str, today: str) -> Optional[str]:
+    """Restricted insurer (globally or for this product) from its effective date → reason; None = may be quoted."""
+    if not cfg or cfg.get("status") != "restricted" or not cfg.get("restriction"):
+        return None
+    r = cfg["restriction"]
+    if r.get("effective_from") and r["effective_from"] > today:
+        return None
+    if r.get("scope") == "product" and product not in (r.get("product_types") or []):
+        return None
+    return f"{RESTRICTED_MSG} Reason: {r.get('reason')}"
+
+
+def decline_hit(rows: List[dict], v: VehicleDetails, insurer: str) -> Optional[dict]:
+    rto = rto_of(v)
+    for r in rows:
+        d = r["data"]
+        code = d["rto_code"].upper().replace("-", "").replace(" ", "")
+        if d.get("approval") == "approved" and rto and (rto == code or rto.startswith(code)) and d["product_type"] == v.product_type \
+                and (not d.get("policy_type") or d["policy_type"] == v.policy_type) and same_family(d["insurer"], insurer):
+            return r
+    return None
+
+
+def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
+    """ctx: settings (CalcSettings), settings_version, masters {kind: [rows effective today]}, insurer_cfg {name: doc}, today (date),
+    can_override (bool)."""
+    s: CalcSettings = ctx["settings"]
+    m: Dict[str, List[dict]] = ctx["masters"]
+    today: date = ctx["today"]
+    q = InsurerQuote(insurer=inp.insurer, inputs=inp)
+    reasons: List[str] = []
+    age = vehicle_age(v, today)
+    zone = zone_of(v, s)
+    applied: dict = {"settings_version": ctx.get("settings_version"), "zone": zone, "vehicle_age": age}
+
+    # availability: stored per insurer quote, else the add-on master; never inferred from a premium
+    ins_addons = [r for r in m.get("addon_rates", []) if same_family(r["data"]["insurer"], inp.insurer) and r["data"]["product_type"] == v.product_type]
+    for cover in ADDON_COVERS:
+        master = next((r["data"]["availability"] for r in ins_addons if r["data"]["cover"] == cover), None)
+        q.availability[cover] = inp.addon_availability.get(cover) or master or "unknown"
+
+    hit = restriction_hit(ctx["insurer_cfg"].get(inp.insurer), v.product_type, today.isoformat())
+    if hit:
+        q.status, q.reasons, q.applied = "restricted", [hit], applied
+        return q
+    dec = decline_hit(m.get("rto_declines", []), v, inp.insurer)
+    if dec:
+        if inp.override_decline and ctx.get("can_override") and (inp.override_reason or "").strip():
+            reasons.append(f"DECLINED RTO overridden by authorised user: {inp.override_reason}")
+            applied["decline_overridden"] = dec["id"]
+        else:
+            q.status, q.reasons, q.applied = "declined", [f"DECLINED — RTO {dec['data']['rto_code']} for {v.product_type}: {dec['data']['reason']}"], {**applied, "decline": dec["id"]}
+            return q
+    elig: List[str] = []
+    for r in m.get("eligibility", []):
+        d = r["data"]
+        if d["product_type"] != v.product_type or (d.get("insurer") and not same_family(d["insurer"], inp.insurer)):
+            continue
+        if d.get("max_age") is not None and age > d["max_age"]:
+            elig.append(f"Vehicle age {age:g} yrs above the {d['max_age']:g} yrs limit")
+        if d.get("max_cc") is not None and (v.cc or 0) > d["max_cc"] or d.get("min_cc") is not None and (v.cc or 0) < d["min_cc"]:
+            elig.append("CC / kW outside the insurer's accepted range")
+        if d.get("max_gvw") is not None and (v.gvw or 0) > d["max_gvw"]:
+            elig.append(f"GVW above {d['max_gvw']:g} kg")
+    if elig:
+        q.status, q.reasons, q.applied = "ineligible", elig, applied
+        return q
+
+    b = Breakdown()
+    incomplete: List[str] = []
+    has_od = v.policy_type != "SATP"
+    has_tp = v.policy_type != "SAOD"
+    idv = D(str(v.idv or 0))
+    if v.cc is None and (v.product_type in ("Private Car", "Two Wheeler") or (v.product_type == "PCV" and v.pcv_kind == "Taxi")):
+        incomplete.append("Enter CC / kW")
+    if v.product_type == "GCV" and v.gvw is None:
+        incomplete.append("Enter GVW")
+    if has_od:
+        if not v.idv:
+            incomplete.append("Enter IDV")
+        row = od_rate_row(m.get("od_rates", []), v, zone, age)
+        if inp.basic_od_override is not None:
+            basic = _m(inp.basic_od_override)
+            applied["basic_od"] = "insurer portal"
+        elif row:
+            basic = _m(idv * D(str(row["data"]["rate_percent"])) / 100)
+            applied["od_rate"] = {"id": row["id"], "rate_percent": row["data"]["rate_percent"], "version": row.get("version")}
+        else:
+            basic = D(0)
+            incomplete.append("No OD rate in the OD tariff master for this vehicle")
+        disc_pct = inp.od_discount_percent
+        if disc_pct is None and v.product_type == "Private Car":
+            incomplete.append("Private Car OD discount must be entered from the insurer's portal / quotation")
+        if disc_pct is None:
+            drow = next((r for r in m.get("od_discounts", []) if same_family(r["data"]["insurer"], inp.insurer) and r["data"]["product_type"] == v.product_type), None)
+            if drow and v.product_type != "Private Car":
+                disc_pct = drow["data"]["discount_percent"]
+                applied["od_discount"] = {"id": drow["id"], "percent": disc_pct, "source": drow["data"]["source"]}
+        else:
+            applied["od_discount"] = {"percent": disc_pct, "source": "insurer portal / quotation"}
+        b.basic_od = _f(basic)
+        disc = _m(basic * D(str(disc_pct or 0)) / 100)
+        ncb_pct = applicable_ncb(v, s, age)
+        ncb = _m((basic - disc) * D(str(ncb_pct)) / 100)
+        applied["ncb_percent"] = ncb_pct
+        b.od_discount, b.ncb, b.net_od = _f(disc), _f(ncb), _f(basic - disc - ncb)
+
+        # add-ons: bundle first (its covers never charged again), then the remaining selected covers
+        covered: set = set()
+        if inp.bundle_id:
+            br = next((r for r in m.get("addon_bundles", []) if r["id"] == inp.bundle_id and same_family(r["data"]["insurer"], inp.insurer)), None)
+            if not br:
+                incomplete.append("Selected add-on bundle is not configured for this insurer")
+            else:
+                bd = br["data"]
+                amt = _m(inp.addon_premiums.get(bd["name"]) if bd["name"] in inp.addon_premiums else (idv * D(str(bd["rate_percent_idv"])) / 100 if bd.get("rate_percent_idv") is not None else bd.get("flat_amount") or 0))
+                b.addon_lines[f"Bundle: {bd['name']}"] = _f(amt)
+                covered = set(bd["covers"])
+                for c in covered:
+                    if q.availability.get(c) == "unknown":
+                        q.availability[c] = "available"
+                applied["bundle"] = {"id": br["id"], "name": bd["name"], "covers": bd["covers"]}
+        for cover in inp.selected_addons:
+            if cover in covered:
+                continue
+            if q.availability.get(cover) == "not_available":
+                reasons.append(f"{cover} is not available with {inp.insurer} — not charged")
+                continue
+            if cover in inp.addon_premiums:
+                b.addon_lines[cover] = _f(_m(inp.addon_premiums[cover]))
+                continue
+            mr = next((r for r in ins_addons if r["data"]["cover"] == cover), None)
+            if mr and (mr["data"].get("rate_percent_idv") is not None or mr["data"].get("flat_amount") is not None):
+                d = mr["data"]
+                b.addon_lines[cover] = _f(_m(idv * D(str(d["rate_percent_idv"])) / 100 if d.get("rate_percent_idv") is not None else d["flat_amount"]))
+                applied.setdefault("addon_rates", {})[cover] = mr["id"]
+            else:
+                incomplete.append(f"Enter the {cover} premium from the insurer portal")
+        b.addons = float(sum(D(str(x)) for x in b.addon_lines.values()))
+
+    if has_tp:
+        tr = tp_rate_row(m.get("tp_rates", []), v)
+        if not tr:
+            incomplete.append("No TP rate in the TP / statutory master for this vehicle")
+        else:
+            d = tr["data"]
+            tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(v.seating or 0)
+            b.tp = _f(_m(tp))
+            applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "version": tr.get("version")}
+        if inp.tppd_restricted:
+            b.tppd_discount = _f(_m(s.tppd_restricted_discount.get(v.product_type, 0)))
+        if inp.pa_owner and v.customer_type == "Corporate":
+            reasons.append("PA to Owner Cover is not allowed for Corporate customers — not charged")
+        elif inp.pa_owner:
+            b.pa_owner = _f(_m(s.pa_owner_premium.get(v.product_type, 0)))
+        if inp.unnamed_pa:
+            seats = v.seating or (2 if v.product_type == "Two Wheeler" else 5)
+            b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * D(str(s.unnamed_pa_rate_per_10000.get(v.product_type, 0))) * seats))
+        if v.product_type == "Two Wheeler":
+            b.paid_driver = _f(_m(s.tw_pa_paid_driver))  # compulsory ₹50 PA to paid driver — Two Wheelers only
+        elif v.product_type != "GCV" and inp.ll_paid_driver:
+            b.paid_driver = _f(_m(s.ll_paid_driver))
+
+    od_side = D(str(b.net_od)) + D(str(b.addons))
+    basic_tp = D(str(b.tp)) - D(str(b.tppd_discount))
+    extras = D(str(b.pa_owner)) + D(str(b.unnamed_pa)) + D(str(b.paid_driver))
+    gst_od = _m(od_side * D(str(s.gst_od_percent)) / 100)
+    tp_pct = s.gst_tp_gcv_percent if v.product_type == "GCV" else s.gst_tp_other_percent
+    gst_tp = _m(basic_tp * D(str(tp_pct)) / 100 + extras * D(str(s.gst_tp_other_percent)) / 100)
+    b.gst_od, b.gst_tp, b.gst = _f(gst_od), _f(gst_tp), _f(gst_od + gst_tp)
+    b.final_premium = _f(od_side + basic_tp + extras + gst_od + gst_tp)
+    q.breakdown, q.applied = b, applied
+    q.reasons = incomplete + reasons
+    q.status = "incomplete" if incomplete else "ok"
+    return q
+
+
+def rank(quotes: List[InsurerQuote]) -> None:
+    """Lowest verified final premium and highest expected commission among eligible (ok) quotes — ties all flagged."""
+    ok = [q for q in quotes if q.status == "ok" and q.breakdown.final_premium > 0]
+    for q in quotes:
+        q.lowest_premium = q.highest_commission = False
+    if ok:
+        lo = min(q.breakdown.final_premium for q in ok)
+        for q in ok:
+            q.lowest_premium = abs(q.breakdown.final_premium - lo) < 0.5
+        comm = [q for q in ok if q.commission is not None and q.commission > 0]
+        if comm:
+            hi = max(q.commission for q in comm)
+            for q in comm:
+                q.highest_commission = abs(q.commission - hi) < 0.5

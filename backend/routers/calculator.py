@@ -1,0 +1,433 @@
+"""Motor Insurance Calculator: masters, insurer restriction, quotations, PDF (streamed only), Policy MIS conversion."""
+import io
+import re
+from datetime import timedelta
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response, StreamingResponse
+
+from lib.auth import current_user, require_roles
+from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, compute, rank
+from lib.calc_pdf import quotation_pdf
+from lib.commission import commissions_for
+from lib.dates import today_iso
+from lib.db import db
+from lib.insurer_names import same_family
+from lib.storage import get_object, put_object
+from models.calculator import (MASTER_KINDS, MASTER_MODELS, AuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcSettings, Conversion, FinaliseIn,
+                               InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision, SettingsDoc)
+from models.common import now_utc
+from models.user import User
+
+router = APIRouter(prefix="/calculator", tags=["calculator"])
+admin_only = require_roles("admin")  # Super Admin + Admin (+ Accounts) map to the existing admin role
+staff = require_roles("admin", "backoffice", "agent")
+COMMISSION_ROLES = {"admin", "agent"}  # back office never sees commission
+SEED_FROM = "2024-01-01"
+
+
+def _today():
+    from datetime import date
+    return date.fromisoformat(today_iso())
+
+
+async def _audit(user: User, entity: str, entity_id: str, action: str, note: Optional[str] = None) -> None:
+    await db.calc_audit.insert_one(AuditEntry(by_name=user.full_name, by_role=user.role, entity=entity, entity_id=entity_id, action=action, note=note).model_dump())
+
+
+async def _ensure_seed() -> None:
+    """First use only: tariff OD / TP defaults into the calculator's own collection (existing data untouched)."""
+    if await db.calc_masters.count_documents({"kind": {"$in": ["od_rates", "tp_rates"]}}, limit=1):
+        return
+    rows = [MasterRow(kind="od_rates", data=d, effective_from=SEED_FROM, updated_by_name="India Motor Tariff (seed)").model_dump() for d in OD_DEFAULTS]
+    rows += [MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="TP rates (seed)").model_dump() for d in TP_DEFAULTS]
+    await db.calc_masters.insert_many(rows)
+
+
+async def _settings() -> SettingsDoc:
+    doc = await db.calc_settings.find_one({}, {"_id": 0}, sort=[("version", -1)])
+    if not doc:
+        s = SettingsDoc(effective_from=SEED_FROM)
+        await db.calc_settings.insert_one(s.model_dump())
+        return s
+    return SettingsDoc(**doc)
+
+
+async def _masters_today() -> dict:
+    t = today_iso()
+    docs = await db.calc_masters.find({"active": True, "effective_from": {"$lte": t}, "$or": [{"effective_to": None}, {"effective_to": {"$gte": t}}]},
+                                      {"_id": 0}).sort("effective_from", -1).to_list(20000)
+    out: dict = {k: [] for k in MASTER_KINDS}
+    for d in docs:
+        out[d["kind"]].append(d)
+    return out
+
+
+async def _insurer_names() -> List[str]:
+    from routers.insurers import _master
+    seen, out = set(), []
+    for i in await _master():
+        if i.active and i.name.lower() not in seen:
+            seen.add(i.name.lower())
+            out.append(i.name)
+    return sorted(out)
+
+
+async def _insurer_cfg() -> dict:
+    return {d["name"]: d for d in await db.calc_insurers.find({}, {"_id": 0}).to_list(500)}
+
+
+async def _ctx(user: User) -> dict:
+    await _ensure_seed()
+    s = await _settings()
+    return {"settings": CalcSettings(**s.model_dump()), "settings_version": s.version, "masters": await _masters_today(), "insurer_cfg": await _insurer_cfg(),
+            "today": _today(), "can_override": user.role == "admin"}
+
+
+PCV_PRODUCT = {"Taxi": "PCV - Taxi", "Bus": "PCV - Bus", "School Bus": "PCV - School Bus", "3W": "PCV - 3W Auto"}
+
+
+def _product_category(v) -> str:
+    if v.product_type in ("Private Car", "Two Wheeler"):
+        return f"{v.product_type} {'Package' if v.policy_type == 'Package' else v.policy_type}"
+    if v.product_type == "PCV":
+        return PCV_PRODUCT[v.pcv_kind]
+    if v.product_type == "GCV":
+        return "GCV"
+    return "Misc D - Tractor" if "tractor" in f"{v.make} {v.model}".lower() else "Misc D - Others"
+
+
+async def _with_commission(vehicle, quotes: List[InsurerQuote], agent_id: Optional[str]) -> None:
+    """Expected agent payable from the EXISTING payable commission grid (read-only: nothing is saved on any policy)."""
+    docs = []
+    for i, q in enumerate(quotes):
+        if q.status != "ok":
+            continue
+        b = q.breakdown
+        tp = b.tp - b.tppd_discount + b.pa_owner + b.unnamed_pa + b.paid_driver
+        docs.append({"id": f"calc-{i}", "agent_id": agent_id, "status": "calc_preview", "created_at": now_utc(), "fields": {
+            "insurer": q.insurer, "product_category": _product_category(vehicle),
+            "cover_type": {"Package": "Package", "SAOD": "Standalone OD", "SATP": "Liability Only"}[vehicle.policy_type],
+            "vehicle_reg_no": vehicle.reg_no, "rto": (vehicle.rto_code or "").upper() or None, "cc": vehicle.cc, "gvw": vehicle.gvw, "seating_capacity": vehicle.seating,
+            "vehicle_age_years": q.applied.get("vehicle_age"), "fuel_type": vehicle.fuel, "make": vehicle.make, "model": vehicle.model,
+            "ncb_percent": q.applied.get("ncb_percent"), "start_date": vehicle.policy_start or today_iso(),
+            "od_premium": b.net_od + b.addons, "tp_premium": tp, "net_premium": b.net_od + b.addons + tp, "gross_premium": b.final_premium}})
+    comm = await commissions_for(docs, lock=False) if docs and agent_id else {}
+    for i, q in enumerate(quotes):
+        c = comm.get(f"calc-{i}")
+        q.commission = round(c.payable, 2) if c and c.payable is not None and not c.declined else None
+        q.commission_rule = c.payable_rule_name if c else None
+
+
+def _strip(quotes: List[InsurerQuote], user: User) -> List[InsurerQuote]:
+    if user.role not in COMMISSION_ROLES:
+        for q in quotes:
+            q.commission, q.commission_rule, q.highest_commission = None, None, False
+    return quotes
+
+
+async def _calc(body: QuoteIn, user: User) -> List[InsurerQuote]:
+    ctx = await _ctx(user)
+    if len({i.insurer.lower() for i in body.insurers}) != len(body.insurers):
+        raise HTTPException(status_code=400, detail="Each insurance company can be added only once per quotation")
+    quotes = [compute(body.vehicle, i, ctx) for i in body.insurers]
+    await _with_commission(body.vehicle, quotes, body.agent_id)
+    rank(quotes)
+    return quotes
+
+
+def _agent_for(body: QuoteIn, user: User) -> Optional[str]:
+    return user.id if user.role == "agent" else body.agent_id
+
+
+# ---------- meta / settings ----------
+@router.get("/meta", response_model=CalcMeta)
+async def meta(user: User = Depends(staff)):
+    await _ensure_seed()
+    cfg = await _insurer_cfg()
+    ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
+    return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin")
+
+
+@router.put("/settings", response_model=SettingsDoc)
+async def save_settings(body: CalcSettings, user: User = Depends(admin_only)):
+    cur = await _settings()
+    s = SettingsDoc(**body.model_dump(), version=cur.version + 1, effective_from=today_iso(), updated_by_name=user.full_name)
+    await db.calc_settings.insert_one(s.model_dump())  # new version; quotes keep the version they were calculated with
+    await _audit(user, "settings", str(s.version), "settings saved", f"version {cur.version} → {s.version}")
+    return s
+
+
+# ---------- masters ----------
+def _validate(kind: str, data: dict) -> dict:
+    try:
+        return MASTER_MODELS[kind](**data).model_dump()
+    except Exception as e:  # pydantic ValidationError → readable 400
+        raise HTTPException(status_code=400, detail=f"Invalid {kind.replace('_', ' ')} row: {e}")
+
+
+@router.get("/masters/{kind}", response_model=List[MasterRow])
+async def list_master(kind: MasterKind, user: User = Depends(staff)):
+    await _ensure_seed()
+    if kind == "rto_declines" and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Not permitted for your role")
+    return [MasterRow(**d) for d in await db.calc_masters.find({"kind": kind}, {"_id": 0}).sort([("active", -1), ("updated_at", -1)]).to_list(5000)]
+
+
+@router.post("/masters/{kind}", response_model=MasterRow)
+async def add_master(kind: MasterKind, body: MasterIn, user: User = Depends(admin_only)):
+    row = MasterRow(kind=kind, data=_validate(kind, body.data), effective_from=body.effective_from, effective_to=body.effective_to, active=body.active,
+                    updated_by_name=user.full_name)
+    await db.calc_masters.insert_one(row.model_dump())
+    await _audit(user, kind, row.id, "added", str(row.data))
+    return row
+
+
+@router.put("/masters/{kind}/{id}", response_model=MasterRow)
+async def edit_master(kind: MasterKind, id: str, body: MasterIn, user: User = Depends(admin_only)):
+    old = await db.calc_masters.find_one({"kind": kind, "id": id}, {"_id": 0})
+    if not old:
+        raise HTTPException(status_code=404, detail="Master row not found")
+    sets = {"data": _validate(kind, body.data), "effective_from": body.effective_from, "effective_to": body.effective_to, "active": body.active,
+            "version": old.get("version", 1) + 1, "updated_by_name": user.full_name, "updated_at": now_utc()}
+    await db.calc_masters.update_one({"id": id}, {"$set": sets})
+    await _audit(user, kind, id, "edited", f"before {old['data']} → after {sets['data']}")
+    return MasterRow(**{**old, **sets})
+
+
+@router.delete("/masters/{kind}/{id}", response_model=MasterRow)
+async def deactivate_master(kind: MasterKind, id: str, user: User = Depends(admin_only)):
+    """Rows are never hard-deleted (saved quotations reference them) — deactivated instead."""
+    res = await db.calc_masters.find_one_and_update({"kind": kind, "id": id}, {"$set": {"active": False, "updated_by_name": user.full_name, "updated_at": now_utc()}},
+                                                    projection={"_id": 0}, return_document=True)
+    if not res:
+        raise HTTPException(status_code=404, detail="Master row not found")
+    await _audit(user, kind, id, "deactivated")
+    return MasterRow(**res)
+
+
+# ---------- insurer enable / restrict + logo ----------
+@router.put("/insurers/{name}", response_model=CalcInsurer)
+async def set_insurer(name: str, body: CalcInsurerIn, user: User = Depends(admin_only)):
+    if name not in await _insurer_names():
+        raise HTTPException(status_code=404, detail="Insurance company not in the Insurer Master")
+    if body.status == "restricted" and not body.restriction:
+        raise HTTPException(status_code=400, detail="Give the restriction scope, reason and effective date")
+    if body.restriction and body.restriction.scope == "product" and not body.restriction.product_types:
+        raise HTTPException(status_code=400, detail="Pick at least one product for a product-wise restriction")
+    sets = {"name": name, "status": body.status, "restriction": body.restriction.model_dump() if body.status == "restricted" and body.restriction else None,
+            "modified_by_name": user.full_name, "modified_at": now_utc()}
+    await db.calc_insurers.update_one({"name": name}, {"$set": sets}, upsert=True)
+    r = body.restriction
+    await _audit(user, "insurer", name, "restricted" if body.status == "restricted" else "enabled",
+                 f"{r.scope}{' ' + ', '.join(r.product_types) if r.product_types else ''} from {r.effective_from}: {r.reason}" if body.status == "restricted" and r else None)
+    return CalcInsurer(**(await db.calc_insurers.find_one({"name": name}, {"_id": 0})))
+
+
+@router.post("/insurers/{name}/logo", response_model=CalcInsurer)
+async def upload_logo(name: str, file: UploadFile = File(...), user: User = Depends(admin_only)):
+    if name not in await _insurer_names():
+        raise HTTPException(status_code=404, detail="Insurance company not in the Insurer Master")
+    data = await file.read()
+    if not (file.content_type or "").startswith(("image/png", "image/jpeg")) or len(data) > 500_000:
+        raise HTTPException(status_code=400, detail="Logo must be a PNG or JPG under 500 KB")
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    res = await put_object(f"calculator/logos/{slug}.{'png' if 'png' in file.content_type else 'jpg'}", data, file.content_type)
+    await db.calc_insurers.update_one({"name": name}, {"$set": {"name": name, "logo_path": res["path"], "has_logo": True, "modified_by_name": user.full_name,
+                                                                 "modified_at": now_utc()}, "$setOnInsert": {"status": "active"}}, upsert=True)
+    await _audit(user, "insurer", name, "logo uploaded")
+    return CalcInsurer(**(await db.calc_insurers.find_one({"name": name}, {"_id": 0})))
+
+
+async def _logo_bytes(name: str) -> Optional[bytes]:
+    d = await db.calc_insurers.find_one({"name": name}, {"_id": 0, "logo_path": 1})
+    if not d or not d.get("logo_path"):
+        return None
+    try:
+        return (await get_object(d["logo_path"]))[0]
+    except Exception:
+        return None  # PDF falls back to the insurer name as text
+
+
+@router.get("/insurers/{name}/logo")
+async def get_logo(name: str, _: User = Depends(staff)):
+    data = await _logo_bytes(name)
+    if not data:
+        raise HTTPException(status_code=404, detail="No logo")
+    return Response(content=data, media_type="image/png" if data[:4] == b"\x89PNG" else "image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+
+@router.get("/audit", response_model=List[AuditEntry])
+async def audit_log(_: User = Depends(admin_only)):
+    return [AuditEntry(**d) for d in await db.calc_audit.find({}, {"_id": 0}).sort("at", -1).to_list(500)]
+
+
+# ---------- quotations ----------
+def _no_restricted(quotes: List[InsurerQuote], allowed: set = frozenset()) -> None:
+    bad = [q for q in quotes if q.status == "restricted" and q.insurer not in allowed]
+    if bad:  # enforced here, not just hidden in the UI
+        raise HTTPException(status_code=400, detail=f"{bad[0].insurer}: {bad[0].reasons[0]}")
+
+
+def _check_override(body: QuoteIn, user: User) -> None:
+    if user.role != "admin" and any(i.override_decline for i in body.insurers):
+        raise HTTPException(status_code=403, detail="Only an authorised admin can override a declined RTO")
+
+
+async def _load(id: str, user: User) -> dict:
+    doc = await db.calc_quotes.find_one({"id": id}, {"_id": 0})
+    if not doc or (user.role == "agent" and user.id not in (doc.get("created_by_id"), doc.get("agent_id"))):
+        raise HTTPException(status_code=404, detail="Quotation not found")
+    return doc
+
+
+def _out(doc: dict, user: User) -> Quotation:
+    q = Quotation(**doc)
+    _strip(q.quotes, user)
+    return q
+
+
+@router.post("/preview", response_model=PreviewOut)
+async def preview(body: QuoteIn, user: User = Depends(staff)):
+    _check_override(body, user)
+    quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": _agent_for(body, user)}), user)
+    first = quotes[0].applied if quotes else {}
+    return PreviewOut(quotes=_strip(quotes, user), zone=first.get("zone", "B"), vehicle_age=first.get("vehicle_age"))
+
+
+@router.post("/quotes", response_model=Quotation)
+async def create_quote(body: QuoteIn, user: User = Depends(staff)):
+    _check_override(body, user)
+    agent_id = _agent_for(body, user)
+    quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
+    _no_restricted(quotes)
+    agent = await db.users.find_one({"id": agent_id}, {"_id": 0, "full_name": 1}) if agent_id else None
+    month = today_iso()[:7].replace("-", "")
+    seq = await db.calc_quotes.count_documents({"number": {"$regex": f"^Q-{month}-"}}) + 1
+    s = await _settings()
+    q = Quotation(number=f"Q-{month}-{seq:04d}", vehicle=body.vehicle, quotes=quotes, agent_id=agent_id, agent_name=(agent or {}).get("full_name"),
+                  created_by_id=user.id, created_by_name=user.full_name, settings_version=s.version)
+    await db.calc_quotes.insert_one(q.model_dump())
+    await _audit(user, "quotation", q.id, "created", f"{q.number} · {len(quotes)} insurer(s)")
+    for x in quotes:
+        if x.applied.get("decline_overridden"):
+            await _audit(user, "quotation", q.id, "decline overridden", f"{x.insurer}: {x.inputs.override_reason}")
+    return _out(q.model_dump(), user)
+
+
+@router.get("/quotes", response_model=List[Quotation])
+async def list_quotes(user: User = Depends(staff)):
+    query = {"$or": [{"created_by_id": user.id}, {"agent_id": user.id}]} if user.role == "agent" else {}
+    docs = await db.calc_quotes.find(query, {"_id": 0, "revisions": 0}).sort("created_at", -1).to_list(500)
+    return [_out(d, user) for d in docs]
+
+
+@router.get("/quotes/{id}", response_model=Quotation)
+async def get_quote(id: str, user: User = Depends(staff)):
+    return _out(await _load(id, user), user)
+
+
+@router.put("/quotes/{id}", response_model=Quotation)
+async def edit_quote(id: str, body: QuoteIn, user: User = Depends(staff)):
+    """Recalculate with today's masters; the previous version is kept in revisions (history never overwritten)."""
+    doc = await _load(id, user)
+    if doc["status"] == "finalised" and user.role == "agent":
+        raise HTTPException(status_code=409, detail="A finalised quotation can be edited only by admin / back office")
+    _check_override(body, user)
+    agent_id = doc.get("agent_id") if user.role == "agent" else (body.agent_id or doc.get("agent_id"))
+    quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
+    _no_restricted(quotes, allowed={q["insurer"] for q in doc["quotes"]})  # newly added restricted insurers are refused
+    s = await _settings()
+    rev = Revision(revision=doc["revision"], by_name=user.full_name, vehicle=doc["vehicle"], quotes=doc["quotes"])
+    sets = {"vehicle": body.vehicle.model_dump(), "quotes": [q.model_dump() for q in quotes], "revision": doc["revision"] + 1, "updated_at": now_utc(),
+            "settings_version": s.version, "status": "draft", "finalised_insurer": None, "verified_by_name": None}
+    await db.calc_quotes.update_one({"id": id}, {"$set": sets, "$push": {"revisions": rev.model_dump()}})
+    await _audit(user, "quotation", id, "edited", f"revision {doc['revision']} → {doc['revision'] + 1}")
+    return _out(await _load(id, user), user)
+
+
+@router.post("/quotes/{id}/finalise", response_model=Quotation)
+async def finalise(id: str, body: FinaliseIn, user: User = Depends(staff)):
+    doc = await _load(id, user)
+    q = next((x for x in doc["quotes"] if x["insurer"] == body.insurer), None)
+    if not q:
+        raise HTTPException(status_code=404, detail="Insurer not in this quotation")
+    cfg = (await _insurer_cfg()).get(body.insurer)
+    from lib.calc_engine import restriction_hit
+    hit = restriction_hit(cfg, doc["vehicle"]["product_type"], today_iso())
+    if hit:
+        raise HTTPException(status_code=400, detail=hit)
+    if q["status"] != "ok":
+        raise HTTPException(status_code=400, detail=f"{body.insurer} quote is {q['status'].upper()} — {'; '.join(q['reasons']) or 'cannot be finalised'}")
+    await db.calc_quotes.update_one({"id": id}, {"$set": {"status": "finalised", "finalised_insurer": body.insurer, "updated_at": now_utc()}})
+    await _audit(user, "quotation", id, "finalised", body.insurer)
+    return _out(await _load(id, user), user)
+
+
+@router.post("/quotes/{id}/verify", response_model=Quotation)
+async def verify(id: str, user: User = Depends(require_roles("admin", "backoffice"))):
+    await _load(id, user)
+    await db.calc_quotes.update_one({"id": id}, {"$set": {"verified_by_name": user.full_name, "updated_at": now_utc()}})
+    await _audit(user, "quotation", id, "verified")
+    return _out(await _load(id, user), user)
+
+
+@router.get("/quotes/{id}/pdf")
+async def quote_pdf(id: str, insurers: Optional[str] = None, user: User = Depends(staff)):
+    """Built on demand from the saved quotation and streamed — never stored (only a download log line)."""
+    q = Quotation(**await _load(id, user))
+    wanted = [n for n in (insurers or "").split("|") if n]
+    quotes = [x for x in q.quotes if not wanted or x.insurer in wanted]
+    if not quotes:
+        raise HTTPException(status_code=400, detail="Select at least one insurer for the PDF")
+    s = await _settings()
+    pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer)
+    await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes],
+                                      "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
+    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{q.number}_r{q.revision}.pdf"'})
+
+
+def _reg_norm(v: Optional[str]) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (v or "").upper())
+
+
+@router.post("/quotes/{id}/conversion", response_model=Quotation)
+async def check_conversion(id: str, user: User = Depends(staff)):
+    """Read-only match against Policy MIS: Converted only for exactly one reliable match; anything ambiguous → review."""
+    doc = await _load(id, user)
+    q = Quotation(**doc)
+    reg = _reg_norm(q.vehicle.reg_no)
+    if len(reg) < 6:
+        raise HTTPException(status_code=400, detail="Enter the vehicle registration number to check conversion")
+    rx = "^" + r"[^A-Za-z0-9]*".join(re.escape(c) for c in reg) + r"[^A-Za-z0-9]*$"
+    pols = await db.policies.find({"fields.vehicle_reg_no": {"$regex": rx, "$options": "i"}, "is_deleted": {"$ne": True}, "status": {"$ne": "duplicate"},
+                                   "created_at": {"$gte": q.created_at - timedelta(days=7)}},
+                                  {"_id": 0, "id": 1, "fields.policy_number": 1, "fields.insurer": 1, "fields.product_category": 1, "fields.start_date": 1}).to_list(50)
+    quoted = [q.finalised_insurer] if q.finalised_insurer else [x.insurer for x in q.quotes]
+    cands = [{"policy_id": p["id"], "policy_number": p["fields"].get("policy_number"), "insurer": p["fields"].get("insurer"),
+              "product": p["fields"].get("product_category"), "start_date": p["fields"].get("start_date"),
+              "insurer_match": any(same_family(p["fields"].get("insurer"), n) for n in quoted),
+              "product_match": (p["fields"].get("product_category") or "").startswith(q.vehicle.product_type.split()[0])} for p in pols]
+    strong = [c for c in cands if c["insurer_match"] and c["product_match"]]
+    conv = Conversion(candidates=cands, checked_at=now_utc())
+    if len(strong) == 1:
+        taken = await db.calc_quotes.find_one({"id": {"$ne": id}, "conversion.status": "converted", "conversion.policy_id": strong[0]["policy_id"]}, {"_id": 0, "number": 1})
+        if taken:
+            conv.status, conv.note = "review", f"Policy already linked to quotation {taken['number']}"
+        else:
+            conv.status, conv.policy_id, conv.policy_number = "converted", strong[0]["policy_id"], strong[0]["policy_number"]
+    elif cands:
+        conv.status, conv.note = "review", "More than one / partial match — check manually"
+    else:
+        conv.status = "not_found"
+    await db.calc_quotes.update_one({"id": id}, {"$set": {"conversion": conv.model_dump()}})
+    await _audit(user, "quotation", id, f"conversion {conv.status}", conv.policy_number or conv.note)
+    return _out(await _load(id, user), user)
+
+
+@router.post("/quotes/{id}/quote-request")
+@router.post("/quotes/{id}/issuance-request")
+async def future_workflow(id: str, user: User = Depends(staff)):
+    await _load(id, user)
+    raise HTTPException(status_code=403, detail="Send Quote Request / Policy Issuance Request is disabled until separately approved — nothing was sent")

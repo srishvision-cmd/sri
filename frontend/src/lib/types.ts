@@ -1779,3 +1779,189 @@ export interface MergeAllResult {
   deleted: number;
   skipped: number;
 }
+
+// ---------- Motor Insurance Calculator (mirrors backend/models/calculator.py) ----------
+export type CalcProduct = "Two Wheeler" | "Private Car" | "PCV" | "GCV" | "Misc D";
+export type CalcPolicyType = "Package" | "SAOD" | "SATP";
+export type Availability = "available" | "not_available" | "unknown";
+export type CalcQuoteStatus = "ok" | "declined" | "incomplete" | "ineligible" | "restricted";
+export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility";
+export interface VehicleDetails {
+  product_type: CalcProduct;
+  policy_type: CalcPolicyType;
+  customer_type: "Individual" | "Corporate";
+  customer_name: string;
+  mobile?: string | null;
+  reg_no?: string | null;
+  rto_code?: string | null;
+  rto_location?: string | null;
+  zone?: "A" | "B" | "C" | null;
+  make?: string | null;
+  model?: string | null;
+  variant?: string | null;
+  fuel?: string | null;
+  electric: boolean;
+  cc?: number | null;
+  seating?: number | null;
+  gvw?: number | null;
+  pcv_kind: "Taxi" | "Bus" | "School Bus" | "3W";
+  gcv_carrier: "Public" | "Private";
+  manufacture_year?: number | null;
+  idv?: number | null;
+  previous_ncb: number;
+  claim_last_year: boolean;
+  engine_no?: string | null;
+  chassis_no?: string | null;
+  existing_tp_insurer?: string | null;
+  existing_tp_expiry?: string | null;
+  policy_start?: string | null;
+}
+export interface InsurerInputs {
+  insurer: string;
+  od_discount_percent?: number | null;
+  basic_od_override?: number | null;
+  addon_premiums: Record<string, number>;
+  addon_availability: Record<string, Availability>;
+  selected_addons: string[];
+  bundle_id?: string | null;
+  pa_owner: boolean;
+  pa_owner_si?: number | null;
+  unnamed_pa: boolean;
+  unnamed_pa_si: number;
+  tppd_restricted: boolean;
+  ll_paid_driver: boolean;
+  override_decline: boolean;
+  override_reason?: string | null;
+}
+export interface Breakdown {
+  basic_od: number; od_discount: number; ncb: number; net_od: number; tp: number; tppd_discount: number; pa_owner: number; unnamed_pa: number;
+  paid_driver: number; addons: number; addon_lines: Record<string, number>; gst_od: number; gst_tp: number; gst: number; final_premium: number;
+}
+export interface InsurerQuote {
+  insurer: string;
+  inputs: InsurerInputs;
+  status: CalcQuoteStatus;
+  reasons: string[];
+  breakdown: Breakdown;
+  availability: Record<string, Availability>;
+  applied: Record<string, unknown>;
+  commission: number | null;
+  commission_rule: string | null;
+  lowest_premium: boolean;
+  highest_commission: boolean;
+}
+export interface QuoteIn {
+  vehicle: VehicleDetails;
+  insurers: InsurerInputs[];
+  agent_id?: string | null;
+}
+export interface CalcRevision {
+  revision: number;
+  at: string;
+  by_name: string;
+  vehicle: Record<string, unknown>;
+  quotes: Record<string, unknown>[];
+}
+export interface CalcConversion {
+  status: "not_checked" | "not_found" | "converted" | "review";
+  policy_id: string | null;
+  policy_number: string | null;
+  candidates: Record<string, unknown>[];
+  checked_at: string | null;
+  note: string | null;
+}
+export interface Quotation {
+  id: string;
+  number: string;
+  status: "draft" | "finalised";
+  vehicle: VehicleDetails;
+  quotes: InsurerQuote[];
+  agent_id: string | null;
+  agent_name: string | null;
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+  revision: number;
+  revisions: CalcRevision[];
+  settings_version: number;
+  conversion: CalcConversion;
+  verified_by_name: string | null;
+  finalised_insurer: string | null;
+}
+export interface PreviewOut {
+  quotes: InsurerQuote[];
+  zone: string;
+  vehicle_age: number | null;
+}
+export interface CalcRestriction {
+  scope: "global" | "product";
+  product_types: CalcProduct[];
+  reason: string;
+  effective_from: string;
+}
+export interface CalcInsurer {
+  name: string;
+  status: "active" | "restricted";
+  restriction: CalcRestriction | null;
+  has_logo: boolean;
+  modified_by_name: string | null;
+  modified_at: string | null;
+}
+export interface CalcInsurerIn {
+  status: "active" | "restricted";
+  restriction?: CalcRestriction | null;
+}
+export interface CalcSettings {
+  gst_od_percent: number;
+  gst_tp_gcv_percent: number;
+  gst_tp_other_percent: number;
+  ncb_slabs: number[];
+  pa_owner_premium: Record<string, number>;
+  pa_owner_si: number;
+  unnamed_pa_rate_per_10000: Record<string, number>;
+  tw_pa_paid_driver: number;
+  ll_paid_driver: number;
+  tppd_restricted_discount: Record<string, number>;
+  tppd_default_limit: string;
+  zone_a_rtos: string[];
+  pdf_footer: string;
+  tax_verified: boolean;
+}
+export interface CalcSettingsDoc extends CalcSettings {
+  version: number;
+  effective_from: string;
+  updated_by_name: string | null;
+  updated_at: string;
+}
+export interface CalcMeta {
+  products: CalcProduct[];
+  addon_covers: string[];
+  insurers: CalcInsurer[];
+  settings: CalcSettingsDoc;
+  can_see_commission: boolean;
+  can_manage_masters: boolean;
+  future_workflows_enabled: boolean;
+}
+export interface MasterIn {
+  data: Record<string, unknown>;
+  effective_from: string;
+  effective_to?: string | null;
+  active: boolean;
+}
+export interface MasterRow extends MasterIn {
+  id: string;
+  kind: MasterKind;
+  version: number;
+  updated_by_name: string | null;
+  updated_at: string;
+}
+export interface CalcAuditEntry {
+  at: string;
+  by_name: string;
+  by_role: string;
+  entity: string;
+  entity_id: string;
+  action: string;
+  note: string | null;
+}

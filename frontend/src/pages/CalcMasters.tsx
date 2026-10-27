@@ -1,0 +1,205 @@
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ban, CheckCircle2, Plus, Upload } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SimpleSelect } from "@/components/SimpleSelect";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
+import { errorMessage } from "@/lib/fields";
+import type { CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+
+type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select"; options?: string[] };
+const P = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
+const COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"];
+const prod: F = { key: "product_type", label: "Product", type: "select", options: P };
+const insF: F = { key: "insurer", label: "Insurer", type: "select" };
+const FIELDS: Record<MasterKind, { title: string; fields: F[] }> = {
+  rto_declines: { title: "RTO Declined / Excluded", fields: [{ key: "rto_code", label: "RTO code", type: "text" }, { key: "location", label: "Location", type: "text" }, insF, prod,
+    { key: "policy_type", label: "Policy type (blank = all)", type: "select", options: ["", "Package", "SAOD", "SATP"] }, { key: "reason", label: "Decline reason", type: "text" },
+    { key: "source", label: "Source", type: "text" }, { key: "approval", label: "Approval", type: "select", options: ["pending", "approved", "rejected"] }] },
+  od_discounts: { title: "OD Discount", fields: [insF, prod, { key: "discount_percent", label: "Discount %", type: "number" }, { key: "source", label: "Source", type: "text" }] },
+  addon_rates: { title: "Add-on Rates", fields: [insF, prod, { key: "cover", label: "Cover", type: "select", options: COVERS }, { key: "availability", label: "Availability", type: "select", options: ["available", "not_available", "unknown"] },
+    { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }, { key: "max_age", label: "Max age", type: "number" }] },
+  addon_bundles: { title: "Add-on Bundles", fields: [insF, prod, { key: "name", label: "Bundle name", type: "text" }, { key: "covers", label: "Included covers (comma)", type: "list" },
+    { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }] },
+  make_models: { title: "Make & Model", fields: [prod, { key: "make", label: "Make", type: "text" }, { key: "model", label: "Model", type: "text" }, { key: "variant", label: "Variant", type: "text" },
+    { key: "cc", label: "CC / kW", type: "number" }, { key: "fuel", label: "Fuel", type: "text" }, { key: "seating", label: "Seats", type: "number" }, { key: "default_idv", label: "Default IDV", type: "number" }] },
+  eligibility: { title: "Vehicle Eligibility", fields: [{ ...insF, options: undefined }, prod, { key: "max_age", label: "Max age (yrs)", type: "number" }, { key: "min_cc", label: "Min CC", type: "number" },
+    { key: "max_cc", label: "Max CC", type: "number" }, { key: "max_gvw", label: "Max GVW", type: "number" }, { key: "note", label: "Note", type: "text" }] },
+  od_rates: { title: "OD Tariff Rates", fields: [prod, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }, { key: "segment", label: "Segment", type: "text" },
+    { key: "min_cc", label: "CC >", type: "number" }, { key: "max_cc", label: "CC ≤", type: "number" }, { key: "min_age", label: "Age ≥", type: "number" }, { key: "max_age", label: "Age <", type: "number" },
+    { key: "rate_percent", label: "Rate % of IDV", type: "number" }] },
+  tp_rates: { title: "TP / Statutory Rates", fields: [prod, { key: "label", label: "Label", type: "text" }, { key: "segment", label: "Segment", type: "text" }, { key: "electric", label: "Electric", type: "bool" },
+    { key: "min_cc", label: "CC/kW >", type: "number" }, { key: "max_cc", label: "CC/kW ≤", type: "number" }, { key: "min_gvw", label: "GVW >", type: "number" }, { key: "max_gvw", label: "GVW ≤", type: "number" },
+    { key: "min_seats", label: "Seats ≥", type: "number" }, { key: "max_seats", label: "Seats ≤", type: "number" }, { key: "premium", label: "TP ₹", type: "number" }, { key: "per_passenger", label: "Per passenger ₹", type: "number" }] },
+};
+const today = () => new Date().toISOString().slice(0, 10);
+const onError = (e: unknown) => toast.error(errorMessage(e));
+
+function MasterTable({ kind, insurers }: { kind: MasterKind; insurers: string[] }) {
+  const qc = useQueryClient();
+  const { title, fields } = FIELDS[kind];
+  const rows = useQuery({ queryKey: ["calc-master", kind], queryFn: () => apiGet<MasterRow[]>(`/calculator/masters/${kind}`) });
+  const [form, setForm] = useState<Record<string, unknown>>({});
+  const [eff, setEff] = useState(today());
+  const [editing, setEditing] = useState<string | null>(null);
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["calc-master", kind] }); setForm({}); setEditing(null); };
+  const clean = () => Object.fromEntries(Object.entries(form).filter(([, v]) => v !== "" && v !== null && v !== undefined));
+  const save = useMutation({
+    mutationFn: () => { const b: MasterIn = { data: clean(), effective_from: eff, active: true }; return editing ? apiPut<MasterRow>(`/calculator/masters/${kind}/${editing}`, b) : apiPost<MasterRow>(`/calculator/masters/${kind}`, b); },
+    onSuccess: () => { refresh(); toast.success(`${title} saved`); }, onError,
+  });
+  const off = useMutation({ mutationFn: (id: string) => apiDelete<MasterRow>(`/calculator/masters/${kind}/${id}`), onSuccess: () => { refresh(); toast.success("Row deactivated"); }, onError });
+  const input = (f: F) => {
+    const val = form[f.key];
+    if (f.type === "bool") return <Checkbox data-testid={`master-${kind}-${f.key}`} checked={!!val} onCheckedChange={(c) => setForm((p) => ({ ...p, [f.key]: !!c }))} />;
+    if (f.type === "select" || f.key === "insurer") {
+      const opts = f.key === "insurer" ? insurers : f.options ?? [];
+      return <SimpleSelect testId={`master-${kind}-${f.key}`} value={String(val ?? "")} onChange={(x) => setForm((p) => ({ ...p, [f.key]: x }))} placeholder={f.label} options={opts.map((o) => ({ value: o, label: o || "All" }))} />;
+    }
+    return <Input data-testid={`master-${kind}-${f.key}`} type={f.type === "number" ? "number" : "text"} className="h-9" value={f.type === "list" ? ((val as string[]) ?? []).join(", ") : String(val ?? "")}
+      onChange={(e) => setForm((p) => ({ ...p, [f.key]: f.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : f.type === "list" ? e.target.value.split(",").map((s) => s.trim()).filter(Boolean) : e.target.value }))} />;
+  };
+  return (
+    <div className="space-y-3">
+      <div className="rounded-lg border border-blue-100 bg-white p-3">
+        <p className="mb-2 text-sm font-semibold text-blue-800">{editing ? "Edit" : "Add"} {title} row</p>
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-6">
+          {fields.map((f) => <label key={f.key} className="space-y-1 text-xs text-slate-600"><span>{f.label}</span>{input(f)}</label>)}
+          <label className="space-y-1 text-xs text-slate-600"><span>Effective from</span><Input data-testid={`master-${kind}-effective`} type="date" className="h-9" value={eff} onChange={(e) => setEff(e.target.value)} /></label>
+        </div>
+        <div className="mt-2 flex gap-2">
+          <Button size="sm" data-testid={`master-${kind}-save`} disabled={save.isPending} onClick={() => save.mutate()}><Plus className="size-4" /> {editing ? "Save changes" : "Add row"}</Button>
+          {editing && <Button size="sm" variant="ghost" onClick={() => { setEditing(null); setForm({}); }}>Cancel</Button>}
+        </div>
+      </div>
+      <div className="max-h-[520px] overflow-auto rounded-lg border border-blue-100 bg-white">
+        <Table>
+          <TableHeader><TableRow>{fields.map((f) => <TableHead key={f.key} className="text-xs">{f.label}</TableHead>)}<TableHead className="text-xs">Effective</TableHead><TableHead className="text-xs">By</TableHead><TableHead /></TableRow></TableHeader>
+          <TableBody data-testid={`master-${kind}-table`}>
+            {(rows.data ?? []).map((r) => (
+              <TableRow key={r.id} className={r.active ? "" : "opacity-40"}>
+                {fields.map((f) => { const v = r.data[f.key]; return <TableCell key={f.key} className="text-xs">{Array.isArray(v) ? v.join(", ") : v === true ? "Yes" : v === false ? "No" : String(v ?? "—")}</TableCell>; })}
+                <TableCell className="text-xs">{r.effective_from}{r.active ? "" : " (inactive)"}</TableCell>
+                <TableCell className="text-xs">{r.updated_by_name} · v{r.version}</TableCell>
+                <TableCell className="whitespace-nowrap text-right">
+                  {r.active && <>
+                    <Button size="sm" variant="ghost" data-testid={`master-${kind}-edit-${r.id}`} onClick={() => { setEditing(r.id); setForm(r.data); setEff(r.effective_from); }}>Edit</Button>
+                    <Button size="sm" variant="ghost" className="text-red-600" data-testid={`master-${kind}-off-${r.id}`} onClick={() => off.mutate(r.id)}>Deactivate</Button>
+                  </>}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+    </div>
+  );
+}
+
+function InsurerRow({ i }: { i: CalcInsurer }) {
+  const qc = useQueryClient();
+  const [scope, setScope] = useState<"global" | "product">(i.restriction?.scope ?? "global");
+  const [prods, setProds] = useState<CalcProduct[]>(i.restriction?.product_types ?? []);
+  const [reason, setReason] = useState(i.restriction?.reason ?? "");
+  const [eff, setEff] = useState(i.restriction?.effective_from ?? today());
+  const slug = i.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const refresh = () => qc.invalidateQueries({ queryKey: ["calc-meta"] });
+  const save = useMutation({
+    mutationFn: (status: "active" | "restricted") => apiPut<CalcInsurer>(`/calculator/insurers/${encodeURIComponent(i.name)}`,
+      { status, restriction: status === "restricted" ? { scope, product_types: scope === "product" ? prods : [], reason, effective_from: eff } : null } satisfies CalcInsurerIn),
+    onSuccess: (r) => { refresh(); toast.success(`${r.name} ${r.status === "active" ? "enabled" : "restricted"}`); }, onError,
+  });
+  const logo = useMutation({
+    mutationFn: (file: File) => { const fd = new FormData(); fd.append("file", file); return apiUpload<CalcInsurer>(`/calculator/insurers/${encodeURIComponent(i.name)}/logo`, fd); },
+    onSuccess: () => { refresh(); toast.success("Logo uploaded"); }, onError,
+  });
+  return (
+    <TableRow data-testid={`calc-insurer-row-${slug}`}>
+      <TableCell className="font-medium">{i.has_logo && <img src={`/api/calculator/insurers/${encodeURIComponent(i.name)}/logo?v=${i.modified_at ?? ""}`} alt="" className="mb-1 h-6 max-w-24 object-contain" />}{i.name}</TableCell>
+      <TableCell data-testid={`calc-insurer-status-${slug}`}>{i.status === "restricted" ? <span className="rounded bg-[#FEE2E2] px-2 py-0.5 text-xs font-semibold text-[#B91C1C]">Restricted</span> : <span className="rounded bg-[#DCFCE7] px-2 py-0.5 text-xs font-semibold text-[#166534]">Active</span>}
+        {i.modified_by_name && <div className="mt-1 text-[10px] text-slate-500">{i.modified_by_name} · {i.modified_at ? new Date(i.modified_at).toLocaleString("en-IN") : ""}</div>}</TableCell>
+      <TableCell>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <SimpleSelect testId={`calc-insurer-scope-${slug}`} value={scope} onChange={(x) => setScope(x as "global" | "product")} placeholder="Scope" className="min-w-28" options={[{ value: "global", label: "All products" }, { value: "product", label: "Selected products" }]} />
+          {scope === "product" && P.map((p) => <label key={p} className="flex items-center gap-1 text-[11px]"><Checkbox data-testid={`calc-insurer-prod-${slug}-${p.toLowerCase().replace(/\s+/g, "-")}`} checked={prods.includes(p as CalcProduct)} onCheckedChange={(c) => setProds((x) => (c ? [...x, p as CalcProduct] : x.filter((y) => y !== p)))} />{p}</label>)}
+          <Input data-testid={`calc-insurer-reason-${slug}`} placeholder="Reason" className="h-8 w-40" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <Input data-testid={`calc-insurer-effective-${slug}`} type="date" className="h-8 w-36" value={eff} onChange={(e) => setEff(e.target.value)} />
+        </div>
+      </TableCell>
+      <TableCell className="whitespace-nowrap text-right">
+        <Button size="sm" variant="outline" className="text-red-700" data-testid={`calc-insurer-restrict-${slug}`} disabled={reason.trim().length < 3 || save.isPending} onClick={() => save.mutate("restricted")}><Ban className="size-3.5" /> Restrict</Button>
+        {i.status === "restricted" && <Button size="sm" variant="outline" className="ml-1 text-green-700" data-testid={`calc-insurer-enable-${slug}`} onClick={() => save.mutate("active")}><CheckCircle2 className="size-3.5" /> Enable</Button>}
+        <label className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs" data-testid={`calc-insurer-logo-${slug}`}><Upload className="size-3.5" /> Logo
+          <input type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => e.target.files?.[0] && logo.mutate(e.target.files[0])} /></label>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function SettingsForm({ meta }: { meta: CalcMeta }) {
+  const qc = useQueryClient();
+  const [s, setS] = useState<CalcSettings>(meta.settings);
+  const save = useMutation({ mutationFn: () => apiPut(`/calculator/settings`, s), onSuccess: () => { qc.invalidateQueries({ queryKey: ["calc-meta"] }); toast.success("Rules saved as a new version"); }, onError });
+  const n = (k: keyof CalcSettings) => <Input data-testid={`settings-${k}`} type="number" className="h-9" value={s[k] as number} onChange={(e) => setS((p) => ({ ...p, [k]: Number(e.target.value) }))} />;
+  const map = (k: "pa_owner_premium" | "unnamed_pa_rate_per_10000" | "tppd_restricted_discount") => (
+    <div className="grid grid-cols-5 gap-1">{P.map((p) => <label key={p} className="text-[10px] text-slate-500">{p}<Input data-testid={`settings-${k}-${p.toLowerCase().replace(/\s+/g, "-")}`} type="number" className="h-8" value={s[k][p] ?? 0} onChange={(e) => setS((x) => ({ ...x, [k]: { ...x[k], [p]: Number(e.target.value) } }))} /></label>)}</div>
+  );
+  return (
+    <div className="space-y-3 rounded-lg border border-blue-100 bg-white p-4 text-xs">
+      <p className="text-slate-500">Version {meta.settings.version} · effective {meta.settings.effective_from}{meta.settings.updated_by_name ? ` · ${meta.settings.updated_by_name}` : ""}. Saving creates a new version; saved quotations keep the version they used.</p>
+      <div className="grid gap-3 md:grid-cols-3">
+        <label>GST % on OD + add-ons {n("gst_od_percent")}</label><label>GST % on TP — GCV only {n("gst_tp_gcv_percent")}</label><label>GST % on TP — other products / PA / LL {n("gst_tp_other_percent")}</label>
+        <label>PA to paid driver (Two Wheeler) ₹ {n("tw_pa_paid_driver")}</label><label>LL to paid driver ₹ (except GCV) {n("ll_paid_driver")}</label><label>PA owner sum insured ₹ {n("pa_owner_si")}</label>
+      </div>
+      <div className="space-y-2"><p className="font-medium">PA to owner premium ₹</p>{map("pa_owner_premium")}<p className="font-medium">Unnamed PA ₹ per ₹10,000 per seat</p>{map("unnamed_pa_rate_per_10000")}<p className="font-medium">TPPD restricted discount ₹</p>{map("tppd_restricted_discount")}</div>
+      <label className="block">Zone A RTO prefixes (comma)<Input data-testid="settings-zone-a" value={s.zone_a_rtos.join(", ")} onChange={(e) => setS((p) => ({ ...p, zone_a_rtos: e.target.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) }))} /></label>
+      <label className="block">PDF footer text<Input data-testid="settings-pdf-footer" value={s.pdf_footer} onChange={(e) => setS((p) => ({ ...p, pdf_footer: e.target.value }))} /></label>
+      <label className="flex items-center gap-2"><Checkbox data-testid="settings-tax-verified" checked={s.tax_verified} onCheckedChange={(c) => setS((p) => ({ ...p, tax_verified: !!c }))} /> I have verified the current applicable tax treatment</label>
+      <Button data-testid="settings-save" onClick={() => save.mutate()} disabled={save.isPending}>Save rules (new version)</Button>
+    </div>
+  );
+}
+
+export default function CalcMasters() {
+  const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
+  const audit = useQuery({ queryKey: ["calc-audit"], queryFn: () => apiGet<CalcAuditEntry[]>("/calculator/audit") });
+  const names = (meta.data?.insurers ?? []).map((i) => i.name);
+  return (
+    <div className="space-y-4 animate-rise">
+      <div>
+        <h2 className="font-heading text-2xl font-bold tracking-tight text-blue-900">Calculator Masters</h2>
+        <p className="text-sm text-slate-500">Insurance companies (enable / restrict, logo), rates, eligibility, declined RTOs and tax rules for the Motor Insurance Calculator. Every change is audited; saved quotations never change silently.</p>
+      </div>
+      <Tabs defaultValue="insurers">
+        <TabsList className="flex h-auto flex-wrap justify-start gap-1">
+          <TabsTrigger value="insurers" className="flex-none" data-testid="masters-tab-insurers">Insurance Companies</TabsTrigger>
+          {(Object.keys(FIELDS) as MasterKind[]).map((k) => <TabsTrigger key={k} value={k} className="flex-none" data-testid={`masters-tab-${k}`}>{FIELDS[k].title}</TabsTrigger>)}
+          <TabsTrigger value="settings" className="flex-none" data-testid="masters-tab-settings">GST / PA / TPPD Rules</TabsTrigger>
+          <TabsTrigger value="audit" className="flex-none" data-testid="masters-tab-audit">Audit Log</TabsTrigger>
+        </TabsList>
+        <TabsContent value="insurers">
+          <div className="overflow-hidden rounded-lg border border-blue-100 bg-white">
+            <Table><TableHeader><TableRow><TableHead>Company</TableHead><TableHead>Status</TableHead><TableHead>Restriction (scope · reason · effective date)</TableHead><TableHead /></TableRow></TableHeader>
+              <TableBody>{(meta.data?.insurers ?? []).map((i) => <InsurerRow key={`${i.name}-${i.modified_at}`} i={i} />)}</TableBody></Table>
+          </div>
+        </TabsContent>
+        {(Object.keys(FIELDS) as MasterKind[]).map((k) => <TabsContent key={k} value={k}><MasterTable kind={k} insurers={names} /></TabsContent>)}
+        <TabsContent value="settings">{meta.data && <SettingsForm key={meta.data.settings.version} meta={meta.data} />}</TabsContent>
+        <TabsContent value="audit">
+          <div className="max-h-[560px] overflow-auto rounded-lg border border-blue-100 bg-white">
+            <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Who</TableHead><TableHead>What</TableHead><TableHead>Details</TableHead></TableRow></TableHeader>
+              <TableBody data-testid="calc-audit-table">{(audit.data ?? []).map((a, idx) => (
+                <TableRow key={idx}><TableCell className="text-xs">{new Date(a.at).toLocaleString("en-IN")}</TableCell><TableCell className="text-xs">{a.by_name} ({a.by_role})</TableCell>
+                  <TableCell className="text-xs">{a.entity} · {a.action}</TableCell><TableCell className="max-w-md truncate text-xs" title={a.note ?? ""}>{a.entity_id} {a.note}</TableCell></TableRow>
+              ))}</TableBody></Table>
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}

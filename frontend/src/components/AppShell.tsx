@@ -1,6 +1,6 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { ArrowLeft, BadgePercent, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
+import { ArrowLeft, BadgePercent, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
@@ -18,6 +18,9 @@ const NAV: { to: string; label: string; icon: typeof LayoutDashboard; roles: Rol
   { to: "/policies", label: "Policy MIS", icon: FileStack, roles: ["admin", "agent", "backoffice"], testId: "nav-policies" },
   { to: "/portals", label: "Insurer Portals & OTP", icon: Globe, roles: ["admin", "agent", "backoffice"], testId: "nav-portals" },
   { to: "/outstanding", label: "Partner Outstanding", icon: Wallet, roles: ["admin", "agent", "backoffice"], testId: "nav-outstanding" },
+  { to: "/calculator", label: "New Quotation", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
+  { to: "/calculator/quotes", label: "Quote List", icon: ClipboardList, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-quotes" },
+  { to: "/calculator/masters", label: "Calculator Masters", icon: SlidersHorizontal, roles: ["admin"], testId: "nav-calc-masters" },
   { to: "/recon", label: "Premium Recon", icon: Scale, roles: ["admin"], testId: "nav-recon" },
   { to: "/onspot", label: "On-Spot Bank Check", icon: Landmark, roles: ["admin"], testId: "nav-onspot" },
   { to: "/statements", label: "Commission Statements", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-statements" },
@@ -41,6 +44,9 @@ const TITLES: [RegExp, string][] = [
   [/^\/recon/, "Premium Recon"],
   [/^\/portals/, "Insurer Portals & OTP"],
   [/^\/onspot/, "On-Spot Bank Check"],
+  [/^\/calculator\/quotes/, "Quote List"],
+  [/^\/calculator\/masters/, "Calculator Masters"],
+  [/^\/calculator/, "Motor Insurance Calculator"],
   [/^\/my-rates/, "Commission Rates"],
 ];
 
@@ -80,7 +86,7 @@ export default function AppShell() {
             <NavLink
               key={n.testId}
               to={n.to}
-              end={n.to === "/"}
+              end={n.to === "/" || n.to === "/calculator"}
               data-testid={n.testId}
               className={({ isActive }) =>
                 cn(

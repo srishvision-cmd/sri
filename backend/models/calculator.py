@@ -1,0 +1,325 @@
+"""Motor Insurance Calculator models (collections: calc_masters, calc_settings, calc_insurers, calc_quotes, calc_audit, calc_pdf_log)."""
+import uuid
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from models.common import UtcDatetime, now_utc
+
+CalcProduct = Literal["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"]
+CALC_PRODUCTS = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"]
+CalcPolicyType = Literal["Package", "SAOD", "SATP"]
+Availability = Literal["available", "not_available", "unknown"]
+ADDON_COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"]
+QuoteStatus = Literal["ok", "declined", "incomplete", "ineligible", "restricted"]
+MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility"]
+MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility"]
+
+
+# ---------- master rows (validated per kind; stored in calc_masters with kind + data) ----------
+class OdRateRow(BaseModel):
+    product_type: CalcProduct
+    zone: Literal["A", "B", "C"]
+    segment: Optional[str] = None  # GCV carrier (Public / Private) or PCV kind (Taxi / Bus / 3W); blank = any
+    min_cc: float = 0  # CC (or kW for electric) band, inclusive lower / exclusive upper
+    max_cc: float = 999999
+    min_age: float = 0  # vehicle age in years band
+    max_age: float = 99
+    min_gvw: float = 0
+    max_gvw: float = 9999999
+    rate_percent: float = Field(ge=0, le=100)
+
+
+class TpRateRow(BaseModel):
+    product_type: CalcProduct
+    label: str
+    segment: Optional[str] = None
+    electric: bool = False
+    min_cc: float = 0
+    max_cc: float = 999999
+    min_gvw: float = 0
+    max_gvw: float = 9999999
+    min_seats: int = 0
+    max_seats: int = 999
+    premium: float = Field(ge=0)
+    per_passenger: float = 0
+
+
+class OdDiscountRow(BaseModel):
+    insurer: str
+    product_type: CalcProduct
+    discount_percent: float = Field(ge=0, le=95)
+    source: str = "Insurer supplied"
+
+
+class AddonRateRow(BaseModel):
+    insurer: str
+    product_type: CalcProduct
+    cover: str
+    availability: Availability = "available"
+    rate_percent_idv: Optional[float] = Field(default=None, ge=0, le=100)
+    flat_amount: Optional[float] = Field(default=None, ge=0)
+    max_age: Optional[float] = None
+
+
+class AddonBundleRow(BaseModel):
+    insurer: str
+    product_type: CalcProduct = "Private Car"
+    name: str = Field(min_length=2)
+    covers: List[str] = Field(min_length=1)
+    rate_percent_idv: Optional[float] = Field(default=None, ge=0, le=100)
+    flat_amount: Optional[float] = Field(default=None, ge=0)
+
+
+class RtoDeclineRow(BaseModel):
+    rto_code: str = Field(min_length=2)
+    location: Optional[str] = None
+    insurer: str  # one insurer — a decline never spreads to other companies
+    product_type: CalcProduct
+    policy_type: Optional[CalcPolicyType] = None  # None = all policy types of that product
+    reason: str = Field(min_length=3)
+    source: str = "Insurer circular"
+    approval: Literal["pending", "approved", "rejected"] = "pending"
+
+
+class MakeModelRow(BaseModel):
+    product_type: CalcProduct
+    make: str
+    model: str
+    variant: Optional[str] = None
+    cc: Optional[float] = None
+    fuel: Optional[str] = None
+    seating: Optional[int] = None
+    default_idv: Optional[float] = None
+
+
+class EligibilityRow(BaseModel):
+    insurer: Optional[str] = None  # None = every insurer
+    product_type: CalcProduct
+    max_age: Optional[float] = None
+    min_cc: Optional[float] = None
+    max_cc: Optional[float] = None
+    max_gvw: Optional[float] = None
+    note: Optional[str] = None
+
+
+MASTER_MODELS = {"od_rates": OdRateRow, "tp_rates": TpRateRow, "od_discounts": OdDiscountRow, "addon_rates": AddonRateRow,
+                 "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow}
+
+
+class MasterIn(BaseModel):
+    data: dict
+    effective_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    effective_to: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    active: bool = True
+
+
+class MasterRow(MasterIn):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    kind: MasterKind
+    version: int = 1
+    updated_by_name: Optional[str] = None
+    updated_at: UtcDatetime = Field(default_factory=now_utc)
+
+
+class CalcSettings(BaseModel):
+    """Effective-dated tax / PA / liability rules (every save is a new version; quotes keep the version they used)."""
+    gst_od_percent: float = 18  # on net OD + add-ons
+    gst_tp_gcv_percent: float = 5  # basic TP of GCV only
+    gst_tp_other_percent: float = 18  # TP of every other product + PA / LL
+    ncb_slabs: List[float] = [0, 20, 25, 35, 45, 50]
+    pa_owner_premium: Dict[str, float] = {"Two Wheeler": 375, "Private Car": 375, "PCV": 375, "GCV": 375, "Misc D": 375}
+    pa_owner_si: float = 1500000
+    unnamed_pa_rate_per_10000: Dict[str, float] = {"Two Wheeler": 7, "Private Car": 5, "PCV": 6, "GCV": 6, "Misc D": 6}
+    tw_pa_paid_driver: float = 50  # compulsory, Two Wheelers only
+    ll_paid_driver: float = 50  # every product except GCV
+    tppd_restricted_discount: Dict[str, float] = {"Two Wheeler": 50, "Private Car": 100, "PCV": 150, "GCV": 200, "Misc D": 100}
+    tppd_default_limit: str = "7.5 Lakh"
+    zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",
+                              "MH01", "MH02", "MH03", "MH04", "MH05", "MH12", "MH14", "DL", "KA01", "KA02", "KA03", "KA04", "KA05", "KA41", "KA50", "KA51", "KA53",
+                              "TS07", "TS08", "TS09", "TS10", "TS11", "TS12", "TS13", "WB01", "WB02", "WB03", "WB04", "WB05", "WB06", "WB07", "WB08", "GJ01", "GJ27"]
+    pdf_footer: str = "Premium is indicative, subject to insurer underwriting and final policy terms."
+    tax_verified: bool = False  # admin confirms current tax treatment before production use
+
+
+class SettingsDoc(CalcSettings):
+    version: int = 1
+    effective_from: str
+    updated_by_name: Optional[str] = None
+    updated_at: UtcDatetime = Field(default_factory=now_utc)
+
+
+class Restriction(BaseModel):
+    scope: Literal["global", "product"] = "global"
+    product_types: List[CalcProduct] = []
+    reason: str = Field(min_length=3)
+    effective_from: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class CalcInsurerIn(BaseModel):
+    status: Literal["active", "restricted"] = "active"
+    restriction: Optional[Restriction] = None
+
+
+class CalcInsurer(BaseModel):
+    name: str
+    status: Literal["active", "restricted"] = "active"
+    restriction: Optional[Restriction] = None
+    has_logo: bool = False
+    modified_by_name: Optional[str] = None
+    modified_at: Optional[UtcDatetime] = None
+
+
+# ---------- quotation ----------
+class VehicleDetails(BaseModel):
+    product_type: CalcProduct
+    policy_type: CalcPolicyType = "Package"
+    customer_type: Literal["Individual", "Corporate"] = "Individual"
+    customer_name: str = Field(min_length=2)
+    mobile: Optional[str] = None
+    reg_no: Optional[str] = None
+    rto_code: Optional[str] = None
+    rto_location: Optional[str] = None
+    zone: Optional[Literal["A", "B", "C"]] = None  # derived from the RTO when blank
+    make: Optional[str] = None
+    model: Optional[str] = None
+    variant: Optional[str] = None
+    fuel: Optional[str] = None
+    electric: bool = False
+    cc: Optional[float] = None  # CC, or kW for electric
+    seating: Optional[int] = None
+    gvw: Optional[float] = None
+    pcv_kind: Literal["Taxi", "Bus", "School Bus", "3W"] = "Taxi"
+    gcv_carrier: Literal["Public", "Private"] = "Public"
+    manufacture_year: Optional[int] = None
+    idv: Optional[float] = Field(default=None, ge=0)
+    previous_ncb: float = 0
+    claim_last_year: bool = False
+    engine_no: Optional[str] = None
+    chassis_no: Optional[str] = None
+    existing_tp_insurer: Optional[str] = None
+    existing_tp_expiry: Optional[str] = None
+    policy_start: Optional[str] = None
+
+
+class InsurerInputs(BaseModel):
+    insurer: str
+    od_discount_percent: Optional[float] = Field(default=None, ge=0, le=95)  # Private Car: from the insurer portal / quote
+    basic_od_override: Optional[float] = Field(default=None, ge=0)  # premium from the portal, when it differs from the tariff
+    addon_premiums: Dict[str, float] = {}  # portal-derived add-on premium for THIS insurer quote
+    addon_availability: Dict[str, Availability] = {}  # stored separately — never inferred from a premium
+    selected_addons: List[str] = []
+    bundle_id: Optional[str] = None
+    pa_owner: bool = True
+    pa_owner_si: Optional[float] = None
+    unnamed_pa: bool = False
+    unnamed_pa_si: float = 100000
+    tppd_restricted: bool = False
+    ll_paid_driver: bool = True
+    override_decline: bool = False
+    override_reason: Optional[str] = None
+
+
+class Breakdown(BaseModel):
+    basic_od: float = 0
+    od_discount: float = 0
+    ncb: float = 0
+    net_od: float = 0
+    tp: float = 0
+    tppd_discount: float = 0
+    pa_owner: float = 0
+    unnamed_pa: float = 0
+    paid_driver: float = 0
+    addons: float = 0
+    addon_lines: Dict[str, float] = {}
+    gst_od: float = 0
+    gst_tp: float = 0
+    gst: float = 0
+    final_premium: float = 0
+
+
+class InsurerQuote(BaseModel):
+    insurer: str
+    inputs: InsurerInputs
+    status: QuoteStatus = "ok"
+    reasons: List[str] = []
+    breakdown: Breakdown = Field(default_factory=Breakdown)
+    availability: Dict[str, Availability] = {}
+    applied: dict = {}  # master rows / settings version used (frozen with the quote)
+    commission: Optional[float] = None  # expected agent payable (existing payable grid) — stripped for unauthorised roles
+    commission_rule: Optional[str] = None
+    lowest_premium: bool = False
+    highest_commission: bool = False
+
+
+class QuoteIn(BaseModel):
+    vehicle: VehicleDetails
+    insurers: List[InsurerInputs] = Field(min_length=1, max_length=20)
+    agent_id: Optional[str] = None  # admin / back office quoting for a partner
+
+
+class Revision(BaseModel):
+    revision: int
+    at: UtcDatetime = Field(default_factory=now_utc)
+    by_name: str
+    vehicle: dict
+    quotes: List[dict]
+
+
+class Conversion(BaseModel):
+    status: Literal["not_checked", "not_found", "converted", "review"] = "not_checked"
+    policy_id: Optional[str] = None
+    policy_number: Optional[str] = None
+    candidates: List[dict] = []
+    checked_at: Optional[UtcDatetime] = None
+    note: Optional[str] = None
+
+
+class Quotation(BaseModel):
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    number: str
+    status: Literal["draft", "finalised"] = "draft"
+    vehicle: VehicleDetails
+    quotes: List[InsurerQuote]
+    agent_id: Optional[str] = None
+    agent_name: Optional[str] = None
+    created_by_id: str
+    created_by_name: str
+    created_at: UtcDatetime = Field(default_factory=now_utc)
+    updated_at: UtcDatetime = Field(default_factory=now_utc)
+    revision: int = 1
+    revisions: List[Revision] = []
+    settings_version: int = 1
+    conversion: Conversion = Field(default_factory=Conversion)
+    verified_by_name: Optional[str] = None
+    finalised_insurer: Optional[str] = None
+
+
+class FinaliseIn(BaseModel):
+    insurer: str
+
+
+class PreviewOut(BaseModel):
+    quotes: List[InsurerQuote]
+    zone: str
+    vehicle_age: Optional[float] = None
+
+
+class CalcMeta(BaseModel):
+    products: List[str] = CALC_PRODUCTS
+    addon_covers: List[str] = ADDON_COVERS
+    insurers: List[CalcInsurer]
+    settings: SettingsDoc
+    can_see_commission: bool
+    can_manage_masters: bool
+    future_workflows_enabled: bool = False
+
+
+class AuditEntry(BaseModel):
+    at: UtcDatetime = Field(default_factory=now_utc)
+    by_name: str
+    by_role: str
+    entity: str
+    entity_id: str
+    action: str
+    note: Optional[str] = None

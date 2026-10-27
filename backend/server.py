@@ -30,6 +30,7 @@ from routers import recon as recon_router
 from routers import portals as portals_router
 from routers import insurers as insurers_router
 from routers import onspot as onspot_router
+from routers import calculator as calculator_router
 from routers import rule_tools as rule_tools_router
 from routers import payable_duplicates as payable_duplicates_router
 from routers import product_remap as product_remap_router
@@ -159,6 +160,7 @@ api_router.include_router(recon_router.router)
 api_router.include_router(portals_router.router)
 api_router.include_router(insurers_router.router)
 api_router.include_router(onspot_router.router)
+api_router.include_router(calculator_router.router)
 
 # Include the router in the main app
 app.include_router(api_router)
