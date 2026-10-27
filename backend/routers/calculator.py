@@ -374,7 +374,7 @@ async def verify(id: str, user: User = Depends(require_roles("admin", "backoffic
 
 
 @router.get("/quotes/{id}/pdf")
-async def quote_pdf(id: str, insurers: Optional[str] = None, user: User = Depends(staff)):
+async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = False, user: User = Depends(staff)):
     """Built on demand from the saved quotation and streamed — never stored (only a download log line)."""
     q = Quotation(**await _load(id, user))
     wanted = [n for n in (insurers or "").split("|") if n]
@@ -385,7 +385,7 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, user: User = Depend
     pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer)
     await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes],
                                       "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
-    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{q.number}_r{q.revision}.pdf"'})
+    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{q.number}_r{q.revision}.pdf"'})
 
 
 def _reg_norm(v: Optional[str]) -> str:
