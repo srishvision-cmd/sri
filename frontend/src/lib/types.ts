@@ -2016,3 +2016,14 @@ export interface RefreshResult {
   checked: number;
   converted: number;
 }
+
+export interface CoverageCell {
+  product_type: string;
+  od_rules: number;
+  pa_owner: number | null;
+}
+export interface CoverageRow {
+  insurer: string;
+  cells: CoverageCell[];
+  missing: number;
+}

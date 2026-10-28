@@ -384,6 +384,18 @@ class BulkRateResult(BaseModel):
     errors: List[BulkRateError] = []  # any error → nothing is imported
 
 
+class CoverageCell(BaseModel):
+    product_type: str
+    od_rules: int = 0
+    pa_owner: Optional[float] = None  # premium that would apply today (specific beats All); None = missing
+
+
+class CoverageRow(BaseModel):
+    insurer: str
+    cells: List[CoverageCell]
+    missing: int = 0
+
+
 class AuditEntry(BaseModel):
     at: UtcDatetime = Field(default_factory=now_utc)
     by_name: str

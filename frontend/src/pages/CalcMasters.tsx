@@ -10,7 +10,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
-import type { BulkRateResult, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import type { BulkRateResult, CoverageRow, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 
 type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select"; options?: string[] };
 const P = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
@@ -189,7 +189,7 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
       if (!r.committed) return toast.info(`${r.accepted.length} row(s) valid — review the preview and confirm.`);
       setFile(null);
       ["pa_owner_rates", "od_discounts"].forEach((k) => qc.invalidateQueries({ queryKey: ["calc-master", k] }));
-      ["calc-settings", "calc-meta", "calc-audit"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      ["calc-settings", "calc-meta", "calc-audit", "calc-rate-coverage"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       const parts = Object.entries(r.imported).map(([k, n]) => `${n} ${KIND_LABEL[k] ?? k}`);
       toast.success(parts.length ? `Imported ${parts.join(", ")}` : "No changes — all rates already match");
     },
@@ -240,6 +240,46 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
   );
 }
 
+function RateCoverage() {
+  const q = useQuery({ queryKey: ["calc-rate-coverage"], queryFn: () => apiGet<CoverageRow[]>("/calculator/rate-coverage") });
+  const [onlyGaps, setOnlyGaps] = useState(true);
+  const rows = (q.data ?? []).filter((r) => !onlyGaps || r.missing > 0);
+  const prods = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
+  return (
+    <div className="space-y-2" data-testid="rate-coverage">
+      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+        <p className="mr-auto">Rates in force today for every enabled insurer × product (restricted pairs are skipped). A quote for a red cell shows INCOMPLETE until the rate is added.</p>
+        <label className="flex items-center gap-1.5"><input type="checkbox" data-testid="rate-coverage-gaps-only" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} /> Only insurers with gaps</label>
+        <span data-testid="rate-coverage-summary">{(q.data ?? []).filter((r) => r.missing > 0).length} of {q.data?.length ?? 0} insurers have gaps</span>
+      </div>
+      <div className="overflow-x-auto rounded-md border">
+        <table className="w-full text-xs">
+          <thead className="bg-slate-50"><tr><th className="px-2 py-1.5 text-left">Insurer</th>{prods.map((p) => <th key={p} className="border-l px-2 py-1.5 text-left">{p}<span className="block font-normal text-slate-500">OD Discount · PA to Owner</span></th>)}</tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.insurer} className="border-t" data-testid={`rate-coverage-row-${r.insurer.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+                <td className="px-2 py-1.5 font-medium">{r.insurer}</td>
+                {prods.map((p) => {
+                  const c = r.cells.find((x) => x.product_type === p);
+                  if (!c) return <td key={p} className="border-l px-2 text-slate-400">Restricted</td>;
+                  return (
+                    <td key={p} className="border-l px-2 py-1.5">
+                      <span className={c.od_rules ? "text-emerald-700" : "font-semibold text-red-600"}>{c.od_rules ? `${c.od_rules} rule${c.od_rules > 1 ? "s" : ""}` : "No OD rule"}</span>
+                      <span className="text-slate-400"> · </span>
+                      <span className={c.pa_owner != null ? "text-emerald-700" : "font-semibold text-red-600"}>{c.pa_owner != null ? `₹${c.pa_owner.toLocaleString("en-IN")}` : "No PA"}</span>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={6} className="px-2 py-4 text-center text-slate-500">{q.isLoading ? "Loading…" : "Every enabled insurer has OD Discount and PA to Owner rates."}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function CalcMasters() {
   const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
   const audit = useQuery({ queryKey: ["calc-audit"], queryFn: () => apiGet<CalcAuditEntry[]>("/calculator/audit") });
@@ -256,6 +296,7 @@ export default function CalcMasters() {
           <TabsTrigger value="insurers" className="flex-none" data-testid="masters-tab-insurers">Insurance Companies</TabsTrigger>
           {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsTrigger key={k} value={k} className="flex-none" data-testid={`masters-tab-${k}`}>{FIELDS[k].title}</TabsTrigger>)}
           <TabsTrigger value="settings" className="flex-none" data-testid="masters-tab-settings">GST / PA / TPPD Rules</TabsTrigger>
+          <TabsTrigger value="coverage" className="flex-none" data-testid="masters-tab-coverage">Rate Coverage</TabsTrigger>
           <TabsTrigger value="audit" className="flex-none" data-testid="masters-tab-audit">Audit Log</TabsTrigger>
         </TabsList>
         <p className="mb-2 text-xs text-slate-500" data-testid="masters-declined-note">RTO Declined / Excluded rules are taken from <a className="text-blue-700 underline" href="/commission?tab=declined-rtos">Commission Grid → Declined RTOs</a> (one list for commission and the calculator).</p>
@@ -266,6 +307,7 @@ export default function CalcMasters() {
           </div>
         </TabsContent>
         {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}><MasterTable kind={k} insurers={names} /></TabsContent>)}
+        <TabsContent value="coverage"><RateCoverage /></TabsContent>
         <TabsContent value="settings">{meta.data && <SettingsForm key={meta.data.settings.version} meta={meta.data} />}</TabsContent>
         <TabsContent value="audit">
           <div className="max-h-[560px] overflow-auto rounded-lg border border-blue-100 bg-white">

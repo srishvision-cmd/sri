@@ -274,3 +274,33 @@ def test_api_bulk_rates_preview_commit_and_column_errors():
         from pymongo import MongoClient
         MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]].calc_masters.delete_many({"effective_from": "2099-01-01"})
         admin.close()
+
+
+def test_api_bulk_old_template_and_rate_coverage():
+    import io
+    from openpyxl import Workbook
+    admin = _login("tscadmin", "TsCheck@123")
+    try:
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "PA to Owner"
+        ws.append(["Insurer", "Product Category", "Premium (Rs)", "Effective From", "Effective To"])  # earlier template headers
+        ws.append(["New India", "all", 330, "2099-01-01", None])
+        u = wb.create_sheet("Unnamed PA")
+        u.append(["Insurer", "Product Category", "Rate per Rs 10,000 per Seat"])
+        u.append(["All", "Private Car", 5])
+        o = wb.create_sheet("OD Discount")
+        o.append(["Insurer", "Product Category", "Product Sub Categories", "NCB (any / with / without)", "Discount %", "Rule Name", "Effective From"])
+        o.append(["TATA AIG", "GCV", "All", "with", 30, "Tata GCV NCB", "2099-01-01"])
+        o.append(["TATA AIG", "GCV", "All", "without", 25, None, None])
+        buf = io.BytesIO()
+        wb.save(buf)
+        r = admin.post("/calculator/masters-bulk", files={"file": ("old.xlsx", buf.getvalue())}).json()
+        assert [(e["row"], e["column"]) for e in r["errors"]] == [(3, "Rule Name")]  # only the genuinely missing field
+        assert any(a["note"] == 'insurer "New India" → New India Assurance' for a in r["accepted"])
+        cov = admin.get("/calculator/rate-coverage").json()
+        acko = next(x for x in cov if x["insurer"] == "Acko")
+        assert {c["product_type"] for c in acko["cells"]} <= {"Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"} and acko["missing"] >= 0
+        assert _login("tscagt1001", "TsCheck@123").get("/calculator/rate-coverage").status_code == 403
+    finally:
+        admin.close()

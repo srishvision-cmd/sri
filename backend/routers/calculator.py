@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (CALC_PRODUCTS, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (CALC_PRODUCTS, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -664,6 +664,12 @@ INSTRUCTIONS = [
 ]
 
 
+REQUIRED_COLS = {"PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From"],
+                 "Unnamed PA": ["Product Category", "Rate per Rs 10,000 per Seat"], "OD Discount": OD_REQUIRED}
+HEADER_ALIAS = {"Premium (Rs)": "PA to Owner Premium (Rs)", "Premium": "PA to Owner Premium (Rs)", "NCB (any / with / without)": "NCB",
+                "Rate per 10,000 per Seat": "Rate per Rs 10,000 per Seat"}  # earlier template versions
+
+
 def _cell_date(v) -> Optional[str]:
     from datetime import date, datetime
     if v in (None, ""):
@@ -828,8 +834,8 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
         if sheet not in wb.sheetnames:
             continue
         it = wb[sheet].iter_rows(values_only=True)
-        header = [str(h or "").strip() for h in next(it, [])]
-        missing = [c for c in cols if c not in header]
+        header = [HEADER_ALIAS.get(str(h or "").strip(), str(h or "").strip()) for h in next(it, [])]
+        missing = [c for c in REQUIRED_COLS[sheet] if c not in header]  # optional columns may be absent (older template)
         if missing:
             errors.append(BulkRateError(sheet=sheet, row=1, column=", ".join(missing), error="Missing column(s) — download the latest template"))
             continue
@@ -849,6 +855,8 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
                                           effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
                     accepted.append(BulkRateAccepted(sheet=sheet, row=n, note=note, summary=f"{ins} · {cat or ALL} · ₹{prem:g} · from {frm}{f' to {to}' if to else ''}"))
                 elif sheet == "Unnamed PA":
+                    if not _blank(r.get("Insurer")) and str(r["Insurer"]).strip().lower() != "all":
+                        raise _Cell("Insurer", "Unnamed PA is a global rule — leave Insurer blank or All")
                     cat = _category(r, True)
                     rate = _num(r, "Rate per Rs 10,000 per Seat", True)
                     if rate < 0:
@@ -921,3 +929,23 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
     res.committed = True
     await _audit(user, "bulk_rates", file.filename or "upload", "bulk upload", ", ".join(f"{k}: {v}" for k, v in res.imported.items()) or "no changes")
     return res
+
+
+# ---------- rate coverage (which insurer × product still lacks OD Discount / PA to Owner) ----------
+@router.get("/rate-coverage", response_model=List[CoverageRow])
+async def rate_coverage(_: User = Depends(admin_only)):
+    from lib.calc_engine import restriction_hit
+    m, cfg, t = await _masters_today(), await _insurer_cfg(), today_iso()
+    out: List[CoverageRow] = []
+    for ins in await _insurer_names():
+        cells = []
+        for p in CALC_PRODUCTS:
+            if restriction_hit(cfg.get(ins), p, t):
+                continue
+            od = sum(1 for r in m.get("od_discounts", []) if same_family(r["data"]["insurer"], ins) and r["data"].get("product_type") in (None, "", p))
+            pa = [r for r in m.get("pa_owner_rates", []) if same_family(r["data"]["insurer"], ins) and r["data"].get("product_type") in (None, "", "All", p)]
+            best = max(pa, key=lambda r: (r["data"].get("product_type") not in (None, "", "All"), str(r.get("updated_at") or ""))) if pa else None
+            cells.append(CoverageCell(product_type=p, od_rules=od, pa_owner=best["data"]["premium"] if best else None))
+        if cells:
+            out.append(CoverageRow(insurer=ins, cells=cells, missing=sum((c.od_rules == 0) + (c.pa_owner is None) for c in cells)))
+    return out
