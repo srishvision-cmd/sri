@@ -566,7 +566,7 @@ export default function Calculator() {
                               </div>
                             ) : null}
                             <span data-testid={`calc-od-source-${slug(n)}`} className={cn("block text-[10px]", od?.source?.startsWith("manual") ? "text-[#B45309]" : od ? "text-[#166534]" : "text-[#DC2626]")}>
-                              {bad ? "Enter 0–95 %" : od?.source?.startsWith("manual") ? `Manual ${od.percent}% (insurer-confirmed)` : od ? `Master ${od.percent}%${od.rule ? ` · ${od.rule}` : ""}` : noRule ? "No master rule — enter the insurer %" : ""}
+                              {bad ? "Enter 0–95 %" : od?.source?.startsWith("manual") ? `Manual ${od.percent}% (insurer-confirmed)` : od ? `Master ${od.percent}%${od.rule ? ` · ${od.rule}` : ""}` : noRule ? `No master rule — enter the insurer %${(() => { const m = /\((.+)\)$/.exec(q?.reasons.find((r) => r.startsWith("No OD discount rule")) ?? ""); return m ? ` · ${m[1]}` : ""; })()}` : ""}
                             </span>
                           </td>
                         );

@@ -113,7 +113,7 @@ def _grid_ctx(v, insurer: str, ncb: Optional[float] = None, age: Optional[float]
     doc = {"id": "calc", "created_at": now_utc(), "fields": {
         "insurer": insurer, "product_category": _product_category(v), "rto": (v.rto_code or "").upper() or None, "vehicle_reg_no": v.reg_no,
         "ncb_percent": ncb, "cover_type": {"Package": "Package", "SAOD": "Standalone OD", "SATP": "Liability Only"}[v.policy_type], "gvw": v.gvw, "cc": v.cc,
-        "seating_capacity": v.seating, "vehicle_age_years": age, "fuel_type": v.fuel, "make": v.make, "model": v.model, "start_date": v.policy_start or today_iso()}}
+        "seating_capacity": v.seating, "vehicle_age_years": age, "registration_date": v.registration_date, "mfg_year": v.manufacture_year, "fuel_type": v.fuel, "make": v.make, "model": v.model, "start_date": v.policy_start or today_iso()}}
     return policy_context(doc)
 
 
@@ -138,8 +138,23 @@ async def _ctx(user: User) -> dict:
         best = best_rule(flat, c)
         return best["_row"] if best else None
 
+    def od_miss_of(v, insurer, ncb, age):
+        """Why the closest OD discount rule of this insurer did not apply (fewest failed conditions)."""
+        from lib.commission import explain
+        c = _grid_ctx(v, insurer, ncb, age)
+        rows = [r for r in masters["od_discounts"] if same_family(r["data"]["insurer"], insurer)]
+        if not rows:
+            return f"no OD Discount rule exists for {insurer}"
+        if not any(not r["data"].get("product_type") or r["data"]["product_type"] == v.product_type for r in rows):
+            return f"{insurer} has OD Discount rules, but none for {v.product_type}"
+        tried = sorted(((explain({**r["data"], "valid_from": r.get("effective_from"), "valid_to": r.get("effective_to")}, c, {}), r) for r in rows
+                        if not r["data"].get("product_type") or r["data"]["product_type"] == v.product_type), key=lambda x: len(x[0]))
+        why, r = tried[0]
+        label = r["data"].get("name") or f'{r["data"].get("discount_percent")}% rule'
+        return f'closest rule "{label}" failed: {"; ".join(why) or "dates"}'
+
     return {"settings": CalcSettings(**s.model_dump()), "settings_version": s.version, "masters": masters, "insurer_cfg": await _insurer_cfg(),
-            "today": _today(), "can_override": user.role == "admin", "decline_of": decline_of, "od_rule_of": od_rule_of}
+            "today": _today(), "can_override": user.role == "admin", "decline_of": decline_of, "od_rule_of": od_rule_of, "od_miss_of": od_miss_of}
 
 
 PCV_PRODUCT = {"Taxi": "PCV - Taxi", "Bus": "PCV - Bus", "School Bus": "PCV - School Bus", "3W": "PCV - 3W Auto"}

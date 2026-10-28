@@ -311,7 +311,9 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 disc_pct = rule["data"]["discount_percent"]
                 applied["od_discount"] = {"id": rule["id"], "percent": disc_pct, "rule": rule["data"].get("name"), "version": rule.get("version"), "source": rule["data"].get("source")}
             else:
-                incomplete.append("No OD discount rule matches this vehicle — add one in Calculator Masters → OD Discount or type the insurer's portal discount")
+                miss = ctx["od_miss_of"](v, inp.insurer, ncb_pct, age) if ctx.get("od_miss_of") else None
+                incomplete.append("No OD discount rule matches this vehicle — add one in Calculator Masters → OD Discount or type the insurer's portal discount"
+                                  + (f" ({miss})" if miss else ""))
         b.basic_od = _f(basic)
         disc = _m(basic * D(str(disc_pct or 0)) / 100)
         ncb = _m((basic - disc) * D(str(ncb_pct)) / 100)
