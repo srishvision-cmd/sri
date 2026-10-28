@@ -174,6 +174,7 @@ class CalcSettings(BaseModel):
     tw_pa_paid_driver: float = 50  # compulsory, Two Wheelers only
     ll_paid_driver: float = 50  # every product except GCV
     ll_employee_per_person: float = 50  # GCV legal liability to coolies / cleaners / employees, per person
+    imt23_percent: float = 15  # IMT 23 = this % of the gross Basic OD (before any discount / NCB)
     tppd_restricted_discount: Dict[str, float] = {"Two Wheeler": 50, "Private Car": 100, "PCV": 150, "GCV": 200, "Misc D": 100}
     tppd_default_limit: str = "7.5 Lakh"
     zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",

@@ -1950,6 +1950,7 @@ export interface CalcSettings {
   tw_pa_paid_driver: number;
   ll_paid_driver: number;
   ll_employee_per_person: number;
+  imt23_percent: number;
   tppd_restricted_discount: Record<string, number>;
   tppd_default_limit: string;
   zone_a_rtos: string[];

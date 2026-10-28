@@ -182,6 +182,8 @@ def applicable_ncb(v: VehicleDetails, s: CalcSettings, age: float) -> float:
 def imt23_block(v: VehicleDetails) -> Optional[str]:
     if v.product_type in ("Two Wheeler", "Private Car"):
         return f"not offered for {v.product_type}"
+    if v.product_type == "PCV" and v.pcv_kind == "Taxi":
+        return "not offered for PCV Taxi"
     if v.product_type == "PCV" and (v.seating or 0) <= 7:
         return "PCV up to 7 seats (6+1)"
     return None
@@ -351,19 +353,16 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             na = imt23_block(v)
             if na:
                 reasons.append(f"IMT 23 not applicable — {na}; not charged")
+            elif any(r["data"]["cover"] == "IMT 23" and r["data"].get("availability") == "not_available" for r in ins_addons):
+                reasons.append(f"IMT 23 is not offered by {inp.insurer} — not charged")
             elif "IMT 23" in inp.addon_premiums:
                 b.imt23 = _f(_m(inp.addon_premiums["IMT 23"]))
-                applied["imt23"] = "insurer portal"
+                applied["imt23"] = {"source": "insurer portal", "amount": b.imt23}
+            elif basic > 0:  # IMT 23 wording: 15% of the gross OD premium BEFORE any discount
+                b.imt23 = _f(_m(basic * D(str(s.imt23_percent)) / 100))
+                applied["imt23"] = {"source": "rule", "percent": s.imt23_percent, "on_gross_od": _f(basic)}
             else:
-                mr = next((r for r in ins_addons if r["data"]["cover"] == "IMT 23"), None)
-                if mr and mr["data"].get("availability") == "not_available":
-                    reasons.append(f"IMT 23 is not offered by {inp.insurer} — not charged")
-                elif mr and (mr["data"].get("rate_percent_idv") is not None or mr["data"].get("flat_amount") is not None):
-                    d = mr["data"]
-                    b.imt23 = _f(_m(idv * D(str(d["rate_percent_idv"])) / 100 if d.get("rate_percent_idv") is not None else d["flat_amount"]))
-                    applied["imt23"] = mr["id"]
-                else:
-                    incomplete.append(f"IMT 23 rate is not set for {inp.insurer} ({v.product_type}) — add it in Calculator Masters → Add-on Rates (cover \"IMT 23\") or enter the portal premium")
+                incomplete.append("IMT 23 selected but there is no Basic OD to apply 15% on — enter the Basic OD or turn IMT 23 off")
         b.addons = float(sum(D(str(x)) for x in b.addon_lines.values())) + b.imt23
 
     if has_tp:
@@ -392,7 +391,9 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 applied["pa_owner_rule"] = {"id": pr["id"], "premium": pr["data"]["premium"], "version": pr.get("version")}
             else:
                 incomplete.append(f"PA to Owner premium is not set for {inp.insurer} ({v.product_type} or All) — add it in Calculator Masters → PA to Owner")
-        if inp.unnamed_pa:  # global rule (Calculator settings) — same rate for every insurer
+        if inp.unnamed_pa and v.product_type == "GCV":
+            reasons.append("Unnamed Passenger PA is not applicable to GCV — not charged")
+        elif inp.unnamed_pa:  # global rule (Calculator settings) — same rate for every insurer
             ur = s.unnamed_pa_rate_per_10000.get(v.product_type)
             seats = inp.unnamed_pa_seats or v.seating or (2 if v.product_type == "Two Wheeler" else 5)
             if ur is None:

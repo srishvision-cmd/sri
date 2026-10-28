@@ -347,11 +347,30 @@ def test_acceptance_ncb_rules_and_covers():
     pcv = VehicleDetails(product_type="PCV", product_code="PCV - Taxi", pcv_kind="Taxi", customer_name="Acceptance", manufacture_year=2022, cc=1197, seating=7, idv=600000)
     assert any("IMT 23 not applicable" in r for r in run(pcv, imt23=True).reasons)
     gcv = VehicleDetails(product_type="GCV", product_code="GCV", customer_name="Acceptance", manufacture_year=2022, gvw=7500, idv=900000)
-    g = run(gcv, imt23=True, addon_premiums={"IMT 23": 1200}, ll_employees=2)
-    assert g.breakdown.imt23 == 1200 and g.breakdown.ll_employees == 100 and g.breakdown.paid_driver == 0
+    g = run(gcv, imt23=True, ll_employees=2, unnamed_pa=True)
+    assert g.breakdown.imt23 == round(g.breakdown.basic_od * 0.15) and g.breakdown.ll_employees == 100 and g.breakdown.paid_driver == 0  # 15% of GROSS OD
+    assert g.breakdown.unnamed_pa == 0 and any("not applicable to GCV" in r for r in g.reasons)
     assert g.breakdown.final_premium == g.breakdown.net_od + g.breakdown.addons + g.breakdown.tp - g.breakdown.tppd_discount + g.breakdown.pa_owner \
         + g.breakdown.unnamed_pa + g.breakdown.paid_driver + g.breakdown.ll_employees + g.breakdown.gst
     # Unnamed PA (global rule) at ₹50: ₹1,00,000 SI = ₹500 per seat
     c50 = {**c, "settings": c["settings"].model_copy(update={"unnamed_pa_rate_per_10000": {**c["settings"].unnamed_pa_rate_per_10000, "Private Car": 50}})}
     u = compute(base, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50, pa_owner=False, unnamed_pa=True, unnamed_pa_si=100000, unnamed_pa_seats=1), c50)
     assert u.breakdown.unnamed_pa == 500
+
+
+
+def test_acceptance_optional_covers_never_block_final_premium():
+    c = _tp_ctx()  # no PA / IMT 23 / OD-discount rows configured
+    gcv = VehicleDetails(product_type="GCV", product_code="GCV", customer_name="Acceptance", manufacture_year=2022, gvw=7500, idv=300000, previous_ncb=20)
+    no_disc = compute(gcv, InsurerInputs(insurer="United India Insurance", pa_owner=False, imt23=False, ll_employees=1), c)
+    assert no_disc.status == "incomplete" and no_disc.reasons == ["No OD discount rule matches this vehicle — add one in Calculator Masters → OD Discount or type the insurer's portal discount"]
+    ok = compute(gcv, InsurerInputs(insurer="United India Insurance", od_discount_percent=30, pa_owner=False, imt23=False, ll_employees=1), c)
+    b = ok.breakdown
+    assert ok.status == "ok" and b.final_premium > 0 and ok.applied["od_discount"]["source"].startswith("manual")
+    assert b.final_premium == b.net_od + b.addons + b.tp - b.tppd_discount + b.pa_owner + b.unnamed_pa + b.paid_driver + b.ll_employees + b.gst
+    pa_yes = compute(gcv, InsurerInputs(insurer="United India Insurance", od_discount_percent=30, pa_owner=True), c)
+    assert pa_yes.status == "incomplete" and any("PA to Owner premium is not set" in r for r in pa_yes.reasons)  # selected cover without a rate
+    taxi = VehicleDetails(product_type="PCV", product_code="PCV - Taxi", pcv_kind="Taxi", customer_name="Acceptance", manufacture_year=2022, cc=1197, seating=8, idv=600000)
+    assert any("IMT 23 not applicable" in r for r in compute(taxi, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, pa_owner=False, imt23=True), c).reasons)
+    miss_tp = compute(gcv.model_copy(update={"gvw": None}), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, pa_owner=False), c)
+    assert miss_tp.status == "incomplete" and "Select the GVW band" in miss_tp.reasons

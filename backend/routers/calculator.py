@@ -228,6 +228,10 @@ async def _calc(body: QuoteIn, user: User) -> List[InsurerQuote]:
     if len({i.insurer.lower() for i in body.insurers}) != len(body.insurers):
         raise HTTPException(status_code=400, detail="Each insurance company can be added only once per quotation")
     quotes = [compute(body.vehicle, i, ctx) for i in body.insurers]
+    for q in quotes:  # manual OD discount: saved with this quote only (never written to the masters), with who / when
+        od = q.applied.get("od_discount") or {}
+        if od.get("source", "").startswith("manual"):
+            od.update(entered_by=user.full_name, entered_at=now_utc().isoformat())
     await _with_commission(body.vehicle, quotes, body.agent_id)
     rank(quotes)
     return quotes
