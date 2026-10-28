@@ -199,7 +199,7 @@ export default function Calculator() {
     const qs = (preview.data?.quotes ?? []).filter((q) => sel.includes(q.insurer));
     setPdfBusy(true);
     try {
-      const how = await shareQuoteOnWhatsApp(path, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs));
+      const how = await shareQuoteOnWhatsApp(`${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs));
       if (how === "opened") toast.success("PDF downloaded — attach it in the WhatsApp chat that just opened");
     } catch (e) {
       toast.error(errorMessage(e));

@@ -59,7 +59,7 @@ export default function CalcQuotes() {
                       <Button size="sm" variant="outline" data-testid={`quote-pdf-${q.number}`} onClick={() => apiGetDownload(`/calculator/quotes/${q.id}/pdf`, `${q.number}.pdf`).catch((e) => toast.error(errorMessage(e)))}><FileDown className="size-3.5" /> PDF</Button>
                       <Button size="sm" variant="outline" data-testid={`quote-whatsapp-${q.number}`} title={waNumber(q.vehicle.mobile) ? `Send to ${q.vehicle.mobile}` : "No valid customer mobile — pick the contact in WhatsApp"}
                         className="border-[#16A34A] text-[#15803D] hover:bg-[#F0FDF4]"
-                        onClick={() => shareQuoteOnWhatsApp(`/calculator/quotes/${q.id}/pdf`, q.number, q.vehicle.mobile, quoteMessage(q.number, q.vehicle, q.quotes))
+                        onClick={() => shareQuoteOnWhatsApp(`/calculator/quotes/${q.id}/pdf?sheet=single`, q.number, q.vehicle.mobile, quoteMessage(q.number, q.vehicle, q.quotes))
                           .then((how) => how === "opened" && toast.success("PDF downloaded — attach it in the WhatsApp chat that just opened")).catch((e) => toast.error(errorMessage(e)))}>
                         <MessageCircle className="size-3.5" /> WhatsApp</Button>
                       {q.status === "draft" && okIns.length > 0 && (

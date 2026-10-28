@@ -244,7 +244,9 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
             KeepTogether(_side(terms, _assist(contact, W - 124 * mm), 120 * mm, W - 124 * mm))]
 
 
-def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], footer: str, contact: Optional[dict] = None, gst: Optional[dict] = None) -> bytes:
+def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], footer: str, contact: Optional[dict] = None, gst: Optional[dict] = None,
+                  single: bool = False) -> bytes:
+    """single=True with several insurers → only the one-sheet comparison (used for WhatsApp sharing)."""
     contact = contact or {}
     gst = gst or {"od": 18, "tp": 18}
     buf = io.BytesIO()
@@ -253,7 +255,7 @@ def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Opt
         pages: list = []
         if len(quotes) > 1:
             pages += _comparison_page(q, quotes, logos, contact)
-            for x in quotes:
+            for x in ([] if single else quotes):
                 if x.status not in ("declined", "restricted", "ineligible"):
                     pages += [PageBreak(), *_detail_page(q, x, logos.get(x.insurer), contact, gst)]
         else:

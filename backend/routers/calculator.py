@@ -2,7 +2,7 @@
 import io
 import re
 from datetime import timedelta
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
@@ -483,7 +483,7 @@ async def verify(id: str, user: User = Depends(require_roles("admin", "backoffic
 
 
 @router.get("/quotes/{id}/pdf")
-async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = False, user: User = Depends(staff)):
+async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = False, sheet: Literal["full", "single"] = "full", user: User = Depends(staff)):
     """Built on demand from the saved quotation and streamed — never stored (only a download log line)."""
     q = Quotation(**await _load(id, user))
     wanted = [n for n in (insurers or "").split("|") if n]
@@ -497,8 +497,8 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     who = await db.users.find_one({"id": q.agent_id or q.created_by_id}, {"_id": 0, "full_name": 1, "username": 1, "mobile": 1, "email": 1}) or {}
     contact = {"name": who.get("full_name") or q.agent_name or q.created_by_name, "code": (who.get("username") or "").upper() or None, "mobile": who.get("mobile"), "email": who.get("email")}
     gst = {"od": s.gst_od_percent, "tp": s.gst_tp_gcv_percent if q.vehicle.product_type == "GCV" else s.gst_tp_other_percent}
-    pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer, contact, gst)
-    await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes],
+    pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer, contact, gst, single=sheet == "single")
+    await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes], "sheet": sheet,
                                       "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
     return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{q.number}_r{q.revision}.pdf"'})
 
