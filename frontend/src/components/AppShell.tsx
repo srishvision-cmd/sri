@@ -1,6 +1,6 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { ArrowLeft, BadgePercent, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LogOut, Percent, ReceiptText, Scale, Search, ShieldCheck, UploadCloud, Users, Wallet } from "lucide-react";
+import { ArrowLeft, BadgePercent, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
@@ -12,7 +12,24 @@ import { endSession, startIdleLogout } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/lib/types";
 
-const NAV: { to: string; label: string; icon: typeof LayoutDashboard; roles: Role[]; testId: string }[] = [
+type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; roles: Role[]; testId: string; group: string; noActive?: boolean };
+const GROUPS: { key: string; label: string; icon: typeof LayoutDashboard }[] = [
+  { key: "overview", label: "Overview", icon: LayoutGrid },
+  { key: "policy", label: "Policy Operations", icon: FileText },
+  { key: "quotes", label: "Quotations", icon: CalcIcon },
+  { key: "commission", label: "Commission & Payments", icon: Percent },
+  { key: "admin", label: "Administration", icon: Settings },
+  { key: "reports", label: "Reports & Storage", icon: FolderOpen },
+];
+const NAV_GROUP: Record<string, string> = {
+  "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
+  "nav-calculator": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes",
+  "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-recon": "commission",
+  "nav-onspot": "commission", "nav-statements": "commission", "nav-calc-masters": "admin", "nav-users": "admin", "nav-reports": "reports", "nav-usage": "reports",
+};
+const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-quotes", "nav-calc-analysis", "nav-commission", "nav-agent-rate-card",
+  "nav-my-rates", "nav-outstanding", "nav-recon", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-users", "nav-reports", "nav-usage"];
+const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
   { to: "/upload", label: "Upload & OCR", icon: UploadCloud, roles: ["admin", "agent", "backoffice"], testId: "nav-upload" },
   { to: "/policies", label: "Policy MIS", icon: FileStack, roles: ["admin", "agent", "backoffice"], testId: "nav-policies" },
@@ -30,7 +47,11 @@ const NAV: { to: string; label: string; icon: typeof LayoutDashboard; roles: Rol
   { to: "/my-rates", label: "Partner Rate Card", icon: BadgePercent, roles: ["admin"], testId: "nav-agent-rate-card" },
   { to: "/usage", label: "Storage & OCR Usage", icon: Gauge, roles: ["admin"], testId: "nav-usage" },
   { to: "/users", label: "Users & Access", icon: Users, roles: ["admin"], testId: "nav-users" },
+  // "Reports" = the dashboard's Reports shortcut (commission statements); not highlighted so Commission Statements stays the active entry
+  { to: "/statements", label: "Reports", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-reports", noActive: true },
 ];
+const NAV: NavItem[] = NAV_RAW.map((n) => ({ ...n, group: NAV_GROUP[n.testId] })).sort((a, b) => NAV_ORDER.indexOf(a.testId) - NAV_ORDER.indexOf(b.testId));
+const COLLAPSE_KEY = "gimis-nav-collapsed";
 
 const TITLES: [RegExp, string][] = [
   [/^\/$/, "Dashboard"],
@@ -65,6 +86,24 @@ export default function AppShell() {
     [me],
   );
   const [pwOpen, setPwOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? "[]"); } catch { return []; } });
+  const [menuOpen, setMenuOpen] = useState(false); // mobile
+  useEffect(() => setMenuOpen(false), [location.pathname]);
+  const toggle = (k: string) => setCollapsed((c) => { const n = c.includes(k) ? c.filter((x) => x !== k) : [...c, k]; localStorage.setItem(COLLAPSE_KEY, JSON.stringify(n)); return n; });
+  const groups = GROUPS.map((g) => ({ ...g, items: navItems.filter((n) => n.group === g.key) })).filter((g) => g.items.length);
+  const link = (n: NavItem) => (
+    <NavLink key={n.testId} to={n.to} end={n.to === "/" || n.to === "/calculator"} data-testid={n.testId}
+      className={({ isActive }) => cn("relative flex items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13.5px] transition-colors duration-150",
+        isActive && !n.noActive ? "bg-[#ECFDF3] font-semibold text-[#166534]" : "text-[#334155] hover:bg-[#F0FDF4] hover:text-[#166534]")}>
+      {({ isActive }) => (
+        <>
+          {isActive && !n.noActive && <span className="absolute inset-y-1 left-0 w-1 rounded-r-full bg-[#16A34A]" />}
+          <n.icon className={cn("size-[17px] shrink-0", isActive && !n.noActive ? "text-[#166534]" : "text-[#475569]")} strokeWidth={1.8} />
+          {n.label}
+        </>
+      )}
+    </NavLink>
+  );
 
   if (isError) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
 
@@ -73,52 +112,26 @@ export default function AppShell() {
   return (
     <div className="flex min-h-screen bg-background text-foreground">
       {me && <ChangePasswordDialog open={pwOpen || me.must_change_password} onOpenChange={setPwOpen} forced={me.must_change_password} />}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex">
-        <div className="flex items-center gap-3 px-5 py-5">
-          <div className="grid size-10 place-items-center rounded-xl bg-[#16A34A] shadow-sm">
-            <ShieldCheck className="size-5 text-white" />
-          </div>
-          <div className="leading-tight">
-            <div className="font-heading text-[17px] font-extrabold tracking-tight text-[#0F2747]">GI-MIS</div>
-            <div className="text-xs text-[#64748B]">General Insurance</div>
-          </div>
-        </div>
-        <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2" data-testid="sidebar-nav">
-          {navItems.map((n) => (
-            <NavLink
-              key={n.testId}
-              to={n.to}
-              end={n.to === "/" || n.to === "/calculator"}
-              data-testid={n.testId}
-              className={({ isActive }) =>
-                cn(
-                  "group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-[14px] transition-colors duration-150",
-                  isActive ? "bg-sidebar-accent font-semibold text-[#166534]" : "text-[#0F2747] hover:bg-[#ECFDF3] hover:text-[#166534]",
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-[#16A34A]" />}
-                  <n.icon className={cn("size-[18px] transition-colors duration-150", isActive ? "text-[#166534]" : "text-[#334155]")} />
-                  {n.label}
-                </>
-              )}
-            </NavLink>
-          ))}
-        </nav>
-      </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-16 min-w-0 items-center justify-between gap-2 overflow-x-clip border-b border-border bg-white/90 px-6 backdrop-blur-xl">
-          <div className="flex items-center gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <button type="button" className="rounded p-1.5 text-[#0F2747] md:hidden" onClick={() => setMenuOpen((o) => !o)} aria-label="Menu" data-testid="mobile-menu-button">
+              {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+            </button>
+            <NavLink to="/" className="flex shrink-0 items-center gap-2.5" data-testid="header-logo">
+              <span className="grid size-9 place-items-center rounded-xl bg-[#16A34A] shadow-sm"><ShieldCheck className="size-5 text-white" /></span>
+              <span className="font-heading text-[18px] font-extrabold tracking-tight text-[#0F2747]">GI-MIS</span>
+              <span className="hidden border-l border-[#CBD5E1] pl-2.5 text-[13px] text-[#64748B] lg:inline">General Insurance</span>
+            </NavLink>
+            <span className="ml-4 hidden h-5 w-px bg-[#E2E8F0] lg:inline" />
             {location.pathname !== "/" && (
               <button type="button" onClick={() => navigate(-1)} aria-label="Back" data-testid="header-back-button" className="hidden rounded p-1 text-[#0F2747] transition-colors duration-150 hover:bg-[#F0FDF4] sm:inline-flex">
                 <ArrowLeft className="size-4" />
               </button>
             )}
-            <span className="hidden text-sm text-[#64748B] sm:inline">General Insurance</span>
-            <span className="hidden text-[#64748B] sm:inline">/</span>
+            <span className="hidden text-sm text-[#64748B] xl:inline">General Insurance</span>
+            <span className="hidden text-[#64748B] xl:inline">/</span>
             <h1 data-testid="page-title" className="max-w-24 truncate font-heading text-sm font-semibold text-[#0F2747] sm:max-w-none">{title}</h1>
           </div>
           <form
@@ -139,16 +152,6 @@ export default function AppShell() {
               className="h-10 rounded-lg border-[#E2E8F0] bg-white pl-8 text-[13px]"
             />
           </form>
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto md:hidden" data-testid="mobile-nav">
-            {navItems.map((n) => (
-              <NavLink key={n.testId} to={n.to} end={n.to === "/"} aria-label={n.label} className="shrink-0 rounded p-2 text-muted-foreground hover:text-foreground">
-                <n.icon className="size-4" />
-              </NavLink>
-            ))}
-            <button className="shrink-0 rounded p-2 text-muted-foreground" onClick={() => setPwOpen(true)} aria-label="Change password" data-testid="mobile-change-password-button">
-              <KeyRound className="size-4" />
-            </button>
-          </div>
           {me && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -181,6 +184,25 @@ export default function AppShell() {
             </DropdownMenu>
           )}
         </header>
+        <nav data-testid="top-nav" className={cn("z-10 border-b border-border bg-white", menuOpen ? "block" : "hidden md:block")}>
+          <div className="flex flex-col divide-y divide-[#EEF2F6] overflow-x-auto px-3 md:flex-row md:divide-x md:divide-y-0 md:px-4" data-testid="mobile-nav">
+            {groups.map((g) => {
+              const shut = collapsed.includes(g.key);
+              const active = g.items.some((n) => !n.noActive && (n.to === "/" || n.to === "/calculator" ? location.pathname === n.to : location.pathname.startsWith(n.to)));
+              return (
+                <section key={g.key} data-testid={`nav-group-${g.key}`} className="min-w-0 shrink-0 py-2.5 md:min-w-[190px] md:px-3 md:first:pl-0 lg:flex-1">
+                  <button type="button" onClick={() => toggle(g.key)} data-testid={`nav-group-toggle-${g.key}`} aria-expanded={!shut}
+                    className="mb-1 flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[14.5px] font-semibold text-[#0F2747] transition-colors duration-150 hover:bg-[#F8FAFC]">
+                    <g.icon className={cn("size-5 shrink-0", active ? "text-[#16A34A]" : "text-[#0F2747]")} strokeWidth={1.8} />
+                    <span className="flex-1 whitespace-nowrap">{g.label}</span>
+                    <ChevronDown className={cn("size-4 shrink-0 text-[#64748B] transition-transform duration-200", shut && "-rotate-90")} />
+                  </button>
+                  {!shut && <div className="flex flex-col gap-0.5">{g.items.map(link)}</div>}
+                </section>
+              );
+            })}
+          </div>
+        </nav>
         <main className="min-w-0 flex-1 px-4 py-6 md:px-8">
           {isLoading || !me ? (
             <div className="space-y-4">
