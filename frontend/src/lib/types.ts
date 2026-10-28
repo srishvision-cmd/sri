@@ -2048,3 +2048,15 @@ export interface TpBand {
   per_passenger: number;
   term_years?: number;
 }
+
+export interface RuleTestOut {
+  matched: boolean;
+  failures: string[];
+  discount_percent: number | null;
+  ncb_percent: number;
+  ncb_note: string | null;
+  vehicle_age: number;
+  product_code: string | null;
+  policy_type: string | null;
+  winning_rule: string | null;
+}

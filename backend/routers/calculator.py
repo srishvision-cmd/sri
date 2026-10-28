@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (CALC_PRODUCTS, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -1063,3 +1063,30 @@ async def rate_coverage_excel(user: User = Depends(admin_only)):
     wb.save(out)
     return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="Rate_Coverage_Gaps_{today_iso()}.xlsx"'})
+
+
+@router.post("/masters/od_discounts/{id}/test", response_model=RuleTestOut)
+async def test_od_rule(id: str, body: RuleTestIn, user: User = Depends(admin_only)):
+    """Check one OD Discount rule against a sample vehicle with the same matcher a quote uses (read-only)."""
+    from lib.calc_engine import ncb_check, vehicle_age
+    from lib.commission import explain
+    from datetime import date as _date
+    row = await db.calc_masters.find_one({"id": id, "kind": "od_discounts"}, {"_id": 0})
+    if not row:
+        raise HTTPException(status_code=404, detail="OD Discount rule not found")
+    v = body.vehicle
+    _apply_product(v)
+    ins = body.insurer or row["data"]["insurer"]
+    age = vehicle_age(v, _date.fromisoformat(today_iso()))
+    ncb, note, _ = ncb_check(v, await _settings(), age)
+    c = _grid_ctx(v, ins, ncb, age)
+    fails = [] if row["data"].get("product_type") in (None, "", v.product_type) else [f"Product Category is {v.product_type}, rule needs {row['data']['product_type']}"]
+    if not same_family(row["data"]["insurer"], ins):
+        fails.append(f"Insurer is {ins}, rule needs {row['data']['insurer']}")
+    fails += explain({**row["data"], "valid_from": row.get("effective_from"), "valid_to": row.get("effective_to")}, c, {})
+    if not row.get("active", True):
+        fails.append("Rule is inactive")
+    win = (await _ctx(user))["od_rule_of"](v, ins, ncb, age)
+    return RuleTestOut(matched=not fails, failures=fails, discount_percent=row["data"].get("discount_percent"), ncb_percent=ncb, ncb_note=note, vehicle_age=round(age, 1),
+                       product_code=v.product_code, policy_type=v.policy_type,
+                       winning_rule=(win["data"].get("name") or f"{win['data'].get('discount_percent')}% rule") if win else None)

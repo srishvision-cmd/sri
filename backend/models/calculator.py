@@ -407,6 +407,23 @@ class CoverageRow(BaseModel):
     missing: int = 0
 
 
+class RuleTestIn(BaseModel):
+    vehicle: VehicleDetails
+    insurer: Optional[str] = None  # defaults to the rule's insurer
+
+
+class RuleTestOut(BaseModel):
+    matched: bool
+    failures: List[str] = []  # each failed condition, e.g. "GVW is 12000, rule needs 0–2000"
+    discount_percent: Optional[float] = None
+    ncb_percent: float = 0
+    ncb_note: Optional[str] = None
+    vehicle_age: float = 0
+    product_code: Optional[str] = None
+    policy_type: Optional[str] = None
+    winning_rule: Optional[str] = None  # the rule a real quote would use for this vehicle (most specific / newest)
+
+
 class AuditEntry(BaseModel):
     at: UtcDatetime = Field(default_factory=now_utc)
     by_name: str

@@ -10,7 +10,8 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiDelete, apiGet, apiGetDownload, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
-import type { BulkRateResult, CoverageRow, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 
 type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select"; options?: string[] };
 const P = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
@@ -47,6 +48,64 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
 const today = () => new Date().toISOString().slice(0, 10);
 const onError = (e: unknown) => toast.error(errorMessage(e));
 
+function F({ label, children }: { label: string; children: React.ReactNode }) {
+  return <label className="block space-y-1 text-xs text-slate-600"><span>{label}</span>{children}</label>;
+}
+
+const firstOf = (x: unknown) => (Array.isArray(x) && x.length ? String(x[0]) : null);
+
+function RuleTest({ rule, onClose }: { rule: MasterRow; onClose: () => void }) {
+  const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
+  const d = rule.data as Record<string, unknown>;
+  const pt = (d.product_type as CalcProduct) ?? "Private Car";
+  const subs = meta.data?.product_subcategories?.[pt] ?? [];
+  const mid = (lo: unknown, hi: unknown, dflt: number) => (hi != null ? Number(hi) : lo != null ? Number(lo) + 1 : dflt);
+  const [v, setV] = useState<VehicleDetails>({
+    product_type: pt, product_code: firstOf(d.products) ?? null, customer_name: "Rule test", reg_no: `${firstOf(d.rtos) ?? "TN09"}AB1234`,
+    manufacture_year: new Date().getFullYear() - 3, fuel: firstOf(d.fuel_types), make: firstOf(d.makes), model: (d.model as string) ?? null,
+    cc: pt === "GCV" || pt === "Misc D" ? null : mid(d.cc_min, d.cc_max, pt === "Two Wheeler" ? 110 : 1197), gvw: pt === "GCV" ? mid(d.gvw_min, d.gvw_max, 7500) : null,
+    seating: pt === "PCV" ? mid(d.seating_min, d.seating_max, 5) : null, idv: 500000, previous_ncb: d.ncb === "with" ? 20 : 0, claim_last_year: false,
+    customer_type: "Individual", policy_type: "Package", electric: false, pcv_kind: "Taxi", gcv_carrier: "Public",
+  } as VehicleDetails);
+  const set = <K extends keyof VehicleDetails>(k: K, x: VehicleDetails[K]) => setV((p) => ({ ...p, [k]: x }));
+  const n = (s: string) => (s === "" ? null : Number(s));
+  const run = useMutation({ mutationFn: () => apiPost<RuleTestOut>(`/calculator/masters/od_discounts/${rule.id}/test`, { vehicle: { ...v, product_code: v.product_code || subs[0] } }), onError });
+  const r = run.data;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-2xl sm:max-w-2xl" data-testid="rule-test-dialog">
+        <DialogHeader><DialogTitle>Test rule: {String(d.name ?? `${d.discount_percent}%`)} · {String(d.insurer)} · {pt}</DialogTitle></DialogHeader>
+        <p className="text-xs text-slate-500">Sample vehicle pre-filled from the rule — change any value and press Test. Uses the same matching as a real quote; nothing is saved.</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <F label="Product Sub Category"><SimpleSelect testId="rule-test-subcat" className="w-full" value={v.product_code || subs[0] || ""} onChange={(x) => set("product_code", x)} placeholder="Sub category" options={subs.map((x) => ({ value: x, label: x }))} /></F>
+          <F label="Registration No."><Input data-testid="rule-test-reg" className="h-8" value={v.reg_no ?? ""} onChange={(e) => set("reg_no", e.target.value.toUpperCase())} /></F>
+          <F label="Manufacturing Year"><Input data-testid="rule-test-year" type="number" className="h-8" value={v.manufacture_year ?? ""} onChange={(e) => set("manufacture_year", n(e.target.value))} /></F>
+          {pt !== "GCV" && pt !== "Misc D" && <F label="CC"><Input data-testid="rule-test-cc" type="number" className="h-8" value={v.cc ?? ""} onChange={(e) => set("cc", n(e.target.value))} /></F>}
+          {pt === "GCV" && <F label="GVW (kg)"><Input data-testid="rule-test-gvw" type="number" className="h-8" value={v.gvw ?? ""} onChange={(e) => set("gvw", n(e.target.value))} /></F>}
+          {pt === "PCV" && <F label="Seating (RC)"><Input data-testid="rule-test-seating" type="number" className="h-8" value={v.seating ?? ""} onChange={(e) => set("seating", n(e.target.value))} /></F>}
+          <F label="Fuel"><SimpleSelect testId="rule-test-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => set("fuel", x || null)} allLabel="—" placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((x) => ({ value: x, label: x }))} /></F>
+          <F label="Make"><Input data-testid="rule-test-make" className="h-8" value={v.make ?? ""} onChange={(e) => set("make", e.target.value || null)} /></F>
+          <F label="Model"><Input data-testid="rule-test-model" className="h-8" value={v.model ?? ""} onChange={(e) => set("model", e.target.value || null)} /></F>
+          <F label="Previous NCB %"><Input data-testid="rule-test-ncb" type="number" className="h-8" value={v.previous_ncb} onChange={(e) => set("previous_ncb", Number(e.target.value || 0))} /></F>
+          <label className="flex items-center gap-2 pt-5 text-xs"><Checkbox data-testid="rule-test-claim" checked={v.claim_last_year} onCheckedChange={(c) => set("claim_last_year", !!c)} /> Claim last year</label>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" data-testid="rule-test-run" disabled={run.isPending} onClick={() => run.mutate()}>{run.isPending ? "Testing…" : "Test"}</Button>
+          <Button size="sm" variant="outline" onClick={onClose}>Close</Button>
+        </div>
+        {r && (
+          <div data-testid="rule-test-result" className={r.matched ? "rounded-md border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-900" : "rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800"}>
+            <p className="font-semibold">{r.matched ? `MATCH — ${r.discount_percent}% OD discount applies` : "NO MATCH — failed condition(s):"}</p>
+            {!r.matched && <ul className="ml-4 list-disc">{r.failures.map((f) => <li key={f}>{f}</li>)}</ul>}
+            <p className="mt-1 text-slate-600">Vehicle: {r.product_code} · {r.policy_type} · age {r.vehicle_age} yrs · NCB {r.ncb_percent}% ({r.ncb_note})</p>
+            <p className="text-slate-600" data-testid="rule-test-winner">A real quote would use: {r.winning_rule ? <b>{r.winning_rule}</b> : "no rule (manual insurer % needed)"}{r.matched && r.winning_rule && r.winning_rule !== String(d.name ?? "") ? " — a more specific / newer rule wins over this one" : ""}</p>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
   const qc = useQueryClient();
   const { title, fields } = FIELDS[kind];
@@ -54,6 +113,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [eff, setEff] = useState(today());
   const [effTo, setEffTo] = useState("");
+  const [testing, setTesting] = useState<MasterRow | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const refresh = () => { qc.invalidateQueries({ queryKey: ["calc-master", kind] }); setForm({}); setEditing(null); };
   const clean = () => Object.fromEntries(Object.entries(form).filter(([, v]) => v !== "" && v !== null && v !== undefined));
@@ -90,6 +150,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
         <Table>
           <TableHeader><TableRow>{fields.map((f) => <TableHead key={f.key} className="text-xs">{f.label}</TableHead>)}<TableHead className="text-xs">Effective</TableHead><TableHead className="text-xs">By</TableHead><TableHead /></TableRow></TableHeader>
           <TableBody data-testid={`master-${kind}-table`}>
+            {testing && <tr><td><RuleTest rule={testing} onClose={() => setTesting(null)} /></td></tr>}
             {(rows.data ?? []).map((r) => (
               <TableRow key={r.id} className={r.active ? "" : "opacity-40"}>
                 {fields.map((f) => { const v = r.data[f.key]; return <TableCell key={f.key} className="text-xs">{Array.isArray(v) ? v.join(", ") : v === true ? "Yes" : v === false ? "No" : String(v ?? "—")}</TableCell>; })}
@@ -98,6 +159,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
                 <TableCell className="whitespace-nowrap text-right">
                   {r.active && <>
                     <Button size="sm" variant="ghost" data-testid={`master-${kind}-edit-${r.id}`} onClick={() => { setEditing(r.id); setForm(r.data); setEff(r.effective_from); setEffTo(r.effective_to ?? ""); }}>Edit</Button>
+                    {kind === "od_discounts" && <Button size="sm" variant="ghost" className="text-blue-700" data-testid={`master-od-test-${r.id}`} onClick={() => setTesting(r)}>Test this rule</Button>}
                     <Button size="sm" variant="ghost" className="text-red-600" data-testid={`master-${kind}-off-${r.id}`} onClick={() => off.mutate(r.id)}>Deactivate</Button>
                   </>}
                 </TableCell>
