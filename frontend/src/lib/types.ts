@@ -1951,6 +1951,8 @@ export interface CalcMeta {
   products: CalcProduct[];
   product_subcategories: Record<string, string[]>;
   unmapped_products: string[];
+  rto_locations: Record<string, string>;
+  rto_states: Record<string, string>;
   addon_covers: string[];
   insurers: CalcInsurer[];
   settings: CalcSettingsDoc;

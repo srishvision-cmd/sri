@@ -351,6 +351,8 @@ class CalcMeta(BaseModel):
     products: List[str] = CALC_PRODUCTS
     product_subcategories: Dict[str, List[str]] = {}  # category → existing Product Master codes
     unmapped_products: List[str] = []  # Product Master codes with no verified calculator category (Admin review)
+    rto_locations: Dict[str, str] = {}  # RTO code → location (from the existing RTO master)
+    rto_states: Dict[str, str] = {}  # state prefix → state name (fallback location)
     addon_covers: List[str] = ADDON_COVERS
     insurers: List[CalcInsurer]
     settings: SettingsDoc

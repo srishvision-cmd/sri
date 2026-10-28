@@ -19,7 +19,8 @@ from models.calculator import (CALC_PRODUCTS, MASTER_KINDS, MASTER_MODELS, Audit
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
-from models.masters import PRODUCT_TYPES
+from models.masters import PRODUCT_TYPES, RTO_STATES
+from models.rto import TN_RTO
 from models.policy import PRODUCT_CATEGORIES
 from models.user import User
 
@@ -140,6 +141,13 @@ def _subcats() -> dict:
     return {c: [p for p in PRODUCT_TYPES.get(c, []) if p in PRODUCT_CATEGORIES] for c in CALC_PRODUCTS}
 
 
+def _rto_locations() -> dict:
+    out: dict = {}
+    for place, code in TN_RTO.items():  # first (main) name per code
+        out.setdefault(code, place.title())
+    return out
+
+
 def _unmapped() -> List[str]:
     mapped = {p for ps in _subcats().values() for p in ps}
     return [p for p in PRODUCT_CATEGORIES if p not in mapped]
@@ -231,7 +239,8 @@ async def meta(user: User = Depends(staff)):
     cfg = await _insurer_cfg()
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
-                    product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [])
+                    product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [],
+                    rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES})
 
 
 @router.put("/settings", response_model=SettingsDoc)
