@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SimpleSelect } from "@/components/SimpleSelect";
-import { apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
+import { ApiError, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
 import { quoteMessage, shareQuoteOnWhatsApp, waNumber } from "@/lib/whatsapp";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
@@ -184,9 +184,21 @@ export default function Calculator() {
     save.mutate();
   };
   const [pdfBusy, setPdfBusy] = useState(false);
+  // PDF / WhatsApp use the SAVED quotation — insurers ticked after the last save are not in it yet
+  const unsavedInsurers = () => {
+    const savedQ = savedId ? qc.getQueryData<Quotation>(["calc-quote", savedId]) : undefined;
+    const have = new Set(savedQ?.quotes.map((q) => q.insurer) ?? []);
+    return (pdfPick.length ? pdfPick : cols).filter((n) => !have.has(n));
+  };
+  const needSave = () => {
+    const miss = unsavedInsurers();
+    if (!miss.length) return false;
+    toast.error(`Save Changes (new revision) first — not in the saved quote yet: ${miss.join(", ")}`);
+    return true;
+  };
   const getPdf = async (inline: boolean) => {
     const path = pdfUrl(inline)?.replace(/^\/api/, "");
-    if (!path) return;
+    if (!path || needSave()) return;
     const sel = pdfPick.length ? pdfPick : cols;
     const skipped = sel.filter((n) => preview.data?.quotes.find((q) => q.insurer === n)?.status === "incomplete");
     setPdfBusy(true);
@@ -203,7 +215,7 @@ export default function Calculator() {
   const savedNo = savedId ? qc.getQueryData<Quotation>(["calc-quote", savedId])?.number ?? null : null;
   const shareWa = async () => {
     const path = pdfUrl(false)?.replace(/^\/api/, "");
-    if (!path || !savedId) return;
+    if (!path || !savedId || needSave()) return;
     if (!waNumber(v.mobile)) toast.warning("No valid customer mobile — pick the contact in WhatsApp");
     const sel = pdfPick.length ? pdfPick : cols;
     const qs = (preview.data?.quotes ?? []).filter((q) => sel.includes(q.insurer));
@@ -525,6 +537,16 @@ export default function Calculator() {
                   </tr>
                 </thead>
                 <tbody className="text-[13px]">
+                  {cols.length > 0 && !preview.isError && !preview.data && !preview.isFetching && (
+                    <tr><td colSpan={cols.length + 1} data-testid="calc-preview-waiting" className="bg-[#FFFBEB] px-2 py-2 text-[12px] font-semibold text-[#B45309]">
+                      To calculate, {[!v.product_code && "select the Product Sub Category", v.customer_name.trim().length < 2 && "enter the Customer Name"].filter(Boolean).join(" and ") || "wait a moment…"}
+                    </td></tr>
+                  )}
+                  {preview.isError && (
+                    <tr><td colSpan={cols.length + 1} data-testid="calc-preview-error" className="bg-[#FEF2F2] px-2 py-2 text-[12px] font-semibold text-[#B91C1C]">Premium not calculated: {preview.error instanceof ApiError && preview.error.status === 401
+                      ? <>your session has expired. <a className="underline" href="/login" target="_blank" rel="noreferrer" data-testid="calc-relogin">Sign in again in a new tab</a>, then come back — your entries here are kept.</>
+                      : errorMessage(preview.error)}</td></tr>
+                  )}
                   {v.policy_type !== "SATP" && (
                     <tr className="bg-[#EFF6FF]" data-testid="calc-od-discount-row">
                       <td className="px-2 py-1 text-[12px] text-[#1E3A8A]">OD Discount % <span className="block text-[10px] text-[#64748B]">auto from master · type the insurer-confirmed % when no rule</span></td>

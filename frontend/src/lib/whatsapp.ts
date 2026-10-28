@@ -21,7 +21,10 @@ export function quoteMessage(number: string, v: VehicleDetails, quotes: InsurerQ
   ].join("\n");
 }
 
+const isPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) && navigator.maxTouchPoints > 0;
+
 const canShareFiles = () => {
+  if (!isPhone()) return false; // computers: go straight to WhatsApp (system share sheets there usually have no WhatsApp)
   try {
     return typeof navigator.canShare === "function" && navigator.canShare({ files: [new File([""], "q.pdf", { type: "application/pdf" })] });
   } catch {

@@ -14,11 +14,22 @@ export const IDLE_MINUTES = 15; // mirrors backend lib/auth.SESSION_MINUTES
 
 // Logs the user out after IDLE_MINUTES without mouse / keyboard / touch; while active,
 // pings the backend at most every 2 min so the sliding cookie stays in step.
+// Activity is shared across tabs (localStorage): an idle second tab must not sign out — and clear the
+// shared session cookie of — a tab the user is actively working in.
+const ACTIVITY_KEY = "gimis-last-activity";
+const sharedLast = () => Number(localStorage.getItem(ACTIVITY_KEY) || 0);
+
 export function startIdleLogout(): () => void {
   let last = Date.now();
   let lastPing = Date.now();
+  let lastWrite = 0;
+  localStorage.setItem(ACTIVITY_KEY, String(last));
   const onActivity = () => {
     last = Date.now();
+    if (last - lastWrite > 5_000) {
+      lastWrite = last;
+      localStorage.setItem(ACTIVITY_KEY, String(last));
+    }
     if (last - lastPing > 120_000) {
       lastPing = last;
       void apiPost("/auth/ping").catch(() => undefined);
@@ -27,7 +38,7 @@ export function startIdleLogout(): () => void {
   const events = ["mousemove", "mousedown", "keydown", "scroll", "touchstart"] as const;
   events.forEach((e) => window.addEventListener(e, onActivity, { passive: true }));
   const timer = window.setInterval(() => {
-    if (Date.now() - last > IDLE_MINUTES * 60_000) void endSession("/login?reason=idle");
+    if (Date.now() - Math.max(last, sharedLast()) > IDLE_MINUTES * 60_000) void endSession("/login?reason=idle");
   }, 15_000);
   return () => {
     events.forEach((e) => window.removeEventListener(e, onActivity));
