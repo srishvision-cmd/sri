@@ -1789,10 +1789,19 @@ export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates
 export interface BulkRateError {
   sheet: string;
   row: number;
+  column?: string | null;
   error: string;
 }
+export interface BulkRateAccepted {
+  sheet: string;
+  row: number;
+  summary: string;
+  note?: string | null;
+}
 export interface BulkRateResult {
+  committed: boolean;
   imported: Record<string, number>;
+  accepted: BulkRateAccepted[];
   errors: BulkRateError[];
 }
 export interface VehicleDetails {

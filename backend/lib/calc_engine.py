@@ -46,9 +46,9 @@ OD_DEFAULTS = (
 )
 
 
-def _tp(product, label, premium, electric=False, cc=(0, 999999), gvw=(0, 9999999), seats=(0, 999), per=0, segment=None):
+def _tp(product, label, premium, electric=False, cc=(0, 999999), gvw=(0, 9999999), seats=(0, 999), per=0, segment=None, years=1):
     return {"product_type": product, "label": label, "segment": segment, "electric": electric, "min_cc": cc[0], "max_cc": cc[1], "min_gvw": gvw[0], "max_gvw": gvw[1],
-            "min_seats": seats[0], "max_seats": seats[1], "premium": premium, "per_passenger": per}
+            "min_seats": seats[0], "max_seats": seats[1], "premium": premium, "per_passenger": per, "term_years": years}
 
 
 TP_DEFAULTS = [
@@ -68,6 +68,25 @@ TP_DEFAULTS = [
     _tp("PCV", "School bus", 12192, per=745, segment="School Bus"), _tp("PCV", "Bus (other than school)", 14343, per=877, segment="Bus"),
     _tp("Misc D", "Misc / special type", 7267),
 ]
+
+
+# long-term (bundled) TP — same IRDAI schedule as the 1-year rows above; seeded once, editable in Calculator Masters → TP Rates
+TP_LONG_TERM_DEFAULTS = [
+    _tp("Private Car", "3-yr ≤1000 CC", 6521, cc=(0, 1000), years=3), _tp("Private Car", "3-yr 1000–1500 CC", 10640, cc=(1000, 1500), years=3),
+    _tp("Private Car", "3-yr >1500 CC", 24596, cc=(1500, 999999), years=3), _tp("Private Car", "3-yr EV ≤30 kW", 5543, True, (0, 30), years=3),
+    _tp("Private Car", "3-yr EV 30–65 kW", 9044, True, (30, 65), years=3), _tp("Private Car", "3-yr EV >65 kW", 20907, True, (65, 999999), years=3),
+    _tp("Two Wheeler", "5-yr ≤75 CC", 2901, cc=(0, 75), years=5), _tp("Two Wheeler", "5-yr 75–150 CC", 3851, cc=(75, 150), years=5),
+    _tp("Two Wheeler", "5-yr 150–350 CC", 7365, cc=(150, 350), years=5), _tp("Two Wheeler", "5-yr >350 CC", 15117, cc=(350, 999999), years=5),
+    _tp("Two Wheeler", "5-yr EV ≤3 kW", 2466, True, (0, 3), years=5), _tp("Two Wheeler", "5-yr EV 3–7 kW", 3273, True, (3, 7), years=5),
+    _tp("Two Wheeler", "5-yr EV 7–16 kW", 6260, True, (7, 16), years=5), _tp("Two Wheeler", "5-yr EV >16 kW", 12849, True, (16, 999999), years=5),
+]
+
+
+def terms_of(v: VehicleDetails) -> tuple:
+    """(OD years, TP years) from the Product Sub Category: '… 1+3 (Bundle)' → (1, 3), '… 3+3 (Long Term)' → (3, 3), '… 1+5' → (1, 5)."""
+    import re
+    m = re.search(r"(\d)\s*\+\s*(\d)", v.product_code or "")
+    return (int(m.group(1)), int(m.group(2))) if m else (1, 1)
 
 
 # ---------- matching helpers ----------
@@ -112,11 +131,11 @@ def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float) -> O
     return None
 
 
-def tp_rate_row(rows: List[dict], v: VehicleDetails) -> Optional[dict]:
+def tp_rate_row(rows: List[dict], v: VehicleDetails, years: int = 1) -> Optional[dict]:
     seats = v.seating or 0
     for r in rows:
         d = r["data"]
-        if d["product_type"] == v.product_type and bool(d.get("electric")) == v.electric and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
+        if d["product_type"] == v.product_type and int(d.get("term_years") or 1) == years and bool(d.get("electric")) == v.electric and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
                 and _within(v.gvw, d["min_gvw"], d["max_gvw"]) and d["min_seats"] <= seats <= d["max_seats"]:
             return r
     return None
@@ -155,9 +174,10 @@ def decline_hit(rows: List[dict], v: VehicleDetails, insurer: str) -> Optional[d
 
 def _pick(rows: List[dict], insurer: str, v: VehicleDetails, optional_insurer: bool = False) -> Optional[dict]:
     """Company-wise master row for this insurer + product (insurer-specific beats an all-insurer row; segment-specific beats blank)."""
-    cands = [r for r in rows if r["data"]["product_type"] == v.product_type and (not r["data"].get("segment") or r["data"]["segment"] == segment_of(v))
+    cands = [r for r in rows if r["data"].get("product_type") in (None, "", "All", v.product_type) and (not r["data"].get("segment") or r["data"]["segment"] == segment_of(v))
              and ((r["data"].get("insurer") and same_family(r["data"]["insurer"], insurer)) or (optional_insurer and not r["data"].get("insurer")))]
-    return max(cands, key=lambda r: (bool(r["data"].get("insurer")), bool(r["data"].get("segment")), str(r.get("updated_at") or ""))) if cands else None
+    return max(cands, key=lambda r: (bool(r["data"].get("insurer")), r["data"].get("product_type") not in (None, "", "All"), bool(r["data"].get("segment")),
+                                     str(r.get("updated_at") or ""))) if cands else None
 
 
 def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
@@ -209,6 +229,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     incomplete: List[str] = []
     has_od = v.policy_type != "SATP"
     has_tp = v.policy_type != "SAOD"
+    od_years, tp_years = terms_of(v)
+    applied["term"] = {"od_years": od_years, "tp_years": tp_years}
     idv = D(str(v.idv or 0))
     if v.cc is None and (v.product_type in ("Private Car", "Two Wheeler") or (v.product_type == "PCV" and v.pcv_kind == "Taxi")):
         incomplete.append("Enter CC / kW")
@@ -217,10 +239,15 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     if has_od:
         if not v.idv:
             incomplete.append("Enter IDV")
+        if not v.manufacture_year:
+            incomplete.append("Enter the Manufacture Year — needed for the OD rate band and NCB eligibility")
         row = od_rate_row(m.get("od_rates", []), v, zone, age)
         if inp.basic_od_override is not None:
             basic = _m(inp.basic_od_override)
             applied["basic_od"] = "insurer portal"
+        elif od_years > 1:
+            basic = D(0)
+            incomplete.append(f"Enter the {od_years}-year Basic OD from the insurer portal — the OD tariff master holds 1-year rates only")
         elif row:
             basic = _m(idv * D(str(row["data"]["rate_percent"])) / 100)
             applied["od_rate"] = {"id": row["id"], "rate_percent": row["data"]["rate_percent"], "version": row.get("version")}
@@ -278,14 +305,14 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
         b.addons = float(sum(D(str(x)) for x in b.addon_lines.values()))
 
     if has_tp:
-        tr = tp_rate_row(m.get("tp_rates", []), v)
+        tr = tp_rate_row(m.get("tp_rates", []), v, tp_years)
         if not tr:
-            incomplete.append("No TP rate in the TP / statutory master for this vehicle")
+            incomplete.append(f"No {tp_years}-year TP rate in the TP / statutory master for this vehicle" if tp_years > 1 else "No TP rate in the TP / statutory master for this vehicle")
         else:
             d = tr["data"]
             tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(v.seating or 0)
             b.tp = _f(_m(tp))
-            applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "version": tr.get("version")}
+            applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "term_years": tp_years, "version": tr.get("version")}
         tp_rule = _pick(m.get("tppd_discounts", []), inp.insurer, v, optional_insurer=True)
         applied["tppd_available"] = bool(tp_rule)
         if inp.tppd_restricted:
@@ -302,18 +329,17 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 b.pa_owner = _f(_m(pr["data"]["premium"]))
                 applied["pa_owner_rule"] = {"id": pr["id"], "premium": pr["data"]["premium"], "version": pr.get("version")}
             else:
-                incomplete.append(f"PA to Owner premium is not set for {inp.insurer} ({v.product_type}) — add it in Calculator Masters")
-        if inp.unnamed_pa:
-            ur = _pick(m.get("unnamed_pa_rates", []), inp.insurer, v)
+                incomplete.append(f"PA to Owner premium is not set for {inp.insurer} ({v.product_type} or All) — add it in Calculator Masters → PA to Owner")
+        if inp.unnamed_pa:  # global rule (Calculator settings) — same rate for every insurer
+            ur = s.unnamed_pa_rate_per_10000.get(v.product_type)
             seats = inp.unnamed_pa_seats or v.seating or (2 if v.product_type == "Two Wheeler" else 5)
-            if not ur:
-                incomplete.append(f"Unnamed PA rate is not set for {inp.insurer} ({v.product_type}) — add it in Calculator Masters")
+            if ur is None:
+                incomplete.append(f"Unnamed PA global rate is not set for {v.product_type} — add it in Calculator Masters → Settings")
             elif inp.unnamed_pa_si <= 0:
                 incomplete.append("Enter the Unnamed PA sum insured per seat")
             else:
-                rate = D(str(ur["data"]["rate_per_10000"]))
-                b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * rate * seats))
-                applied["unnamed_pa_rule"] = {"id": ur["id"], "rate_per_10000": ur["data"]["rate_per_10000"], "seats": seats, "si": inp.unnamed_pa_si, "version": ur.get("version")}
+                b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * D(str(ur)) * seats))
+                applied["unnamed_pa_rule"] = {"source": "global", "rate_per_10000": ur, "seats": seats, "si": inp.unnamed_pa_si, "settings_version": ctx.get("settings_version")}
         if v.product_type == "Two Wheeler":
             b.paid_driver = _f(_m(s.tw_pa_paid_driver))  # compulsory ₹50 PA to paid driver — Two Wheelers only
         elif v.product_type != "GCV" and inp.ll_paid_driver:
@@ -330,6 +356,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     q.breakdown, q.applied = b, applied
     q.reasons = incomplete + reasons
     q.status = "incomplete" if incomplete else "ok"
+    if incomplete:  # never present a partial total as a final premium
+        b.final_premium = 0
     return q
 
 

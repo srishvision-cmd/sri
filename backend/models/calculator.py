@@ -43,6 +43,7 @@ class TpRateRow(BaseModel):
     max_seats: int = 999
     premium: float = Field(ge=0)
     per_passenger: float = 0
+    term_years: int = Field(default=1, ge=1, le=5)  # 1 = annual; 3 / 5 = long-term (bundled) TP
 
 
 class OdDiscountRow(BaseModel):
@@ -70,8 +71,9 @@ class OdDiscountRow(BaseModel):
 
 
 class PaOwnerRateRow(BaseModel):
+    """Fixed ₹ PA to Owner premium per insurer; product_type None = All motor categories (a specific category wins over All)."""
     insurer: str
-    product_type: CalcProduct
+    product_type: Optional[CalcProduct] = None
     premium: float = Field(ge=0)
 
 
@@ -364,11 +366,21 @@ class CalcMeta(BaseModel):
 class BulkRateError(BaseModel):
     sheet: str
     row: int
+    column: Optional[str] = None
     error: str
 
 
+class BulkRateAccepted(BaseModel):
+    sheet: str
+    row: int
+    summary: str  # normalised values, e.g. "Go Digit · Private Car · ₹320 · from 2026-10-28"
+    note: Optional[str] = None  # e.g. 'insurer "Digit" → Go Digit'
+
+
 class BulkRateResult(BaseModel):
+    committed: bool = False  # False = preview only (or rejected)
     imported: Dict[str, int] = {}  # master kind → rows added
+    accepted: List[BulkRateAccepted] = []
     errors: List[BulkRateError] = []  # any error → nothing is imported
 
 

@@ -196,6 +196,7 @@ export default function Calculator() {
     const q = qOf(n);
     if (!q) return "—";
     if (q.status !== "ok" && q.status !== "incomplete") return <span className="text-[11px] font-semibold text-[#DC2626]">{STATUS_LABEL[q.status]}</span>;
+    if (k === "final_premium" && q.status === "incomplete") return <span data-testid={`calc-final-incomplete-${slug(n)}`} title={q.reasons.join("\n")} className="text-[12px] font-semibold text-[#B45309]">INCOMPLETE</span>;
     return inr(q.breakdown[k] as number);
   };
   const gstLabel = isGCV ? `GST (${settings?.gst_tp_gcv_percent ?? 5}% TP · ${settings?.gst_od_percent ?? 18}% OD + Add-ons) (₹)` : `GST @ ${settings?.gst_od_percent ?? 18}% (on OD + Add-ons) (₹)`;

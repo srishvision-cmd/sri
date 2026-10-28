@@ -6,7 +6,7 @@ from datetime import date
 import httpx
 import pytest
 
-from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, compute, rank
+from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, TP_LONG_TERM_DEFAULTS, compute, rank
 from models.calculator import CalcSettings, InsurerInputs, VehicleDetails
 
 API = os.environ.get("CALC_API", "http://localhost:8001/api")
@@ -55,7 +55,7 @@ def test_rto_decline_only_for_that_insurer_and_product():
     ctx = _ctx(decline_of=dec)
     a = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), ctx)
     b = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10), ctx)
-    tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=0), ctx)
+    tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000, manufacture_year=2023), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=0), ctx)
     assert a.status == "declined" and b.status == "ok" and tw.status == "ok"
     assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10), _ctx()).status == "ok"  # no rule ≠ declined
 
@@ -64,14 +64,14 @@ def test_pa_owner_company_wise_unnamed_pa_and_tppd():
     h = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, unnamed_pa=True, unnamed_pa_si=100000, unnamed_pa_seats=5, tppd_restricted=True), _ctx())
     i = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10), _ctx())
     assert h.breakdown.pa_owner == 300 and i.breakdown.pa_owner == 325
-    assert h.breakdown.unnamed_pa == 2500 and h.breakdown.tppd_discount == 100
+    assert h.breakdown.unnamed_pa == 250 and h.breakdown.tppd_discount == 100  # global rule: (100000 / 10000) × ₹5 (Private Car) × 5 seats
     h2 = compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=10, unnamed_pa=True, unnamed_pa_si=200000, unnamed_pa_seats=5), _ctx())
-    assert h2.breakdown.unnamed_pa == 5000
+    assert h2.breakdown.unnamed_pa == 500
     i2 = compute(PC, InsurerInputs(insurer="ICICI Lombard", od_discount_percent=10, unnamed_pa=True), _ctx())
-    assert i2.status == "incomplete" and i2.breakdown.unnamed_pa == 0  # no rate → warning, never another company's rate
+    assert i2.breakdown.unnamed_pa == 250  # global rule — same rate for every insurer
     nope = compute(PC, InsurerInputs(insurer="Nobody Ins", od_discount_percent=10), _ctx())
     assert nope.status == "incomplete" and nope.breakdown.pa_owner == 0
-    tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000), InsurerInputs(insurer="Acko", od_discount_percent=0, tppd_restricted=True), _ctx())
+    tw = compute(VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000, manufacture_year=2023), InsurerInputs(insurer="Acko", od_discount_percent=0, tppd_restricted=True), _ctx())
     assert tw.breakdown.tppd_discount == 0 and not tw.applied["tppd_available"]
 
 
@@ -90,7 +90,7 @@ def test_od_discount_rule_uses_grid_matcher():
 def test_restriction_global_and_product_scope():
     glob = {"HDFC ERGO": {"status": "restricted", "restriction": {"scope": "global", "reason": "Paused", "effective_from": "2026-01-01"}}}
     pc_only = {"HDFC ERGO": {"status": "restricted", "restriction": {"scope": "product", "product_types": ["Private Car"], "reason": "PC paused", "effective_from": "2026-01-01"}}}
-    tw = VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000)
+    tw = VehicleDetails(product_type="Two Wheeler", customer_name="Xy", reg_no="TN09A1", cc=110, idv=50000, manufacture_year=2023)
     assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx(cfg=glob)).status == "restricted"
     assert compute(PC, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx(cfg=pc_only)).status == "restricted"
     assert compute(tw, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx(cfg=pc_only)).status == "ok"
@@ -221,3 +221,56 @@ def test_api_bulk_rates_all_or_nothing():
     finally:
         admin.close()
         agent.close()
+
+
+def test_premium_engine_q202610_0002_and_long_term_tp():
+    # Q-202610-0002 as saved in production: Private Car Package, CC blank → nothing matched; must be INCOMPLETE with no final premium
+    q = VehicleDetails(product_type="Private Car", product_code="Private Car Package", customer_name="Q2 Customer", reg_no="TN09AK9189", rto_code="TN09", manufacture_year=2022,
+                       seating=5, idv=700000, previous_ncb=20, fuel="Diesel")
+    r = compute(q, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50), _ctx())
+    assert r.status == "incomplete" and r.breakdown.final_premium == 0 and "Enter CC / kW" in r.reasons
+    ok = compute(q.model_copy(update={"cc": 1248}), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50), _ctx())
+    b = ok.breakdown
+    assert ok.status == "ok" and ok.applied["ncb_percent"] == 25
+    half = lambda x: int(x + 0.5)  # noqa: E731 — engine rounds half-up
+    assert b.od_discount == half(b.basic_od * 0.5) and b.ncb == half((b.basic_od - b.od_discount) * 0.25) and b.net_od == b.basic_od - b.od_discount - b.ncb
+    assert b.tp == 3416 and b.final_premium == b.net_od + b.addons + b.tp - b.tppd_discount + b.pa_owner + b.unnamed_pa + b.paid_driver + b.gst
+    # no manufacture year → NCB / OD band cannot be validated
+    assert "Manufacture Year" in " ".join(compute(q.model_copy(update={"cc": 1248, "manufacture_year": None}), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx()).reasons)
+    # long-term: 1+3 bundle → 3-year TP row; 3+3 → needs the 3-year OD from the portal
+    lt = {"tp_rates": [{"id": f"tp{i}", "data": d} for i, d in enumerate(TP_DEFAULTS + TP_LONG_TERM_DEFAULTS)]}
+    new = q.model_copy(update={"cc": 1248, "product_code": "Private Car 1+3 (Bundle)", "manufacture_year": 2026, "previous_ncb": 0})
+    b13 = compute(new, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50), _ctx(masters=lt))
+    assert b13.breakdown.tp == 10640 and b13.applied["ncb_percent"] == 0 and b13.applied["term"] == {"od_years": 1, "tp_years": 3}
+    b33 = compute(new.model_copy(update={"product_code": "Private Car 3+3 (Long Term)"}), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50), _ctx(masters=lt))
+    assert b33.status == "incomplete" and any("3-year Basic OD" in x for x in b33.reasons)
+
+
+def test_api_bulk_rates_preview_commit_and_column_errors():
+    import io
+    from openpyxl import load_workbook
+    admin = _login("tscadmin", "TsCheck@123")
+    try:
+        wb = load_workbook(io.BytesIO(admin.get("/calculator/masters-bulk/template").content))
+        assert {"Instructions", "PA to Owner", "Unnamed PA", "OD Discount", "Lists"} <= set(wb.sheetnames)
+        od = wb["OD Discount"]
+        od.append(["QA no ncb", "Digit", "Private Car", "All", None, None, None, None, None, None, None, None, None, None, None, None, None, None, 40, "2099-01-01"])
+        wb["PA to Owner"].append(["godigit", "All", 400, "2099-01-01", None, "Active"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        r = admin.post("/calculator/masters-bulk", files={"file": ("r.xlsx", buf.getvalue())}).json()
+        assert not r["committed"] and len(r["errors"]) == 1 and r["errors"][0]["column"] == "NCB" and r["errors"][0]["sheet"] == "OD Discount"
+        od.cell(row=od.max_row, column=5, value="without")
+        buf = io.BytesIO()
+        wb.save(buf)
+        pv = admin.post("/calculator/masters-bulk", files={"file": ("r.xlsx", buf.getvalue())}).json()
+        assert not pv["committed"] and not pv["errors"] and any("→ Go Digit" in (a["note"] or "") for a in pv["accepted"])
+        assert all(a["note"] == "unchanged" for a in pv["accepted"] if a["sheet"] == "Unnamed PA")  # global rule prefilled, not changed
+        before = len(admin.get("/calculator/masters/od_discounts").json())
+        c = admin.post("/calculator/masters-bulk?commit=true", files={"file": ("r.xlsx", buf.getvalue())}).json()
+        assert c["committed"] and c["imported"] == {"od_discounts": 1, "pa_owner_rates": 1} and "unnamed_pa_global" not in c["imported"]
+        assert len(admin.get("/calculator/masters/od_discounts").json()) == before + 1
+    finally:
+        from pymongo import MongoClient
+        MongoClient(os.environ["MONGO_URL"])[os.environ["DB_NAME"]].calc_masters.delete_many({"effective_from": "2099-01-01"})
+        admin.close()

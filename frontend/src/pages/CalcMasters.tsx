@@ -17,7 +17,7 @@ const P = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
 const COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"];
 const prod: F = { key: "product_type", label: "Product", type: "select", options: P };
 const insF: F = { key: "insurer", label: "Insurer", type: "select" };
-type Kind = Exclude<MasterKind, "rto_declines">;
+type Kind = Exclude<MasterKind, "rto_declines" | "unnamed_pa_rates">;  // Unnamed PA is the global rule in GST / PA / TPPD Rules
 const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
   od_discounts: { title: "OD Discount", fields: [insF, { ...prod, label: "Product (blank = all)", options: ["", ...P] }, { key: "name", label: "Rule name", type: "text" },
     { key: "products", label: "Grid products (comma)", type: "list" }, { key: "rtos", label: "RTOs (TN / TN09, comma)", type: "list" }, { key: "ncb", label: "NCB", type: "select", options: ["any", "with", "without"] },
@@ -25,8 +25,7 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "vehicle_ages", label: "Age bands (comma)", type: "list" }, { key: "cover", label: "Cover", type: "select", options: ["any", "package", "saod", "satp"] },
     { key: "cc_min", label: "CC from", type: "number" }, { key: "cc_max", label: "CC to", type: "number" }, { key: "gvw_min", label: "GVW from", type: "number" }, { key: "gvw_max", label: "GVW to", type: "number" },
     { key: "discount_percent", label: "OD Discount %", type: "number" }, { key: "source", label: "Source", type: "text" }] },
-  pa_owner_rates: { title: "PA to Owner (company-wise)", fields: [insF, prod, { key: "premium", label: "PA to Owner premium ₹", type: "number" }] },
-  unnamed_pa_rates: { title: "Unnamed Passenger PA", fields: [insF, prod, { key: "rate_per_10000", label: "₹ per ₹10,000 SI per seat", type: "number" }] },
+  pa_owner_rates: { title: "PA to Owner (company-wise)", fields: [insF, { ...prod, label: "Product (blank = All)", options: ["", ...P] }, { key: "premium", label: "PA to Owner premium ₹", type: "number" }] },
   tppd_discounts: { title: "TPPD Discount", fields: [{ ...insF, label: "Insurer (blank = all)" }, prod, { key: "segment", label: "Segment (3W / Taxi / Bus / Public…)", type: "text" },
     { key: "tppd_limit", label: "TPPD limit ₹", type: "select", options: ["6000"] }, { key: "discount", label: "Discount ₹", type: "number" }] },
   addon_rates: { title: "Add-on Rates", fields: [insF, prod, { key: "cover", label: "Cover", type: "select", options: COVERS }, { key: "availability", label: "Availability", type: "select", options: ["available", "not_available", "unknown"] },
@@ -42,7 +41,8 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "rate_percent", label: "Rate % of IDV", type: "number" }] },
   tp_rates: { title: "TP / Statutory Rates", fields: [prod, { key: "label", label: "Label", type: "text" }, { key: "segment", label: "Segment", type: "text" }, { key: "electric", label: "Electric", type: "bool" },
     { key: "min_cc", label: "CC/kW >", type: "number" }, { key: "max_cc", label: "CC/kW ≤", type: "number" }, { key: "min_gvw", label: "GVW >", type: "number" }, { key: "max_gvw", label: "GVW ≤", type: "number" },
-    { key: "min_seats", label: "Seats ≥", type: "number" }, { key: "max_seats", label: "Seats ≤", type: "number" }, { key: "premium", label: "TP ₹", type: "number" }, { key: "per_passenger", label: "Per passenger ₹", type: "number" }] },
+    { key: "min_seats", label: "Seats ≥", type: "number" }, { key: "max_seats", label: "Seats ≤", type: "number" }, { key: "premium", label: "TP ₹", type: "number" }, { key: "per_passenger", label: "Per passenger ₹", type: "number" },
+    { key: "term_years", label: "TP term (years)", type: "number" }] },
 };
 const today = () => new Date().toISOString().slice(0, 10);
 const onError = (e: unknown) => toast.error(errorMessage(e));
@@ -175,40 +175,63 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_rates: "Unnamed PA", od_discounts: "OD Discount" };
+const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount" };
 
 function BulkRates({ unmapped }: { unmapped: string[] }) {
   const qc = useQueryClient();
+  const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<BulkRateResult | null>(null);
   const up = useMutation({
-    mutationFn: (file: File) => { const fd = new FormData(); fd.append("file", file); return apiUpload<BulkRateResult>("/calculator/masters-bulk", fd); },
+    mutationFn: ({ f, commit }: { f: File; commit: boolean }) => { const fd = new FormData(); fd.append("file", f); return apiUpload<BulkRateResult>(`/calculator/masters-bulk?commit=${commit}`, fd); },
     onSuccess: (r) => {
       setResult(r);
-      if (r.errors.length) return toast.error(`${r.errors.length} row error(s) — nothing imported. Fix and upload again.`);
-      ["pa_owner_rates", "unnamed_pa_rates", "od_discounts"].forEach((k) => qc.invalidateQueries({ queryKey: ["calc-master", k] }));
-      qc.invalidateQueries({ queryKey: ["calc-audit"] });
-      toast.success(`Imported ${Object.entries(r.imported).map(([k, n]) => `${n} ${KIND_LABEL[k] ?? k}`).join(", ")} row(s)`);
+      if (r.errors.length) return toast.error(`${r.errors.length} row(s) rejected — nothing imported. Fix and upload again.`);
+      if (!r.committed) return toast.info(`${r.accepted.length} row(s) valid — review the preview and confirm.`);
+      setFile(null);
+      ["pa_owner_rates", "od_discounts"].forEach((k) => qc.invalidateQueries({ queryKey: ["calc-master", k] }));
+      ["calc-settings", "calc-meta", "calc-audit"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      const parts = Object.entries(r.imported).map(([k, n]) => `${n} ${KIND_LABEL[k] ?? k}`);
+      toast.success(parts.length ? `Imported ${parts.join(", ")}` : "No changes — all rates already match");
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  const pending = result && !result.committed && !result.errors.length && file;
   return (
     <div className="space-y-2 rounded-lg border border-blue-100 bg-white p-3" data-testid="bulk-rates-box">
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
-          <p className="text-xs text-slate-500">One Excel with sheets PA to Owner, Unnamed PA and OD Discount. Every row is checked first — any error and nothing is imported. Older rates stay in history.</p>
+          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule) and OD Discount (Commission Grid conditions). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
         </div>
         <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">
-          <Upload className="size-4" /> {up.isPending ? "Uploading…" : "Upload Excel"}
+          <Upload className="size-4" /> {up.isPending ? "Checking…" : "Upload Excel"}
           <input type="file" accept=".xlsx" className="hidden" data-testid="bulk-rates-file" disabled={up.isPending}
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) up.mutate(f); e.target.value = ""; }} />
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); up.mutate({ f, commit: false }); } e.target.value = ""; }} />
         </label>
       </div>
-      {result && result.errors.length > 0 && (
-        <ul className="max-h-40 overflow-auto rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800" data-testid="bulk-rates-errors">
-          {result.errors.map((er, i) => <li key={i}><b>{er.sheet}</b> row {er.row}: {er.error}</li>)}
-        </ul>
+      {result && !result.committed && (
+        <div className="grid gap-2 lg:grid-cols-2" data-testid="bulk-rates-preview">
+          <div className="rounded-md border border-emerald-200 bg-emerald-50 p-2 text-xs">
+            <p className="mb-1 font-semibold text-emerald-800" data-testid="bulk-rates-accepted-count">Accepted rows ({result.accepted.length})</p>
+            <ul className="max-h-48 space-y-0.5 overflow-auto text-emerald-900">
+              {result.accepted.map((a, i) => <li key={i} data-testid={`bulk-rates-accepted-${i}`}><b>{a.sheet}</b> row {a.row}: {a.summary}{a.note && <span className="ml-1 text-amber-700">({a.note})</span>}</li>)}
+            </ul>
+          </div>
+          <div className="rounded-md border border-red-200 bg-red-50 p-2 text-xs">
+            <p className="mb-1 font-semibold text-red-800" data-testid="bulk-rates-rejected-count">Rejected rows ({result.errors.length})</p>
+            <ul className="max-h-48 space-y-0.5 overflow-auto text-red-800" data-testid="bulk-rates-errors">
+              {result.errors.map((er, i) => <li key={i}><b>{er.sheet}</b> row {er.row}{er.column ? ` · column "${er.column}"` : ""}: {er.error}</li>)}
+              {!result.errors.length && <li>None</li>}
+            </ul>
+          </div>
+          {pending && (
+            <div className="flex gap-2 lg:col-span-2">
+              <Button size="sm" data-testid="bulk-rates-confirm" disabled={up.isPending} onClick={() => up.mutate({ f: file, commit: true })}>Confirm import</Button>
+              <Button size="sm" variant="outline" data-testid="bulk-rates-cancel" onClick={() => { setResult(null); setFile(null); }}>Cancel</Button>
+            </div>
+          )}
+        </div>
       )}
       {unmapped.length > 0 && (
         <p className="text-xs text-amber-700" data-testid="unmapped-products-note">Product Master items with no calculator category (not offered in New Quote — Admin review): {unmapped.join(", ")}</p>

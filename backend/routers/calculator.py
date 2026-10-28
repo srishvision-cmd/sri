@@ -8,20 +8,21 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
 
 from lib.auth import current_user, require_roles
-from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, compute, rank
+from lib.business_type import BUSINESS_TYPES
+from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, TP_LONG_TERM_DEFAULTS, compute, rank
 from lib.calc_pdf import quotation_pdf
 from lib.commission import commissions_for
 from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (CALC_PRODUCTS, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateError, BulkRateResult, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (CALC_PRODUCTS, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
 from models.masters import PRODUCT_TYPES, RTO_STATES
 from models.rto import TN_RTO
-from models.policy import PRODUCT_CATEGORIES
+from models.policy import AGE_BANDS, PRODUCT_CATEGORIES
 from models.user import User
 
 router = APIRouter(prefix="/calculator", tags=["calculator"])
@@ -43,6 +44,15 @@ async def _audit(user: User, entity: str, entity_id: str, action: str, note: Opt
 async def _ensure_seed() -> None:
     await _ensure_tppd_seed()
     await _ensure_tariff_seed()
+    await _ensure_long_term_tp_seed()
+
+
+async def _ensure_long_term_tp_seed() -> None:
+    """Additive, once: 3-yr (Private Car) / 5-yr (Two Wheeler) bundled TP rows; existing 1-year rows untouched."""
+    if await db.calc_masters.count_documents({"kind": "tp_rates", "data.term_years": {"$gt": 1}}, limit=1):
+        return
+    await db.calc_masters.insert_many([MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="Long-term TP rates (seed)").model_dump()
+                                       for d in TP_LONG_TERM_DEFAULTS])
 
 
 async def _ensure_tariff_seed() -> None:
@@ -480,6 +490,9 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     quotes = [x for x in q.quotes if not wanted or x.insurer in wanted]
     if not quotes:
         raise HTTPException(status_code=400, detail="Select at least one insurer for the PDF")
+    bad = [x for x in quotes if x.status == "incomplete"]
+    if bad:
+        raise HTTPException(status_code=400, detail="Incomplete premium — fix and save a new revision first: " + "; ".join(f"{x.insurer}: {', '.join(x.reasons[:3])}" for x in bad))
     s = await _settings()
     who = await db.users.find_one({"id": q.agent_id or q.created_by_id}, {"_id": 0, "full_name": 1, "username": 1, "mobile": 1, "email": 1}) or {}
     contact = {"name": who.get("full_name") or q.agent_name or q.created_by_name, "code": (who.get("username") or "").upper() or None, "mobile": who.get("mobile"), "email": who.get("email")}
@@ -629,20 +642,31 @@ async def analysis_excel(months: int = 12, user: User = Depends(staff)):
                     headers={"Content-Disposition": f'attachment; filename="Quote_Analysis_{today_iso()}.xlsx"'})
 
 
-# ---------- bulk rate upload (PA to Owner, Unnamed PA, OD discount — one Excel workbook) ----------
+# ---------- bulk rate upload (PA to Owner, Unnamed PA global rule, OD discount — one Excel workbook) ----------
+ALL = "All"
+OD_COLS = ["Rule Name", "Insurer", "Product Category", "Product Sub Categories", "NCB", "Cover", "RTOs", "Makes", "Model", "Fuel Types", "Vehicle Ages",
+           "Business Types", "CC Min", "CC Max", "GVW Min", "GVW Max", "Seating Min", "Seating Max", "Discount %", "Effective From", "Effective To", "Status"]
+OD_REQUIRED = ["Rule Name", "Insurer", "Product Category", "Product Sub Categories", "NCB", "Discount %", "Effective From"]
 BULK_SHEETS = {
-    "PA to Owner": ("pa_owner_rates", ["Insurer", "Product Category", "Premium (Rs)", "Effective From", "Effective To"]),
-    "Unnamed PA": ("unnamed_pa_rates", ["Insurer", "Product Category", "Rate per Rs 10,000 per Seat", "Effective From", "Effective To"]),
-    "OD Discount": ("od_discounts", ["Insurer", "Product Category", "Product Sub Categories", "NCB (any / with / without)", "RTOs", "Makes", "Model",
-                                     "Fuel Types", "Discount %", "Rule Name", "Effective From", "Effective To"]),
+    "PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From", "Effective To", "Status"],
+    "Unnamed PA": ["Product Category", "Rate per Rs 10,000 per Seat"],
+    "OD Discount": OD_COLS,
 }
+INSTRUCTIONS = [
+    ("General", "Every sheet is validated before anything is saved. Any rejected row = nothing is imported. Upload shows a preview first; confirm to save."),
+    ("General", "Dates: YYYY-MM-DD or DD-MM-YYYY. Status: Active / Inactive (blank = Active). Lists: comma separated. Existing rows are kept as history; the newest upload wins."),
+    ("PA to Owner", "Fixed ₹ premium per insurer. Product Category: All, Two Wheeler, Private Car, GCV, PCV, Misc D (a specific category beats All)."),
+    ("Unnamed PA", "GLOBAL rule — no insurer. Pre-filled with the current rates; premium = (SI per seat ÷ 10,000) × rate × covered seats. Product Category: All or one category."),
+    ("OD Discount", "Same conditions as a Commission Grid rule and matched by the grid's own matcher (most specific rule wins, then newest)."),
+    ("OD Discount", "Mandatory: " + ", ".join(OD_REQUIRED) + ". Write All for 'Product Sub Categories' to cover every sub category of the Product Category."),
+    ("OD Discount", "NCB: any / with / without. Cover: any / package / saod / satp (blank = any). Condition columns left blank do not restrict the rule (Commission Grid wildcard)."),
+    ("OD Discount", "Vehicle Ages: " + ", ".join(AGE_BANDS) + ". Business Types: " + ", ".join(BUSINESS_TYPES) + "."),
+]
 
 
-def _cell_date(v, required: bool) -> Optional[str]:
+def _cell_date(v) -> Optional[str]:
     from datetime import date, datetime
     if v in (None, ""):
-        if required:
-            return today_iso()
         return None
     if isinstance(v, (datetime, date)):
         return (v.date() if isinstance(v, datetime) else v).isoformat()
@@ -659,33 +683,121 @@ def _list(v) -> List[str]:
     return [x.strip() for x in str(v or "").replace(";", ",").split(",") if x.strip()]
 
 
+def _blank(v) -> bool:
+    return v is None or str(v).strip() == ""
+
+
+class _Cell(ValueError):
+    def __init__(self, column: str, msg: str):
+        super().__init__(msg)
+        self.column = column
+
+
+def _num(r: dict, col: str, required: bool = False) -> Optional[float]:
+    if _blank(r.get(col)):
+        if required:
+            raise _Cell(col, f"{col} is required")
+        return None
+    try:
+        return float(str(r[col]).replace(",", "").replace("₹", "").strip())
+    except ValueError:
+        raise _Cell(col, f'{col} must be a number (got "{r[col]}")')
+
+
+def _canon_insurer(raw, names: List[str]) -> tuple:
+    s = str(raw or "").strip()
+    if not s:
+        raise _Cell("Insurer", "Insurer is required")
+    from lib.insurer_names import family_key
+    compact = lambda x: "".join(family_key(x))  # noqa: E731 — "godigit" = "Go Digit"
+    words = set(family_key(s))
+    fam = ([n for n in names if same_family(n, s)] or [n for n in names if compact(n) == compact(s)]
+           or [n for n in names if words and words <= set(family_key(n))])  # "Digit" → "Go Digit" (only when unique)
+    hit = next((n for n in names if n.lower() == s.lower()), None) or (fam[0] if len(fam) == 1 else None)
+    if not hit and len(fam) > 1:
+        raise _Cell("Insurer", f'Insurer "{s}" matches more than one company ({", ".join(fam)}) — use the exact master name')
+    if not hit:
+        raise _Cell("Insurer", f'Insurer "{s}" is not in the Insurance Company Master')
+    return hit, (None if hit == s else f'insurer "{s}" → {hit}')
+
+
+def _status(r: dict) -> bool:
+    s = str(r.get("Status") or "Active").strip().lower()
+    if s not in ("active", "inactive"):
+        raise _Cell("Status", "Status must be Active or Inactive")
+    return s == "active"
+
+
+def _dates(r: dict, required: bool) -> tuple:
+    try:
+        frm = _cell_date(r.get("Effective From"))
+    except ValueError as e:
+        raise _Cell("Effective From", str(e))
+    if not frm:
+        if required:
+            raise _Cell("Effective From", "Effective From is required")
+        frm = today_iso()
+    try:
+        to = _cell_date(r.get("Effective To"))
+    except ValueError as e:
+        raise _Cell("Effective To", str(e))
+    if to and to < frm:
+        raise _Cell("Effective To", "Effective To is before Effective From")
+    return frm, to
+
+
+def _category(r: dict, allow_all: bool) -> Optional[str]:
+    cat = str(r.get("Product Category") or "").strip()
+    if not cat:
+        raise _Cell("Product Category", "Product Category is required")
+    if allow_all and cat.lower() == "all":
+        return None
+    hit = next((c for c in CALC_PRODUCTS if c.lower() == cat.lower() or (c == "Misc D" and cat.lower() in ("misc-d", "misc d / tractor", "misc-d/tractor"))), None)
+    if not hit:
+        raise _Cell("Product Category", f'Product Category "{cat}" must be {"All, " if allow_all else ""}{", ".join(CALC_PRODUCTS)}')
+    return hit
+
+
 @router.get("/masters-bulk/template")
 async def bulk_template(_: User = Depends(admin_only)):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from lib.excel_safe import neutralise_formulas
     wb = Workbook()
-    wb.remove(wb.active)
-    eg = {"PA to Owner": ["HDFC ERGO", "Private Car", 320, today_iso(), ""], "Unnamed PA": ["HDFC ERGO", "Private Car", 50, today_iso(), ""],
-          "OD Discount": ["HDFC ERGO", "Private Car", "Private Car Package", "with", "TN01, TN02", "Maruti Suzuki", "", "Petrol", 55, "HDFC PC with NCB", today_iso(), ""]}
-    for sheet, (_, cols) in BULK_SHEETS.items():
+    ins = wb.active
+    ins.title = "Instructions"
+    ins.append(["Sheet", "Rule"])
+    for row in INSTRUCTIONS:
+        ins.append(list(row))
+    ins.column_dimensions["A"].width, ins.column_dimensions["B"].width = 16, 140
+    s = await _settings()
+    ins.append([])
+    ins.append(["Example (do not paste as is)", "PA to Owner: Go Digit | All | 320 | 2026-11-01 | | Active"])
+    ins.append(["Example (do not paste as is)", "OD Discount: Digit PC with NCB TN09 | Go Digit | Private Car | Private Car Package | with | package | TN09 | | | Diesel | | | 1000 | 1500 | | | | | 55 | 2026-11-01 | | Active"])
+    # data sheets hold only real data: Unnamed PA is pre-filled with the CURRENT global rule (importing it unchanged changes nothing)
+    eg = {"PA to Owner": [], "OD Discount": [],
+          "Unnamed PA": [[p, s.unnamed_pa_rate_per_10000[p]] for p in CALC_PRODUCTS if p in s.unnamed_pa_rate_per_10000]}
+    for sheet, cols in BULK_SHEETS.items():
         ws = wb.create_sheet(sheet)
         ws.append(cols)
         for c in ws[1]:
-            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8")
-        ws.append(eg[sheet])
+            req = sheet != "OD Discount" or c.value in OD_REQUIRED
+            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8" if req else "64748B")
+        for r in eg[sheet]:
+            ws.append(r)
         for i in range(len(cols)):
-            ws.column_dimensions[chr(65 + i)].width = 24
+            ws.column_dimensions[chr(65 + i)].width = 22
     ls = wb.create_sheet("Lists")
-    ls.append(["Insurers (Insurance Company Master)", "Product Category", "Product Sub Categories (Product Master)"])
+    ls.append(["Insurers (Insurance Company Master)", "Product Category", "Product Sub Categories (Product Master)", "Vehicle Ages", "Business Types"])
     for c in ls[1]:
         c.font = Font(bold=True)
     names, sub = await _insurer_names(), _subcats()
-    pairs = [(c, p) for c in CALC_PRODUCTS for p in sub[c]]
+    pairs = [(ALL, "")] + [(c, p) for c in CALC_PRODUCTS for p in sub[c]]
     for i in range(max(len(names), len(pairs))):
-        ls.append([names[i] if i < len(names) else None, pairs[i][0] if i < len(pairs) else None, pairs[i][1] if i < len(pairs) else None])
-    for col in "ABC":
-        ls.column_dimensions[col].width = 36
+        ls.append([names[i] if i < len(names) else None, pairs[i][0] if i < len(pairs) else None, pairs[i][1] if i < len(pairs) else None,
+                   AGE_BANDS[i] if i < len(AGE_BANDS) else None, BUSINESS_TYPES[i] if i < len(BUSINESS_TYPES) else None])
+    for col in "ABCDE":
+        ls.column_dimensions[col].width = 34
     neutralise_formulas(wb)
     out = io.BytesIO()
     wb.save(out)
@@ -694,8 +806,8 @@ async def bulk_template(_: User = Depends(admin_only)):
 
 
 @router.post("/masters-bulk", response_model=BulkRateResult)
-async def bulk_upload(file: UploadFile = File(...), user: User = Depends(admin_only)):
-    """All-or-nothing: every row is validated first; any error → nothing imported. Existing rows stay (history); newest upload wins."""
+async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: User = Depends(admin_only)):
+    """Validate the whole workbook; commit=false → preview (accepted / rejected / normalised). commit=true saves only when nothing is rejected."""
     from openpyxl import load_workbook
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
@@ -707,54 +819,105 @@ async def bulk_upload(file: UploadFile = File(...), user: User = Depends(admin_o
     if not any(s in wb.sheetnames for s in BULK_SHEETS):
         raise HTTPException(status_code=400, detail=f"No rate sheet found — expected sheets: {', '.join(BULK_SHEETS)}")
     names, sub = await _insurer_names(), _subcats()
+    cur = await _settings()
     rows: List[MasterRow] = []
+    unnamed: dict = {}
+    accepted: List[BulkRateAccepted] = []
     errors: List[BulkRateError] = []
-    for sheet, (kind, cols) in BULK_SHEETS.items():
+    for sheet, cols in BULK_SHEETS.items():
         if sheet not in wb.sheetnames:
             continue
-        for n, vals in enumerate(wb[sheet].iter_rows(min_row=2, values_only=True), start=2):
-            r = dict(zip(cols, list(vals) + [None] * len(cols)))
-            if all(v in (None, "") for v in r.values()):
+        it = wb[sheet].iter_rows(values_only=True)
+        header = [str(h or "").strip() for h in next(it, [])]
+        missing = [c for c in cols if c not in header]
+        if missing:
+            errors.append(BulkRateError(sheet=sheet, row=1, column=", ".join(missing), error="Missing column(s) — download the latest template"))
+            continue
+        for n, vals in enumerate(it, start=2):
+            r = {h: v for h, v in zip(header, vals) if h}
+            if all(_blank(v) for v in r.values()):
                 continue
             try:
-                ins = next((x for x in names if same_family(x, str(r["Insurer"] or "").strip())), None)
-                if not ins:
-                    raise ValueError(f'Insurer "{r["Insurer"] or ""}" is not in the Insurance Company Master')
-                cat = str(r["Product Category"] or "").strip()
-                if cat not in CALC_PRODUCTS:
-                    raise ValueError(f'Product Category "{cat}" must be one of {", ".join(CALC_PRODUCTS)}')
-                if kind == "pa_owner_rates":
-                    data = {"insurer": ins, "product_type": cat, "premium": float(r["Premium (Rs)"])}
-                elif kind == "unnamed_pa_rates":
-                    data = {"insurer": ins, "product_type": cat, "rate_per_10000": float(r["Rate per Rs 10,000 per Seat"])}
+                if sheet == "PA to Owner":
+                    ins, note = _canon_insurer(r.get("Insurer"), names)
+                    cat = _category(r, True)
+                    prem = _num(r, "PA to Owner Premium (Rs)", True)
+                    if prem < 0:
+                        raise _Cell("PA to Owner Premium (Rs)", "Premium cannot be negative")
+                    frm, to = _dates(r, True)
+                    rows.append(MasterRow(kind="pa_owner_rates", data=PaOwnerRateRow(insurer=ins, product_type=cat, premium=prem).model_dump(),
+                                          effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, note=note, summary=f"{ins} · {cat or ALL} · ₹{prem:g} · from {frm}{f' to {to}' if to else ''}"))
+                elif sheet == "Unnamed PA":
+                    cat = _category(r, True)
+                    rate = _num(r, "Rate per Rs 10,000 per Seat", True)
+                    if rate < 0:
+                        raise _Cell("Rate per Rs 10,000 per Seat", "Rate cannot be negative")
+                    for p in ([cat] if cat else CALC_PRODUCTS):
+                        unnamed[p] = rate
+                    same = all(cur.unnamed_pa_rate_per_10000.get(p) == rate for p in ([cat] if cat else CALC_PRODUCTS))
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · {cat or ALL} · ₹{rate:g} per ₹10,000 per seat",
+                                                     note="unchanged" if same else "changes the global rate"))
                 else:
-                    prods = _list(r["Product Sub Categories"])
+                    for col in OD_REQUIRED:
+                        if _blank(r.get(col)):
+                            raise _Cell(col, f"{col} is required")
+                    ins, note = _canon_insurer(r.get("Insurer"), names)
+                    cat = _category(r, False)
+                    prods = [] if str(r["Product Sub Categories"]).strip().lower() == "all" else _list(r["Product Sub Categories"])
                     bad = [p for p in prods if p not in sub[cat]]
                     if bad:
-                        raise ValueError(f'{", ".join(bad)} not mapped to {cat} in the Product Master')
-                    ncb = str(r["NCB (any / with / without)"] or "any").strip().lower()
+                        raise _Cell("Product Sub Categories", f'{", ".join(bad)} not mapped to {cat} in the Product Master')
+                    ncb = str(r["NCB"]).strip().lower()
                     if ncb not in ("any", "with", "without"):
-                        raise ValueError("NCB must be any, with or without")
-                    if r["Discount %"] in (None, ""):
-                        raise ValueError("Discount % is required")
-                    data = {"insurer": ins, "product_type": cat, "products": prods, "ncb": ncb, "rtos": [x.upper() for x in _list(r["RTOs"])],
-                            "makes": _list(r["Makes"]), "model": str(r["Model"]).strip() if r["Model"] else None, "fuel_types": _list(r["Fuel Types"]),
-                            "discount_percent": float(r["Discount %"]), "name": str(r["Rule Name"]).strip() if r["Rule Name"] else None, "source": "Bulk upload"}
-                data = MASTER_MODELS[kind](**data).model_dump()
-                frm, to = _cell_date(r["Effective From"], True), _cell_date(r["Effective To"], False)
-                if to and to < frm:
-                    raise ValueError("Effective To is before Effective From")
-                rows.append(MasterRow(kind=kind, data=data, effective_from=frm, effective_to=to, updated_by_name=user.full_name))
-            except (TypeError, ValueError) as e:  # float(None) / pydantic ValidationError (a ValueError)
-                msg = str(e).split("\n")[0] if not hasattr(e, "errors") else "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())
-                errors.append(BulkRateError(sheet=sheet, row=n, error=msg if "float" not in msg else "A number is required"))
-    if errors:
-        return BulkRateResult(errors=errors)
-    if not rows:
+                        raise _Cell("NCB", "NCB must be any, with or without")
+                    cover = str(r.get("Cover") or "any").strip().lower()
+                    if cover not in ("any", "package", "saod", "satp"):
+                        raise _Cell("Cover", "Cover must be any, package, saod or satp")
+                    ages = _list(r.get("Vehicle Ages"))
+                    if [a for a in ages if a not in AGE_BANDS]:
+                        raise _Cell("Vehicle Ages", f"Vehicle Ages must be from: {', '.join(AGE_BANDS)}")
+                    bts = _list(r.get("Business Types"))
+                    if [b for b in bts if b not in BUSINESS_TYPES]:
+                        raise _Cell("Business Types", f"Business Types must be from: {', '.join(BUSINESS_TYPES)}")
+                    disc = _num(r, "Discount %", True)
+                    if not 0 <= disc <= 95:
+                        raise _Cell("Discount %", "Discount % must be between 0 and 95")
+                    rng = {k: _num(r, c) for k, c in [("cc_min", "CC Min"), ("cc_max", "CC Max"), ("gvw_min", "GVW Min"), ("gvw_max", "GVW Max"),
+                                                       ("seating_min", "Seating Min"), ("seating_max", "Seating Max")]}
+                    for lo, hi, col in [("cc_min", "cc_max", "CC Max"), ("gvw_min", "gvw_max", "GVW Max"), ("seating_min", "seating_max", "Seating Max")]:
+                        if rng[lo] is not None and rng[hi] is not None and rng[hi] < rng[lo]:
+                            raise _Cell(col, f"{col} is below the minimum")
+                    frm, to = _dates(r, True)
+                    data = OdDiscountRow(insurer=ins, product_type=cat, name=str(r["Rule Name"]).strip(), products=prods, rtos=[x.upper().replace(" ", "") for x in _list(r.get("RTOs"))],
+                                         ncb=ncb, cover=cover, makes=_list(r.get("Makes")), model=str(r["Model"]).strip() if not _blank(r.get("Model")) else None,
+                                         fuel_types=_list(r.get("Fuel Types")), vehicle_ages=ages, business_types=bts, discount_percent=disc, source="Bulk upload",
+                                         **rng).model_dump()
+                    rows.append(MasterRow(kind="od_discounts", data=data, effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                    conds = [f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in [("Sub", prods or [ALL]), ("NCB", ncb), ("Cover", cover), ("RTO", data["rtos"]),
+                                                                                              ("Make", data["makes"]), ("Model", data["model"]), ("Fuel", data["fuel_types"])] if v and v != "any"]
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, note=note, summary=f"{data['name']} · {ins} · {cat} · {disc:g}% · {' · '.join(conds)} · from {frm}"))
+            except _Cell as e:
+                errors.append(BulkRateError(sheet=sheet, row=n, column=e.column, error=str(e)))
+            except ValueError as e:  # pydantic ValidationError
+                msg = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()) if hasattr(e, "errors") else str(e)
+                errors.append(BulkRateError(sheet=sheet, row=n, error=msg))
+    if not errors and not accepted:
         raise HTTPException(status_code=400, detail="The workbook has no rate rows")
-    await db.calc_masters.insert_many([r.model_dump() for r in rows])
-    counts: dict = {}
+    res = BulkRateResult(accepted=accepted, errors=errors)
+    if errors or not commit:
+        return res
+    if rows:
+        await db.calc_masters.insert_many([r.model_dump() for r in rows])
+    changed = {p: r for p, r in unnamed.items() if cur.unnamed_pa_rate_per_10000.get(p) != r}
+    if changed:  # global rule → new settings version (quotes keep the version they used)
+        body = cur.model_dump(include=set(CalcSettings.model_fields))
+        body["unnamed_pa_rate_per_10000"] = {**cur.unnamed_pa_rate_per_10000, **changed}
+        await db.calc_settings.insert_one(SettingsDoc(**body, version=cur.version + 1, effective_from=today_iso(), updated_by_name=user.full_name).model_dump())
     for r in rows:
-        counts[r.kind] = counts.get(r.kind, 0) + 1
-    await _audit(user, "bulk_rates", file.filename or "upload", "bulk upload", ", ".join(f"{k}: {v}" for k, v in counts.items()))
-    return BulkRateResult(imported=counts)
+        res.imported[r.kind] = res.imported.get(r.kind, 0) + 1
+    if changed:
+        res.imported["unnamed_pa_global"] = len(changed)
+    res.committed = True
+    await _audit(user, "bulk_rates", file.filename or "upload", "bulk upload", ", ".join(f"{k}: {v}" for k, v in res.imported.items()) or "no changes")
+    return res
