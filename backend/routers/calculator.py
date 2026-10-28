@@ -1007,3 +1007,44 @@ async def rate_coverage(_: User = Depends(admin_only)):
         if cells:
             out.append(CoverageRow(insurer=ins, cells=cells, missing=sum((c.od_rules == 0) + (c.pa_owner is None) for c in cells)))
     return out
+
+
+@router.get("/rate-coverage/excel")
+async def rate_coverage_excel(user: User = Depends(admin_only)):
+    """Gaps only: one summary sheet + one sheet per insurer (to send to that insurer for rates)."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from lib.excel_safe import neutralise_formulas
+    rows = await rate_coverage(user)
+    head = ["Insurer", "Product Category", "Missing", "OD Discount rules in force", "PA to Owner premium (Rs)"]
+    gaps = [(r.insurer, c.product_type, " + ".join(x for x, miss in [("OD Discount", c.od_rules == 0), ("PA to Owner", c.pa_owner is None)] if miss),
+             c.od_rules, c.pa_owner) for r in rows for c in r.cells if c.od_rules == 0 or c.pa_owner is None]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "All gaps"
+
+    def fill(sheet, data):
+        sheet.append(head)
+        for c in sheet[1]:
+            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8")
+        for d in data:
+            sheet.append(list(d))
+        for col, w in zip("ABCDE", (30, 18, 26, 24, 24)):
+            sheet.column_dimensions[col].width = w
+        sheet.freeze_panes = "A2"
+
+    fill(ws, gaps)
+    ws.append([])
+    ws.append([f"Generated {today_iso()} · {len(gaps)} gap(s) across {len({g[0] for g in gaps})} insurer(s) · restricted insurer / product pairs are not listed"])
+    used: set = set()
+    for ins in sorted({g[0] for g in gaps}):
+        title = re.sub(r"[\[\]:*?/\\]", "", ins)[:28] or "Insurer"
+        while title in used:
+            title = title[:26] + str(len(used) % 10)
+        used.add(title)
+        fill(wb.create_sheet(title), [g for g in gaps if g[0] == ins])
+    neutralise_formulas(wb)
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="Rate_Coverage_Gaps_{today_iso()}.xlsx"'})

@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
+import { apiDelete, apiGet, apiGetDownload, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import type { BulkRateResult, CoverageRow, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 
@@ -249,6 +249,7 @@ function RateCoverage() {
     <div className="space-y-2" data-testid="rate-coverage">
       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
         <p className="mr-auto">Rates in force today for every enabled insurer × product (restricted pairs are skipped). A quote for a red cell shows INCOMPLETE until the rate is added.</p>
+        <Button size="sm" variant="outline" data-testid="rate-coverage-export" onClick={() => apiGetDownload("/calculator/rate-coverage/excel", "Rate_Coverage_Gaps.xlsx").then(() => toast.success("Gaps Excel downloaded — one sheet per insurer")).catch(onError)}><FileDown className="size-4" /> Download gaps (Excel)</Button>
         <label className="flex items-center gap-1.5"><input type="checkbox" data-testid="rate-coverage-gaps-only" checked={onlyGaps} onChange={(e) => setOnlyGaps(e.target.checked)} /> Only insurers with gaps</label>
         <span data-testid="rate-coverage-summary">{(q.data ?? []).filter((r) => r.missing > 0).length} of {q.data?.length ?? 0} insurers have gaps</span>
       </div>
