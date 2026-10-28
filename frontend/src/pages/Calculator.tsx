@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SimpleSelect } from "@/components/SimpleSelect";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -172,6 +172,23 @@ export default function Calculator() {
     }
     save.mutate();
   };
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const getPdf = async (inline: boolean) => {
+    const path = pdfUrl(inline)?.replace(/^\/api/, "");
+    if (!path) return;
+    const sel = pdfPick.length ? pdfPick : cols;
+    const skipped = sel.filter((n) => preview.data?.quotes.find((q) => q.insurer === n)?.status === "incomplete");
+    setPdfBusy(true);
+    try {
+      await (inline ? apiGetOpen : apiGetDownload)(path, "Quotation.pdf");
+      if (skipped.length) toast.warning(`Left out of the PDF (incomplete premium): ${skipped.join(", ")}`);
+      else if (!inline) toast.success("Quotation PDF downloaded");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setPdfBusy(false);
+    }
+  };
   const pdfUrl = (inline: boolean) => savedId ? `/api/calculator/quotes/${savedId}/pdf?insurers=${encodeURIComponent((pdfPick.length ? pdfPick : cols).join("|"))}${inline ? "&inline=true" : ""}` : null;
   const reset = () => { setV(BLANK); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
   const showComm = meta.data?.can_see_commission ?? false;
@@ -231,7 +248,7 @@ export default function Calculator() {
         <div className="flex max-w-full flex-wrap gap-2">
         <Button variant="outline" size="sm" data-testid="calc-save-draft-top" disabled={!ins.length || save.isPending} onClick={doSave}><Save className="size-4" /> Save Draft</Button>
         <Button variant="outline" size="sm" data-testid="calc-load-previous" onClick={() => nav("/calculator/quotes")}><FolderOpen className="size-4" /> Load from Previous</Button>
-        {pdfUrl(false) ? <a href={pdfUrl(false)!} data-testid="calc-pdf-top"><Button size="sm" className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><FileDown className="size-4" /> Generate PDF (Selected)</Button></a>
+        {pdfUrl(false) ? <Button size="sm" data-testid="calc-pdf-top" disabled={pdfBusy} onClick={() => getPdf(false)} className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><FileDown className="size-4" /> {pdfBusy ? "Preparing…" : "Generate PDF (Selected)"}</Button>
           : <Button size="sm" disabled className="bg-[#1D4ED8] text-white" data-testid="calc-pdf-top-disabled" title="Save the quotation first"><FileDown className="size-4" /> Generate PDF (Selected)</Button>}
         </div>
       </div>
@@ -411,9 +428,9 @@ export default function Calculator() {
                   {cols.map((n) => <label key={n} className="flex items-center gap-2 py-0.5"><Checkbox data-testid={`calc-pdf-pick-${slug(n)}`} checked={pdfPick.includes(n)} onCheckedChange={(c) => setPdfPick((p) => (c ? [...p, n] : p.filter((x) => x !== n)))} /> {n}</label>)}
                 </div>
               )}
-              {pdfUrl(false) ? <a href={pdfUrl(false)!} className="block" data-testid="calc-generate-pdf"><Button className="w-full bg-[#1D4ED8] text-white hover:bg-[#1E40AF]">Generate PDF (Selected)</Button></a>
+              {pdfUrl(false) ? <Button data-testid="calc-generate-pdf" disabled={pdfBusy} onClick={() => getPdf(false)} className="w-full bg-[#1D4ED8] text-white hover:bg-[#1E40AF]">{pdfBusy ? "Preparing…" : "Generate PDF (Selected)"}</Button>
                 : <Button disabled className="w-full bg-[#1D4ED8] text-white" data-testid="calc-generate-pdf-disabled" title="Save the quotation first">Generate PDF (Selected)</Button>}
-              {pdfUrl(true) ? <a href={pdfUrl(true)!} target="_blank" rel="noreferrer" className="block" data-testid="calc-preview-pdf"><Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]">Preview PDF</Button></a>
+              {pdfUrl(true) ? <Button variant="outline" data-testid="calc-preview-pdf" disabled={pdfBusy} onClick={() => getPdf(true)} className="w-full border-[#2563EB] text-[#1D4ED8]">Preview PDF</Button>
                 : <Button variant="outline" disabled className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-preview-pdf-disabled">Preview PDF</Button>}
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-save-draft" disabled={!ins.length || save.isPending} onClick={doSave}>{savedId ? "Save Changes (new revision)" : "Save Draft"}</Button>
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-reset" onClick={reset}>Reset Form</Button>

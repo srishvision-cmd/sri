@@ -70,3 +70,37 @@ export async function apiDownload(path: string, form: FormData, fallbackName: st
   a.remove();
   URL.revokeObjectURL(url);
 }
+
+/** GET a file (e.g. a PDF); errors come back as ApiError so the page can toast them instead of showing raw JSON. */
+async function fetchFile(path: string, fallbackName: string): Promise<{ url: string; name: string }> {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new ApiError(res.status, errBody);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;
+  return { url: URL.createObjectURL(await res.blob()), name };
+}
+
+/** Save a GET file to the device (Downloads) — the app page stays where it is. */
+export async function apiGetDownload(path: string, fallbackName: string): Promise<void> {
+  const { url, name } = await fetchFile(path, fallbackName);
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Open a GET file in a new browser tab (tab opened first so pop-up blockers allow it). */
+export async function apiGetOpen(path: string, fallbackName: string): Promise<void> {
+  const w = window.open("", "_blank");
+  try {
+    const { url } = await fetchFile(path, fallbackName);
+    if (w) w.location.href = url;
+    else window.open(url, "_blank");
+  } catch (e) {
+    w?.close();
+    throw e;
+  }
+}

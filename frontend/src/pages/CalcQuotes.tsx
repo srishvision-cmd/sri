@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { apiGet, apiPost } from "@/lib/api";
+import { apiGet, apiGetDownload, apiPost } from "@/lib/api";
 import { errorMessage, money } from "@/lib/fields";
 import type { Quotation, User } from "@/lib/types";
 
@@ -55,7 +55,7 @@ export default function CalcQuotes() {
                   <TableCell>
                     <div className="flex flex-wrap justify-end gap-1">
                       <Link to={`/calculator?id=${q.id}`}><Button size="sm" variant="outline" data-testid={`quote-edit-${q.number}`}><Pencil className="size-3.5" /> Edit</Button></Link>
-                      <a href={`/api/calculator/quotes/${q.id}/pdf`} data-testid={`quote-pdf-${q.number}`}><Button size="sm" variant="outline"><FileDown className="size-3.5" /> PDF</Button></a>
+                      <Button size="sm" variant="outline" data-testid={`quote-pdf-${q.number}`} onClick={() => apiGetDownload(`/calculator/quotes/${q.id}/pdf`, `${q.number}.pdf`).catch((e) => toast.error(errorMessage(e)))}><FileDown className="size-3.5" /> PDF</Button>
                       {q.status === "draft" && okIns.length > 0 && (
                         <>
                           <SimpleSelect testId={`quote-finalise-pick-${q.number}`} value={pick[q.id] ?? ""} onChange={(x) => setPick((p) => ({ ...p, [q.id]: x }))} placeholder="Insurer" className="min-w-28" options={okIns.map((n) => ({ value: n, label: n }))} />

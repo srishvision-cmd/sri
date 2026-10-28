@@ -487,12 +487,12 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     """Built on demand from the saved quotation and streamed — never stored (only a download log line)."""
     q = Quotation(**await _load(id, user))
     wanted = [n for n in (insurers or "").split("|") if n]
-    quotes = [x for x in q.quotes if not wanted or x.insurer in wanted]
-    if not quotes:
+    picked = [x for x in q.quotes if not wanted or x.insurer in wanted]
+    if not picked:
         raise HTTPException(status_code=400, detail="Select at least one insurer for the PDF")
-    bad = [x for x in quotes if x.status == "incomplete"]
-    if bad:
-        raise HTTPException(status_code=400, detail="Incomplete premium — fix and save a new revision first: " + "; ".join(f"{x.insurer}: {', '.join(x.reasons[:3])}" for x in bad))
+    quotes = [x for x in picked if x.status != "incomplete"]  # incomplete insurers are left out — never printed as a premium
+    if not quotes:
+        raise HTTPException(status_code=400, detail="No complete premium to print — " + "; ".join(f"{x.insurer}: {', '.join(x.reasons[:2])}" for x in picked))
     s = await _settings()
     who = await db.users.find_one({"id": q.agent_id or q.created_by_id}, {"_id": 0, "full_name": 1, "username": 1, "mobile": 1, "email": 1}) or {}
     contact = {"name": who.get("full_name") or q.agent_name or q.created_by_name, "code": (who.get("username") or "").upper() or None, "mobile": who.get("mobile"), "email": who.get("email")}
