@@ -659,14 +659,14 @@ OD_COLS = ["Rule Name", "Insurer", "Product Category", "Product Sub Categories",
 OD_REQUIRED = ["Rule Name", "Insurer", "Product Category", "Product Sub Categories", "NCB", "Discount %", "Effective From"]
 BULK_SHEETS = {
     "PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From", "Effective To", "Status"],
-    "Unnamed PA": ["Product Category", "Rate per Rs 10,000 per Seat"],
+    "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"],
     "OD Discount": OD_COLS,
 }
 INSTRUCTIONS = [
     ("General", "Every sheet is validated before anything is saved. Any rejected row = nothing is imported. Upload shows a preview first; confirm to save."),
     ("General", "Dates: YYYY-MM-DD or DD-MM-YYYY. Status: Active / Inactive (blank = Active). Lists: comma separated. Existing rows are kept as history; the newest upload wins."),
     ("PA to Owner", "Fixed ₹ premium per insurer. Product Category: All, Two Wheeler, Private Car, GCV, PCV, Misc D (a specific category beats All)."),
-    ("Unnamed PA", "GLOBAL rule — no insurer. Pre-filled with the current rates; premium = (SI per seat ÷ 10,000) × rate × covered seats. Product Category: All or one category."),
+    ("Unnamed PA", "GLOBAL rule — one value for every insurer and product (not GCV). Pre-filled with the current rate; e.g. ₹50 → SI ₹1 lakh = ₹50 per seat, ₹2 lakh = ₹100 per seat; 5 seats × ₹1 lakh = ₹250."),
     ("OD Discount", "Same conditions as a Commission Grid rule and matched by the grid's own matcher (most specific rule wins, then newest)."),
     ("OD Discount", "Mandatory: " + ", ".join(OD_REQUIRED) + ". Write All for 'Product Sub Categories' to cover every sub category of the Product Category."),
     ("OD Discount", "NCB: any / with / without. Cover: any / package / saod / satp (blank = any). Condition columns left blank do not restrict the rule (Commission Grid wildcard)."),
@@ -675,9 +675,9 @@ INSTRUCTIONS = [
 
 
 REQUIRED_COLS = {"PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From"],
-                 "Unnamed PA": ["Product Category", "Rate per Rs 10,000 per Seat"], "OD Discount": OD_REQUIRED}
+                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED}
 HEADER_ALIAS = {"Premium (Rs)": "PA to Owner Premium (Rs)", "Premium": "PA to Owner Premium (Rs)", "NCB (any / with / without)": "NCB",
-                "Rate per 10,000 per Seat": "Rate per Rs 10,000 per Seat"}  # earlier template versions
+                "Premium per 1 Lakh SI per Seat": "Premium per Rs 1 Lakh SI per Seat", "Premium per Rs 1,00,000 SI per Seat": "Premium per Rs 1 Lakh SI per Seat"}  # earlier template versions
 
 
 def _cell_date(v) -> Optional[str]:
@@ -792,7 +792,7 @@ async def bulk_template(_: User = Depends(admin_only)):
     ins.append(["Example (do not paste as is)", "OD Discount: Digit PC with NCB TN09 | Go Digit | Private Car | Private Car Package | with | package | TN09 | | | Diesel | | | 1000 | 1500 | | | | | 55 | 2026-11-01 | | Active"])
     # data sheets hold only real data: Unnamed PA is pre-filled with the CURRENT global rule (importing it unchanged changes nothing)
     eg = {"PA to Owner": [], "OD Discount": [],
-          "Unnamed PA": [[p, s.unnamed_pa_rate_per_10000[p]] for p in CALC_PRODUCTS if p in s.unnamed_pa_rate_per_10000]}
+          "Unnamed PA": [[s.unnamed_pa_per_lakh]]}
     for sheet, cols in BULK_SHEETS.items():
         ws = wb.create_sheet(sheet)
         ws.append(cols)
@@ -803,17 +803,65 @@ async def bulk_template(_: User = Depends(admin_only)):
             ws.append(r)
         for i in range(len(cols)):
             ws.column_dimensions[chr(65 + i)].width = 22
+    # Lists sheet → dropdowns on every rule column (single-value columns are strict; list columns suggest values but allow "A, B")
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from models.masters import FUEL_TYPES, MAKES
+    sub = _subcats()
+    lists = {
+        "Insurers (Insurance Company Master)": await _insurer_names(),
+        "Product Category": [ALL] + CALC_PRODUCTS,
+        "Product Sub Categories (Product Master)": [ALL] + [p for c in CALC_PRODUCTS for p in sub[c]],
+        "NCB": ["any", "with", "without"], "Cover": ["any", "package", "saod", "satp"], "Status": ["Active", "Inactive"],
+        "RTOs": sorted({c for c in TN_RTO.values()} | {f"{st}{i:02d}" for st, _, n in RTO_STATES for i in range(1, n + 1)}),
+        "Makes": sorted({m for ms in MAKES.values() for m in ms}), "Fuel Types": FUEL_TYPES, "Vehicle Ages": AGE_BANDS, "Business Types": BUSINESS_TYPES,
+    }
     ls = wb.create_sheet("Lists")
-    ls.append(["Insurers (Insurance Company Master)", "Product Category", "Product Sub Categories (Product Master)", "Vehicle Ages", "Business Types"])
-    for c in ls[1]:
-        c.font = Font(bold=True)
-    names, sub = await _insurer_names(), _subcats()
-    pairs = [(ALL, "")] + [(c, p) for c in CALC_PRODUCTS for p in sub[c]]
-    for i in range(max(len(names), len(pairs))):
-        ls.append([names[i] if i < len(names) else None, pairs[i][0] if i < len(pairs) else None, pairs[i][1] if i < len(pairs) else None,
-                   AGE_BANDS[i] if i < len(AGE_BANDS) else None, BUSINESS_TYPES[i] if i < len(BUSINESS_TYPES) else None])
-    for col in "ABCDE":
-        ls.column_dimensions[col].width = 34
+    ref: dict = {}
+    for ci, (head, vals) in enumerate(lists.items(), start=1):
+        col = get_column_letter(ci)
+        ls.cell(row=1, column=ci, value=head).font = Font(bold=True)
+        for ri, val in enumerate(vals, start=2):
+            ls.cell(row=ri, column=ci, value=val)
+        ls.column_dimensions[col].width = 30
+        ref[head] = (col, len(vals) + 1)
+
+    def dv(ws, header: str, list_head: str, strict: bool, skip_all: bool = False):
+        cols = [c.value for c in ws[1]]
+        if header not in cols:
+            return
+        col, last = ref[list_head]
+        v = DataValidation(type="list", formula1=f"=Lists!${col}${3 if skip_all else 2}:${col}${last}", allow_blank=True, showErrorMessage=strict,
+                           errorTitle="Pick from the list", error=f"Choose a {header} from the dropdown")
+        if not strict:
+            v.promptTitle, v.prompt, v.showInputMessage = header, "Pick one, or type several separated by commas", True
+        ws.add_data_validation(v)
+        letter = get_column_letter(cols.index(header) + 1)
+        v.add(f"{letter}2:{letter}1000")
+
+    pa, od, up = wb["PA to Owner"], wb["OD Discount"], wb["Unnamed PA"]
+    dv(pa, "Insurer", "Insurers (Insurance Company Master)", True)
+    dv(pa, "Product Category", "Product Category", True)
+    dv(pa, "Status", "Status", True)
+    for h, lh, strict, skip in [("Insurer", "Insurers (Insurance Company Master)", True, False), ("Product Category", "Product Category", True, True),
+                                ("Product Sub Categories", "Product Sub Categories (Product Master)", False, False), ("NCB", "NCB", True, False),
+                                ("Cover", "Cover", True, False), ("RTOs", "RTOs", False, False), ("Makes", "Makes", False, False),
+                                ("Fuel Types", "Fuel Types", False, False), ("Vehicle Ages", "Vehicle Ages", False, False),
+                                ("Business Types", "Business Types", False, False), ("Status", "Status", True, False)]:
+        dv(od, h, lh, strict, skip)
+    num = DataValidation(type="decimal", operator="between", formula1="0", formula2="95", allow_blank=True, showErrorMessage=True, error="Discount % must be 0–95")
+    od.add_data_validation(num)
+    num.add(f"{get_column_letter(OD_COLS.index('Discount %') + 1)}2:{get_column_letter(OD_COLS.index('Discount %') + 1)}1000")
+    for ws, h in [(pa, "PA to Owner Premium (Rs)"), (up, "Premium per Rs 1 Lakh SI per Seat")]:
+        pos = DataValidation(type="decimal", operator="greaterThanOrEqual", formula1="0", allow_blank=True, showErrorMessage=True, error="Enter a premium in ₹ (0 or more)")
+        ws.add_data_validation(pos)
+        letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
+        pos.add(f"{letter}2:{letter}1000")
+    for ws, h in [(pa, "Effective From"), (pa, "Effective To"), (od, "Effective From"), (od, "Effective To")]:
+        d = DataValidation(type="date", operator="greaterThan", formula1="36526", allow_blank=True, showErrorMessage=True, error="Enter a date (YYYY-MM-DD)")
+        ws.add_data_validation(d)
+        letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
+        d.add(f"{letter}2:{letter}1000")
     neutralise_formulas(wb)
     out = io.BytesIO()
     wb.save(out)
@@ -867,15 +915,15 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
                 elif sheet == "Unnamed PA":
                     if not _blank(r.get("Insurer")) and str(r["Insurer"]).strip().lower() != "all":
                         raise _Cell("Insurer", "Unnamed PA is a global rule — leave Insurer blank or All")
-                    cat = _category(r, True)
-                    rate = _num(r, "Rate per Rs 10,000 per Seat", True)
+                    col = "Premium per Rs 1 Lakh SI per Seat"
+                    rate = _num(r, col, True)
                     if rate < 0:
-                        raise _Cell("Rate per Rs 10,000 per Seat", "Rate cannot be negative")
-                    for p in ([cat] if cat else CALC_PRODUCTS):
-                        unnamed[p] = rate
-                    same = all(cur.unnamed_pa_rate_per_10000.get(p) == rate for p in ([cat] if cat else CALC_PRODUCTS))
-                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · {cat or ALL} · ₹{rate:g} per ₹10,000 per seat",
-                                                     note="unchanged" if same else "changes the global rate"))
+                        raise _Cell(col, "Premium cannot be negative")
+                    if "rate" in unnamed and unnamed["rate"] != rate:
+                        raise _Cell(col, "Unnamed PA is one global rate — use a single row")
+                    unnamed["rate"] = rate
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · ₹{rate:g} per ₹1 lakh SI per seat",
+                                                     note="unchanged" if cur.unnamed_pa_per_lakh == rate else f"changes the global rate from ₹{cur.unnamed_pa_per_lakh:g}"))
                 else:
                     for col in OD_REQUIRED:
                         if _blank(r.get(col)):
@@ -927,10 +975,10 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
         return res
     if rows:
         await db.calc_masters.insert_many([r.model_dump() for r in rows])
-    changed = {p: r for p, r in unnamed.items() if cur.unnamed_pa_rate_per_10000.get(p) != r}
+    changed = {"rate": unnamed["rate"]} if "rate" in unnamed and unnamed["rate"] != cur.unnamed_pa_per_lakh else {}
     if changed:  # global rule → new settings version (quotes keep the version they used)
         body = cur.model_dump(include=set(CalcSettings.model_fields))
-        body["unnamed_pa_rate_per_10000"] = {**cur.unnamed_pa_rate_per_10000, **changed}
+        body["unnamed_pa_per_lakh"] = changed["rate"]
         await db.calc_settings.insert_one(SettingsDoc(**body, version=cur.version + 1, effective_from=today_iso(), updated_by_name=user.full_name).model_dump())
     for r in rows:
         res.imported[r.kind] = res.imported.get(r.kind, 0) + 1

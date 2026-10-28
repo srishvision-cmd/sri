@@ -287,8 +287,8 @@ def test_api_bulk_old_template_and_rate_coverage():
         ws.append(["Insurer", "Product Category", "Premium (Rs)", "Effective From", "Effective To"])  # earlier template headers
         ws.append(["New India", "all", 330, "2099-01-01", None])
         u = wb.create_sheet("Unnamed PA")
-        u.append(["Insurer", "Product Category", "Rate per Rs 10,000 per Seat"])
-        u.append(["All", "Private Car", 5])
+        u.append(["Premium per Rs 1 Lakh SI per Seat"])
+        u.append([50])
         o = wb.create_sheet("OD Discount")
         o.append(["Insurer", "Product Category", "Product Sub Categories", "NCB (any / with / without)", "Discount %", "Rule Name", "Effective From"])
         o.append(["TATA AIG", "GCV", "All", "with", 30, "Tata GCV NCB", "2099-01-01"])
@@ -353,9 +353,8 @@ def test_acceptance_ncb_rules_and_covers():
     assert g.breakdown.final_premium == g.breakdown.net_od + g.breakdown.addons + g.breakdown.tp - g.breakdown.tppd_discount + g.breakdown.pa_owner \
         + g.breakdown.unnamed_pa + g.breakdown.paid_driver + g.breakdown.ll_employees + g.breakdown.gst
     # Unnamed PA (global rule) at ₹50: ₹1,00,000 SI = ₹500 per seat
-    c50 = {**c, "settings": c["settings"].model_copy(update={"unnamed_pa_rate_per_10000": {**c["settings"].unnamed_pa_rate_per_10000, "Private Car": 50}})}
-    u = compute(base, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50, pa_owner=False, unnamed_pa=True, unnamed_pa_si=100000, unnamed_pa_seats=1), c50)
-    assert u.breakdown.unnamed_pa == 500
+    up = lambda si, seats: compute(base, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50, pa_owner=False, unnamed_pa=True, unnamed_pa_si=si, unnamed_pa_seats=seats), c).breakdown.unnamed_pa  # noqa: E731
+    assert (up(100000, 1), up(200000, 1), up(100000, 5)) == (50, 100, 250)  # ₹50 per ₹1 lakh per seat
 
 
 

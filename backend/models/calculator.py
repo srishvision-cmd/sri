@@ -170,7 +170,8 @@ class CalcSettings(BaseModel):
     ncb_slabs: List[float] = [0, 20, 25, 35, 45, 50]
     pa_owner_premium: Dict[str, float] = {"Two Wheeler": 375, "Private Car": 375, "PCV": 375, "GCV": 375, "Misc D": 375}
     pa_owner_si: float = 1500000
-    unnamed_pa_rate_per_10000: Dict[str, float] = {"Two Wheeler": 7, "Private Car": 5, "PCV": 6, "GCV": 6, "Misc D": 6}
+    unnamed_pa_rate_per_10000: Dict[str, float] = {"Two Wheeler": 7, "Private Car": 5, "PCV": 6, "GCV": 6, "Misc D": 6}  # legacy (kept for old versions)
+    unnamed_pa_per_lakh: float = 50  # GLOBAL Unnamed PA: ₹ per ₹1,00,000 SI per covered seat (all products except GCV)
     tw_pa_paid_driver: float = 50  # compulsory, Two Wheelers only
     ll_paid_driver: float = 50  # every product except GCV
     ll_employee_per_person: float = 50  # GCV legal liability to coolies / cleaners / employees, per person

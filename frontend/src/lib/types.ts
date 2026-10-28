@@ -1947,6 +1947,7 @@ export interface CalcSettings {
   pa_owner_premium: Record<string, number>;
   pa_owner_si: number;
   unnamed_pa_rate_per_10000: Record<string, number>;
+  unnamed_pa_per_lakh: number;
   tw_pa_paid_driver: number;
   ll_paid_driver: number;
   ll_employee_per_person: number;

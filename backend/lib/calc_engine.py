@@ -394,15 +394,15 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
         if inp.unnamed_pa and v.product_type == "GCV":
             reasons.append("Unnamed Passenger PA is not applicable to GCV — not charged")
         elif inp.unnamed_pa:  # global rule (Calculator settings) — same rate for every insurer
-            ur = s.unnamed_pa_rate_per_10000.get(v.product_type)
+            ur = s.unnamed_pa_per_lakh
             seats = inp.unnamed_pa_seats or v.seating or (2 if v.product_type == "Two Wheeler" else 5)
-            if ur is None:
-                incomplete.append(f"Unnamed PA global rate is not set for {v.product_type} — add it in Calculator Masters → Settings")
+            if not ur:
+                incomplete.append("Unnamed PA global rate is not set — add it in Calculator Masters → Settings")
             elif inp.unnamed_pa_si <= 0:
                 incomplete.append("Enter the Unnamed PA sum insured per seat")
-            else:
-                b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * D(str(ur)) * seats))
-                applied["unnamed_pa_rule"] = {"source": "global", "rate_per_10000": ur, "seats": seats, "si": inp.unnamed_pa_si, "settings_version": ctx.get("settings_version")}
+            else:  # ₹1 lakh SI → ₹50 per seat; ₹2 lakh → ₹100 per seat; × covered seats
+                b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 100000 * D(str(ur)) * seats))
+                applied["unnamed_pa_rule"] = {"source": "global", "per_lakh": ur, "seats": seats, "si": inp.unnamed_pa_si, "settings_version": ctx.get("settings_version")}
         if v.product_type not in ("GCV", "Two Wheeler") and inp.ll_paid_driver:  # Two Wheelers: no driver cover; GCV: separate employee LL
             b.paid_driver = _f(_m(s.ll_paid_driver))
         if v.product_type == "GCV" and inp.ll_employees:
