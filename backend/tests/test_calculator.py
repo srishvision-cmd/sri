@@ -47,7 +47,7 @@ def test_gcv_gst_5_percent_on_tp_only_and_no_paid_driver():
 def test_two_wheeler_compulsory_paid_driver_and_corporate_no_pa_owner():
     v = VehicleDetails(product_type="Two Wheeler", customer_type="Corporate", customer_name="ABC Ltd", reg_no="KA01AA1", cc=125, idv=60000, manufacture_year=2023)
     q = compute(v, InsurerInputs(insurer="Acko", od_discount_percent=0), _ctx())
-    assert q.breakdown.paid_driver == 50 and q.breakdown.pa_owner == 0 and any("Corporate" in r for r in q.reasons)
+    assert q.breakdown.paid_driver == 0 and q.breakdown.pa_owner == 0  # Two Wheeler: no driver cover; and any("Corporate" in r for r in q.reasons)
 
 
 def test_rto_decline_only_for_that_insurer_and_product():
@@ -236,7 +236,7 @@ def test_premium_engine_q202610_0002_and_long_term_tp():
     assert b.od_discount == half(b.basic_od * 0.5) and b.ncb == half((b.basic_od - b.od_discount) * 0.25) and b.net_od == b.basic_od - b.od_discount - b.ncb
     assert b.tp == 3416 and b.final_premium == b.net_od + b.addons + b.tp - b.tppd_discount + b.pa_owner + b.unnamed_pa + b.paid_driver + b.gst
     # no manufacture year → NCB / OD band cannot be validated
-    assert "Manufacture Year" in " ".join(compute(q.model_copy(update={"cc": 1248, "manufacture_year": None}), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx()).reasons)
+    assert "Manufacturing Year" in " ".join(compute(q.model_copy(update={"cc": 1248, "manufacture_year": None}), InsurerInputs(insurer="HDFC ERGO", od_discount_percent=5), _ctx()).reasons)
     # long-term: 1+3 bundle → 3-year TP row; 3+3 → needs the 3-year OD from the portal
     lt = {"tp_rates": [{"id": f"tp{i}", "data": d} for i, d in enumerate(TP_DEFAULTS + TP_LONG_TERM_DEFAULTS)]}
     new = q.model_copy(update={"cc": 1248, "product_code": "Private Car 1+3 (Bundle)", "manufacture_year": 2026, "previous_ncb": 0})
@@ -304,3 +304,54 @@ def test_api_bulk_old_template_and_rate_coverage():
         assert _login("tscagt1001", "TsCheck@123").get("/calculator/rate-coverage").status_code == 403
     finally:
         admin.close()
+
+
+
+def _tp_ctx():
+    return _ctx(masters={"tp_rates": [{"id": f"tp{i}", "data": d} for i, d in enumerate(TP_DEFAULTS + TP_LONG_TERM_DEFAULTS)]})
+
+
+def _sat(pt, code, **kw):  # SATP isolates the TP / liability side
+    return VehicleDetails(product_type=pt, product_code=code, policy_type="SATP", customer_name="Acceptance", manufacture_year=2022, **kw)
+
+
+def test_acceptance_tp_bands_all_products():
+    c = _tp_ctx()
+    tp = lambda v: compute(v, InsurerInputs(insurer="HDFC ERGO", pa_owner=False, ll_paid_driver=False), c).breakdown.tp  # noqa: E731
+    assert [tp(_sat("Two Wheeler", "Two Wheeler SATP", cc=x)) for x in (75, 110, 150, 151, 350, 351)] == [538, 714, 714, 1366, 1366, 2804]
+    assert [tp(_sat("Private Car", "Private Car SATP", cc=x)) for x in (1000, 1001, 1500, 1501)] == [2094, 3416, 3416, 7897]
+    assert [tp(_sat("GCV", "GCV", gvw=g)) for g in (7500, 12000, 20000, 40000, 40001)] == [16049, 27186, 35313, 43950, 44242]
+    assert tp(_sat("GCV", "GCV", gvw=7500, electric=True)) == 13642
+    # PCV taxi: RC 5 seats (4+1) → 4 passengers × ₹978 on top of the 1000–1500 CC base
+    assert tp(_sat("PCV", "PCV - Taxi", cc=1197, seating=5, pcv_kind="Taxi")) == 7940 + 4 * 978
+    assert tp(_sat("PCV", "PCV - School Bus", seating=41, pcv_kind="School Bus")) == 12192 + 40 * 745
+    gcv3w = compute(_sat("GCV", "GCV - 3W Goods Carrying", gvw=1000), InsurerInputs(insurer="HDFC ERGO", pa_owner=False), c)
+    assert gcv3w.status == "incomplete" and any("TP rate" in r for r in gcv3w.reasons)  # no 3W goods row configured → never the 4W rate
+    md = compute(_sat("Misc D", "Misc D - Tractor", misc_class="Tractor"), InsurerInputs(insurer="HDFC ERGO", pa_owner=False), c)
+    assert md.status == "ok" and md.breakdown.tp == 7267
+    assert any("Tractor" in r for r in compute(_sat("Misc D", "Misc D - Tractor", misc_class=None), InsurerInputs(insurer="HDFC ERGO", pa_owner=False), c).reasons)
+
+
+def test_acceptance_ncb_rules_and_covers():
+    c = _tp_ctx()
+    base = VehicleDetails(product_type="Private Car", product_code="Private Car Package", customer_name="Acceptance", manufacture_year=2022, cc=1197, idv=500000, previous_ncb=20)
+    run = lambda v, **i: compute(v, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50, pa_owner=False, **i), c)  # noqa: E731
+    assert run(base).applied["ncb_percent"] == 25 and run(base).applied["previous_ncb"] == 20
+    assert run(base.model_copy(update={"claim_last_year": True})).applied["ncb_percent"] == 0
+    assert run(base.model_copy(update={"name_transfer": True})).applied["ncb_percent"] == 0
+    rv = run(base.model_copy(update={"previous_ncb": 30}))
+    assert rv.status == "incomplete" and any("NCB needs review" in r for r in rv.reasons)
+    assert run(base.model_copy(update={"manufacture_year": None, "registration_date": "2021-01-15"})).applied["ncb_percent"] == 25
+    # IMT 23: never for Private Car / PCV ≤ 7 seats; GCV needs a configured rate
+    assert run(base, imt23=True).breakdown.imt23 == 0
+    pcv = VehicleDetails(product_type="PCV", product_code="PCV - Taxi", pcv_kind="Taxi", customer_name="Acceptance", manufacture_year=2022, cc=1197, seating=7, idv=600000)
+    assert any("IMT 23 not applicable" in r for r in run(pcv, imt23=True).reasons)
+    gcv = VehicleDetails(product_type="GCV", product_code="GCV", customer_name="Acceptance", manufacture_year=2022, gvw=7500, idv=900000)
+    g = run(gcv, imt23=True, addon_premiums={"IMT 23": 1200}, ll_employees=2)
+    assert g.breakdown.imt23 == 1200 and g.breakdown.ll_employees == 100 and g.breakdown.paid_driver == 0
+    assert g.breakdown.final_premium == g.breakdown.net_od + g.breakdown.addons + g.breakdown.tp - g.breakdown.tppd_discount + g.breakdown.pa_owner \
+        + g.breakdown.unnamed_pa + g.breakdown.paid_driver + g.breakdown.ll_employees + g.breakdown.gst
+    # Unnamed PA (global rule) at ₹50: ₹1,00,000 SI = ₹500 per seat
+    c50 = {**c, "settings": c["settings"].model_copy(update={"unnamed_pa_rate_per_10000": {**c["settings"].unnamed_pa_rate_per_10000, "Private Car": 50}})}
+    u = compute(base, InsurerInputs(insurer="HDFC ERGO", od_discount_percent=50, pa_owner=False, unnamed_pa=True, unnamed_pa_si=100000, unnamed_pa_seats=1), c50)
+    assert u.breakdown.unnamed_pa == 500

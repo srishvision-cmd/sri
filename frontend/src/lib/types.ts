@@ -1831,6 +1831,9 @@ export interface VehicleDetails {
   idv?: number | null;
   previous_ncb: number;
   claim_last_year: boolean;
+  name_transfer?: boolean;
+  registration_date?: string | null;
+  misc_class?: "Tractor" | "Other Than Tractor" | null;
   engine_no?: string | null;
   chassis_no?: string | null;
   existing_tp_insurer?: string | null;
@@ -1852,12 +1855,14 @@ export interface InsurerInputs {
   unnamed_pa_seats?: number | null;
   tppd_restricted: boolean;
   ll_paid_driver: boolean;
+  imt23?: boolean;
+  ll_employees?: number;
   override_decline: boolean;
   override_reason?: string | null;
 }
 export interface Breakdown {
   basic_od: number; od_discount: number; ncb: number; net_od: number; tp: number; tppd_discount: number; pa_owner: number; unnamed_pa: number;
-  paid_driver: number; addons: number; addon_lines: Record<string, number>; gst_od: number; gst_tp: number; gst: number; final_premium: number;
+  paid_driver: number; ll_employees: number; imt23: number; addons: number; addon_lines: Record<string, number>; gst_od: number; gst_tp: number; gst: number; final_premium: number;
 }
 export interface InsurerQuote {
   insurer: string;
@@ -1944,6 +1949,7 @@ export interface CalcSettings {
   unnamed_pa_rate_per_10000: Record<string, number>;
   tw_pa_paid_driver: number;
   ll_paid_driver: number;
+  ll_employee_per_person: number;
   tppd_restricted_discount: Record<string, number>;
   tppd_default_limit: string;
   zone_a_rtos: string[];
@@ -1960,6 +1966,7 @@ export interface CalcMeta {
   products: CalcProduct[];
   product_subcategories: Record<string, string[]>;
   unmapped_products: string[];
+  tp_bands: TpBand[];
   rto_locations: Record<string, string>;
   rto_states: Record<string, string>;
   addon_covers: string[];
@@ -2026,4 +2033,16 @@ export interface CoverageRow {
   insurer: string;
   cells: CoverageCell[];
   missing: number;
+}
+
+export interface TpBand {
+  id: string;
+  product_type: string;
+  label: string;
+  segment?: string | null;
+  electric: boolean;
+  min_cc: number; max_cc: number; min_gvw: number; max_gvw: number; min_seats: number; max_seats: number;
+  premium: number;
+  per_passenger: number;
+  term_years?: number;
 }

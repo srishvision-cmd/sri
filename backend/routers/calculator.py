@@ -143,7 +143,8 @@ async def _ctx(user: User) -> dict:
 
 
 PCV_PRODUCT = {"Taxi": "PCV - Taxi", "Bus": "PCV - Bus", "School Bus": "PCV - School Bus", "3W": "PCV - 3W Auto"}
-PCV_KIND_OF = {p: k for k, p in PCV_PRODUCT.items()}
+PCV_KIND_OF = {**{p: k for k, p in PCV_PRODUCT.items()}, "PCV - Maxi Cab": "Bus", "PCV - Staff Bus": "Bus"}  # >6 passengers non-school → bus tariff
+MISC_CLASS_OF = {"Misc D - Tractor": "Tractor", "Misc D - Others": "Other Than Tractor"}
 
 
 def _subcats() -> dict:
@@ -175,6 +176,10 @@ def _apply_product(v) -> None:
         v.policy_type = "SAOD" if code.endswith("SAOD") else "SATP" if code.endswith("SATP") else "Package"
     if code in PCV_KIND_OF:
         v.pcv_kind = PCV_KIND_OF[code]
+    if code in MISC_CLASS_OF:
+        v.misc_class = MISC_CLASS_OF[code]
+    if v.product_type in ("GCV", "Misc D") or (v.product_type == "PCV" and (v.seating or 0) > 10):
+        v.cc = None  # not a rating input for these vehicles (hidden on the form)
 
 
 def _product_category(v) -> str:
@@ -250,6 +255,7 @@ async def meta(user: User = Depends(staff)):
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
                     product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [],
+                    tp_bands=[{"id": r["id"], **r["data"]} for r in (await _masters_today()).get("tp_rates", []) if int(r["data"].get("term_years") or 1) == 1],
                     rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES})
 
 

@@ -98,7 +98,22 @@ def _within(v: Optional[float], lo: float, hi: float) -> bool:
 
 
 def vehicle_age(v: VehicleDetails, today: date) -> float:
+    if v.registration_date:
+        try:
+            rd = date.fromisoformat(v.registration_date[:10])
+            return max((today - rd).days / 365.25, 0)
+        except ValueError:
+            pass
     return max(today.year - v.manufacture_year, 0) if v.manufacture_year else 0
+
+
+def passengers_of(v: VehicleDetails) -> int:
+    """PCV TP is charged on passengers EXCLUDING the driver: RC seating 5 (4+1) → 4 passengers."""
+    return max((v.seating or 0) - 1, 0) if v.product_type == "PCV" else (v.seating or 0)
+
+
+def is_gcv_3w(v: VehicleDetails) -> bool:
+    return v.product_type == "GCV" and "3W" in (v.product_code or "")
 
 
 def rto_of(v: VehicleDetails) -> str:
@@ -114,11 +129,16 @@ def zone_of(v: VehicleDetails, s: CalcSettings) -> str:
 
 
 def segment_of(v: VehicleDetails) -> Optional[str]:
-    return v.gcv_carrier if v.product_type == "GCV" else v.pcv_kind if v.product_type == "PCV" else None
+    return v.gcv_carrier if v.product_type == "GCV" else v.pcv_kind if v.product_type == "PCV" else v.misc_class if v.product_type == "Misc D" else None
 
 
 def _seg_ok(row: dict, v: VehicleDetails) -> bool:
-    return not row.get("segment") or row["segment"] == segment_of(v)
+    seg = row.get("segment") or ""
+    if v.product_type == "GCV" and seg.startswith("3W") != is_gcv_3w(v):  # 3-wheeler goods carriers have their own TP rows ("3W" / "3W Public")
+        return False
+    if seg.startswith("3W") and v.product_type == "GCV":
+        return seg in ("3W", f"3W {v.gcv_carrier}")
+    return not seg or seg == segment_of(v)
 
 
 def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float) -> Optional[dict]:
@@ -132,21 +152,39 @@ def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float) -> O
 
 
 def tp_rate_row(rows: List[dict], v: VehicleDetails, years: int = 1) -> Optional[dict]:
-    seats = v.seating or 0
-    for r in rows:
-        d = r["data"]
-        if d["product_type"] == v.product_type and int(d.get("term_years") or 1) == years and bool(d.get("electric")) == v.electric and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
-                and _within(v.gvw, d["min_gvw"], d["max_gvw"]) and d["min_seats"] <= seats <= d["max_seats"]:
-            return r
-    return None
+    seats = passengers_of(v)
+    hits = [r for r in rows if (d := r["data"])["product_type"] == v.product_type and int(d.get("term_years") or 1) == years and bool(d.get("electric")) == v.electric
+            and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) and _within(v.gvw, d["min_gvw"], d["max_gvw"]) and d["min_seats"] <= seats <= d["max_seats"]]
+    return max(hits, key=lambda r: bool(r["data"].get("segment"))) if hits else None  # a segment-specific row beats a generic one
+
+
+def ncb_check(v: VehicleDetails, s: CalcSettings, age: float) -> tuple:
+    """(eligible NCB %, note, needs_review). Next slab only when the previous policy had no claim and the owner is unchanged."""
+    slabs = sorted(s.ncb_slabs)
+    if v.policy_type == "SATP":
+        return 0, "NCB applies to OD only", False
+    if v.previous_ncb not in slabs:
+        return 0, f"Previous NCB {v.previous_ncb:g}% is not an approved slab ({', '.join(f'{x:g}' for x in slabs)}) — review", True
+    if age < 1:
+        return (0, "New vehicle — no NCB", False) if not v.previous_ncb else (0, "Previous NCB entered for a vehicle under 1 year old — review", True)
+    if v.claim_last_year:
+        return 0, "Claim in the previous policy year — NCB not eligible", False
+    if v.name_transfer:
+        return 0, "Name transferred within 12 months — previous owner's NCB is not carried", False
+    nxt = [x for x in slabs if x > v.previous_ncb]
+    return (nxt[0] if nxt else slabs[-1]), f"Previous {v.previous_ncb:g}% → next slab", False
 
 
 def applicable_ncb(v: VehicleDetails, s: CalcSettings, age: float) -> float:
-    if v.claim_last_year or v.policy_type == "SATP" or age < 1:
-        return 0
-    slabs = sorted(s.ncb_slabs)
-    nxt = [x for x in slabs if x > v.previous_ncb]
-    return nxt[0] if nxt else slabs[-1]
+    return ncb_check(v, s, age)[0]
+
+
+def imt23_block(v: VehicleDetails) -> Optional[str]:
+    if v.product_type in ("Two Wheeler", "Private Car"):
+        return f"not offered for {v.product_type}"
+    if v.product_type == "PCV" and (v.seating or 0) <= 7:
+        return "PCV up to 7 seats (6+1)"
+    return None
 
 
 def restriction_hit(cfg: Optional[dict], product: str, today: str) -> Optional[str]:
@@ -235,12 +273,16 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     if v.cc is None and (v.product_type in ("Private Car", "Two Wheeler") or (v.product_type == "PCV" and v.pcv_kind == "Taxi")):
         incomplete.append("Enter CC / kW")
     if v.product_type == "GCV" and v.gvw is None:
-        incomplete.append("Enter GVW")
+        incomplete.append("Select the GVW band")
+    if not v.manufacture_year and not v.registration_date:
+        incomplete.append("Enter the Registration Date or Manufacturing Year")
+    if v.product_type == "Misc D" and not v.misc_class:
+        incomplete.append("Select the vehicle classification: Tractor / Other Than Tractor")
+    if v.product_type == "PCV" and not v.seating:
+        incomplete.append("Enter the seating capacity as per RC (including driver)")
     if has_od:
         if not v.idv:
             incomplete.append("Enter IDV")
-        if not v.manufacture_year:
-            incomplete.append("Enter the Manufacture Year — needed for the OD rate band and NCB eligibility")
         row = od_rate_row(m.get("od_rates", []), v, zone, age)
         if inp.basic_od_override is not None:
             basic = _m(inp.basic_od_override)
@@ -255,9 +297,12 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             basic = D(0)
             incomplete.append("No OD rate in the OD tariff master for this vehicle")
         disc_pct = inp.od_discount_percent
-        ncb_pct = applicable_ncb(v, s, age)
+        ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age)
+        applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
+        if ncb_review:
+            incomplete.append(f"NCB needs review: {ncb_note}")
         if disc_pct is not None:
-            applied["od_discount"] = {"percent": disc_pct, "source": "insurer portal / quotation"}
+            applied["od_discount"] = {"percent": disc_pct, "source": "manual (insurer-confirmed)"}
         else:
             rule = ctx["od_rule_of"](v, inp.insurer, ncb_pct, age) if ctx.get("od_rule_of") else None
             if rule:
@@ -302,7 +347,24 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 applied.setdefault("addon_rates", {})[cover] = mr["id"]
             else:
                 incomplete.append(f"Enter the {cover} premium from the insurer portal")
-        b.addons = float(sum(D(str(x)) for x in b.addon_lines.values()))
+        if inp.imt23:  # IMT 23 — commercial vehicles only; never Two Wheeler / Private Car / PCV up to 7 seats (6+1)
+            na = imt23_block(v)
+            if na:
+                reasons.append(f"IMT 23 not applicable — {na}; not charged")
+            elif "IMT 23" in inp.addon_premiums:
+                b.imt23 = _f(_m(inp.addon_premiums["IMT 23"]))
+                applied["imt23"] = "insurer portal"
+            else:
+                mr = next((r for r in ins_addons if r["data"]["cover"] == "IMT 23"), None)
+                if mr and mr["data"].get("availability") == "not_available":
+                    reasons.append(f"IMT 23 is not offered by {inp.insurer} — not charged")
+                elif mr and (mr["data"].get("rate_percent_idv") is not None or mr["data"].get("flat_amount") is not None):
+                    d = mr["data"]
+                    b.imt23 = _f(_m(idv * D(str(d["rate_percent_idv"])) / 100 if d.get("rate_percent_idv") is not None else d["flat_amount"]))
+                    applied["imt23"] = mr["id"]
+                else:
+                    incomplete.append(f"IMT 23 rate is not set for {inp.insurer} ({v.product_type}) — add it in Calculator Masters → Add-on Rates (cover \"IMT 23\") or enter the portal premium")
+        b.addons = float(sum(D(str(x)) for x in b.addon_lines.values())) + b.imt23
 
     if has_tp:
         tr = tp_rate_row(m.get("tp_rates", []), v, tp_years)
@@ -310,9 +372,9 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             incomplete.append(f"No {tp_years}-year TP rate in the TP / statutory master for this vehicle" if tp_years > 1 else "No TP rate in the TP / statutory master for this vehicle")
         else:
             d = tr["data"]
-            tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(v.seating or 0)
+            tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(passengers_of(v))  # PCV: driver not counted as a passenger
             b.tp = _f(_m(tp))
-            applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "term_years": tp_years, "version": tr.get("version")}
+            applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "passengers": passengers_of(v), "term_years": tp_years, "version": tr.get("version")}
         tp_rule = _pick(m.get("tppd_discounts", []), inp.insurer, v, optional_insurer=True)
         applied["tppd_available"] = bool(tp_rule)
         if inp.tppd_restricted:
@@ -340,14 +402,15 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             else:
                 b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 10000 * D(str(ur)) * seats))
                 applied["unnamed_pa_rule"] = {"source": "global", "rate_per_10000": ur, "seats": seats, "si": inp.unnamed_pa_si, "settings_version": ctx.get("settings_version")}
-        if v.product_type == "Two Wheeler":
-            b.paid_driver = _f(_m(s.tw_pa_paid_driver))  # compulsory ₹50 PA to paid driver — Two Wheelers only
-        elif v.product_type != "GCV" and inp.ll_paid_driver:
+        if v.product_type not in ("GCV", "Two Wheeler") and inp.ll_paid_driver:  # Two Wheelers: no driver cover; GCV: separate employee LL
             b.paid_driver = _f(_m(s.ll_paid_driver))
+        if v.product_type == "GCV" and inp.ll_employees:
+            b.ll_employees = _f(_m(D(str(s.ll_employee_per_person)) * inp.ll_employees))
+            applied["ll_employees"] = {"persons": inp.ll_employees, "per_person": s.ll_employee_per_person}
 
     od_side = D(str(b.net_od)) + D(str(b.addons))
     basic_tp = D(str(b.tp)) - D(str(b.tppd_discount))
-    extras = D(str(b.pa_owner)) + D(str(b.unnamed_pa)) + D(str(b.paid_driver))
+    extras = D(str(b.pa_owner)) + D(str(b.unnamed_pa)) + D(str(b.paid_driver)) + D(str(b.ll_employees))
     gst_od = _m(od_side * D(str(s.gst_od_percent)) / 100)
     tp_pct = s.gst_tp_gcv_percent if v.product_type == "GCV" else s.gst_tp_other_percent
     gst_tp = _m(basic_tp * D(str(tp_pct)) / 100 + extras * D(str(s.gst_tp_other_percent)) / 100)

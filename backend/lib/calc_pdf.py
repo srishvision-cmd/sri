@@ -173,9 +173,9 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     veh = _box("2.  Vehicle Details", vt, half)
     pol = _box("3.  Policy Details", _side(_kv([("Product Category", v.product_type), ("Product", v.product_code or POLICY[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]),
                                            _kv([("Policy Tenure", "1 Year"), ("Cover Type", COVER[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]), half, half), W)
-    lines = [("Basic Own Damage (OD) Premium", b.basic_od), ("OD Discount (-)", b.od_discount), ("No Claim Bonus (-)", b.ncb), ("Net OD Premium", b.net_od),
+    lines = [("Basic Own Damage (OD) Premium", b.basic_od), ("OD Discount (-)", b.od_discount), (f"No Claim Bonus (-) — previous {x.applied.get('previous_ncb', 0):g}% → applied {x.applied.get('ncb_percent', 0):g}%", b.ncb), ("Net OD Premium", b.net_od),
              ("Third Party (TP) Premium", b.tp)]
-    lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner (1 year)", b.pa_owner), ("Unnamed PA", b.unnamed_pa), ("PA to Paid Driver / LL", b.paid_driver)) if val]
+    lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner (1 year)", b.pa_owner), ("Unnamed PA", b.unnamed_pa), ("PA to Paid Driver / LL", b.paid_driver), ("LL to Coolies / Cleaners / Employees", b.ll_employees)) if val]
     lines += [("Add-on Premium", b.addons), (f"GST @ {gst['od']:g}% (on OD + Add-ons)", b.gst_od), (f"GST @ {gst['tp']:g}% (on TP)", b.gst_tp)]
     ok = x.status not in STATUS_TEXT
     rows = [["S.No.", "Particulars", "Amount (Rs)"]] + [[str(n), Paragraph(l, P8), _rs(val) if ok else ""] for n, (l, val) in enumerate(lines, 1)]
@@ -191,7 +191,9 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     extra = [["Particulars", "Selected Option", "Premium (Rs)"],
              ["PA to Owner Cover", "Not allowed (Corporate)" if corp else (f"Rs {(i.pa_owner_si or 1500000):,.0f}" if i.pa_owner else "Not Selected"), _rs(b.pa_owner)],
              ["Unnamed PA Cover", f"Rs {i.unnamed_pa_si:,.0f} / person" if i.unnamed_pa else "Not Selected", _rs(b.unnamed_pa)],
-             [Paragraph("PA to Paid Driver / Legal Liability", P8), "Compulsory" if v.product_type == "Two Wheeler" else "Not applicable" if v.product_type == "GCV" else ("Selected" if i.ll_paid_driver else "Not Selected"), _rs(b.paid_driver)],
+             [Paragraph("PA to Paid Driver / Legal Liability", P8), "Not applicable" if v.product_type in ("GCV", "Two Wheeler") else ("Selected" if i.ll_paid_driver else "Not Selected"), _rs(b.paid_driver)],
+             *([[Paragraph("LL to Coolies / Cleaners", P8), f"{i.ll_employees} person(s)", _rs(b.ll_employees)]] if v.product_type == "GCV" and i.ll_employees else []),
+             *([["IMT 23", "Selected", _rs(b.imt23)]] if b.imt23 else []),
              ["TPPD Limit", "Rs 6,000 (restricted)" if i.tppd_restricted else "Rs 7.5 Lakh", f"-{_rs(b.tppd_discount)}" if b.tppd_discount else "Included"],
              ["Other Covers", ", ".join(k for k in b.addon_lines) or "Nil", _rs(b.addons) if b.addons else "-"]]
     ew = W - 94 * mm
@@ -226,7 +228,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     for l, k in lines[:5]:
         rows.append([l, *[_value(x, k) for x in quotes]])
     for l, _ in extras:
-        rows.append([l, *[(STATUS_TEXT[x.status] if x.status in STATUS_TEXT else _rs(x.breakdown.pa_owner + x.breakdown.unnamed_pa + x.breakdown.paid_driver - x.breakdown.tppd_discount)) for x in quotes]])
+        rows.append([l, *[(STATUS_TEXT[x.status] if x.status in STATUS_TEXT else _rs(x.breakdown.pa_owner + x.breakdown.unnamed_pa + x.breakdown.paid_driver + x.breakdown.ll_employees - x.breakdown.tppd_discount)) for x in quotes]])
     for l, k in lines[5:]:
         rows.append([l, *[_value(x, k) for x in quotes]])
     rows.append(["Final Premium (Rs)", *[_value(x, "final_premium") for x in quotes]])

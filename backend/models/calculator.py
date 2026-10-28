@@ -173,6 +173,7 @@ class CalcSettings(BaseModel):
     unnamed_pa_rate_per_10000: Dict[str, float] = {"Two Wheeler": 7, "Private Car": 5, "PCV": 6, "GCV": 6, "Misc D": 6}
     tw_pa_paid_driver: float = 50  # compulsory, Two Wheelers only
     ll_paid_driver: float = 50  # every product except GCV
+    ll_employee_per_person: float = 50  # GCV legal liability to coolies / cleaners / employees, per person
     tppd_restricted_discount: Dict[str, float] = {"Two Wheeler": 50, "Private Car": 100, "PCV": 150, "GCV": 200, "Misc D": 100}
     tppd_default_limit: str = "7.5 Lakh"
     zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",
@@ -235,9 +236,12 @@ class VehicleDetails(BaseModel):
     pcv_kind: Literal["Taxi", "Bus", "School Bus", "3W"] = "Taxi"
     gcv_carrier: Literal["Public", "Private"] = "Public"
     manufacture_year: Optional[int] = None
+    registration_date: Optional[str] = None  # YYYY-MM-DD; vehicle age uses it when given, else the manufacture year
+    misc_class: Optional[Literal["Tractor", "Other Than Tractor"]] = None  # Misc D vehicle classification
     idv: Optional[float] = Field(default=None, ge=0)
     previous_ncb: float = 0
     claim_last_year: bool = False
+    name_transfer: bool = False  # ownership transferred within the last 12 months → previous owner's NCB not carried
     engine_no: Optional[str] = None
     chassis_no: Optional[str] = None
     existing_tp_insurer: Optional[str] = None
@@ -260,6 +264,8 @@ class InsurerInputs(BaseModel):
     unnamed_pa_seats: Optional[int] = Field(default=None, ge=1, le=100)  # blank = vehicle seating
     tppd_restricted: bool = False
     ll_paid_driver: bool = True
+    imt23: bool = False  # IMT 23 (GCV / PCV above 7 seats / Misc D only) — premium from the add-on master (cover "IMT 23") or portal
+    ll_employees: int = Field(default=0, ge=0, le=50)  # GCV: legal liability to coolies / cleaners / employees (persons)
     override_decline: bool = False
     override_reason: Optional[str] = None
 
@@ -274,6 +280,8 @@ class Breakdown(BaseModel):
     pa_owner: float = 0
     unnamed_pa: float = 0
     paid_driver: float = 0
+    ll_employees: float = 0
+    imt23: float = 0
     addons: float = 0
     addon_lines: Dict[str, float] = {}
     gst_od: float = 0
@@ -353,6 +361,7 @@ class CalcMeta(BaseModel):
     products: List[str] = CALC_PRODUCTS
     product_subcategories: Dict[str, List[str]] = {}  # category → existing Product Master codes
     unmapped_products: List[str] = []  # Product Master codes with no verified calculator category (Admin review)
+    tp_bands: List[dict] = []  # 1-year TP master rows in force (CC / GVW / seating dropdowns are built from these)
     rto_locations: Dict[str, str] = {}  # RTO code → location (from the existing RTO master)
     rto_states: Dict[str, str] = {}  # state prefix → state name (fallback location)
     addon_covers: List[str] = ADDON_COVERS
