@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useOutletContext } from "react-router-dom";
-import { BadgeCheck, FileDown, Pencil, Search } from "lucide-react";
+import { BadgeCheck, FileDown, MessageCircle, Pencil, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiGet, apiGetDownload, apiPost } from "@/lib/api";
+import { quoteMessage, shareQuoteOnWhatsApp, waNumber } from "@/lib/whatsapp";
 import { errorMessage, money } from "@/lib/fields";
 import type { Quotation, User } from "@/lib/types";
 
@@ -56,6 +57,11 @@ export default function CalcQuotes() {
                     <div className="flex flex-wrap justify-end gap-1">
                       <Link to={`/calculator?id=${q.id}`}><Button size="sm" variant="outline" data-testid={`quote-edit-${q.number}`}><Pencil className="size-3.5" /> Edit</Button></Link>
                       <Button size="sm" variant="outline" data-testid={`quote-pdf-${q.number}`} onClick={() => apiGetDownload(`/calculator/quotes/${q.id}/pdf`, `${q.number}.pdf`).catch((e) => toast.error(errorMessage(e)))}><FileDown className="size-3.5" /> PDF</Button>
+                      <Button size="sm" variant="outline" data-testid={`quote-whatsapp-${q.number}`} title={waNumber(q.vehicle.mobile) ? `Send to ${q.vehicle.mobile}` : "No valid customer mobile — pick the contact in WhatsApp"}
+                        className="border-[#16A34A] text-[#15803D] hover:bg-[#F0FDF4]"
+                        onClick={() => shareQuoteOnWhatsApp(`/calculator/quotes/${q.id}/pdf`, q.number, q.vehicle.mobile, quoteMessage(q.number, q.vehicle, q.quotes))
+                          .then((how) => how === "opened" && toast.success("PDF downloaded — attach it in the WhatsApp chat that just opened")).catch((e) => toast.error(errorMessage(e)))}>
+                        <MessageCircle className="size-3.5" /> WhatsApp</Button>
                       {q.status === "draft" && okIns.length > 0 && (
                         <>
                           <SimpleSelect testId={`quote-finalise-pick-${q.number}`} value={pick[q.id] ?? ""} onChange={(x) => setPick((p) => ({ ...p, [q.id]: x }))} placeholder="Insurer" className="min-w-28" options={okIns.map((n) => ({ value: n, label: n }))} />

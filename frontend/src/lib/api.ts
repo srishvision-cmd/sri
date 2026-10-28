@@ -104,3 +104,14 @@ export async function apiGetOpen(path: string, fallbackName: string): Promise<vo
     throw e;
   }
 }
+
+/** GET a file as a Blob plus its server filename (for sharing). */
+export async function apiGetBlob(path: string, fallbackName: string): Promise<{ blob: Blob; name: string }> {
+  const res = await fetch(`${BASE}${path}`);
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => null);
+    throw new ApiError(res.status, errBody);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;
+  return { blob: await res.blob(), name };
+}
