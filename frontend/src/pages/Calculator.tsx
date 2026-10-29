@@ -651,7 +651,7 @@ export default function Calculator() {
                         <td className="px-2 py-[3px] text-[#1E293B]">{c}</td>
                         {cols.map((n) => {
                           const i = inp(n);
-                          const a = qOf(n)?.availability[c] ?? i.addon_availability[c] ?? "unknown";
+                          const a = i.addon_availability[c] ?? qOf(n)?.availability[c] ?? "unknown";  // the user's own click wins immediately
                           const next: Availability = a === "available" ? "not_available" : a === "not_available" ? "unknown" : "available";
                           return (
                             <td key={n} className="border-l border-[#F1F5F9] px-2 py-[3px]">
@@ -663,7 +663,9 @@ export default function Calculator() {
                                       const val = num(e.target.value);
                                       const prem = { ...i.addon_premiums };
                                       if (val === null) delete prem[c]; else prem[c] = val;
-                                      setIn(n, { addon_premiums: prem, selected_addons: Object.keys(prem) });
+                                      // entering a premium marks the cover Yes (available) automatically
+                                      const avail = val !== null && val > 0 ? { ...i.addon_availability, [c]: "available" as Availability } : i.addon_availability;
+                                      setIn(n, { addon_premiums: prem, selected_addons: Object.keys(prem), addon_availability: avail });
                                     }} />
                                 )}
                               </div>

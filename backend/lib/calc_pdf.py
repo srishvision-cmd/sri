@@ -190,7 +190,8 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     ben = Table([[Paragraph(f"<font color='#1D4ED8'>&#9679;</font>&nbsp; <b>{t}</b>" + (f"<br/><font size=7 color='#64748B'>{s}</font>" if s else ""), P8)] for t, s in BENEFITS], colWidths=[W - lw - 4 * mm])
     ben.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 1.6), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6)]))
     rw = W - lw - 4 * mm
-    addon = _grid([["Add-on Cover", x.insurer], *[[c, Mark(x.availability.get(c, "unknown"))] for c in ADDON_COVERS]], [52 * mm, 38 * mm])
+    covers = ADDON_COVERS + [c for c in b.addon_lines if c not in ADDON_COVERS]  # custom add-ons charged on this quote too
+    addon = _grid([["Add-on Cover", x.insurer], *[[c, Mark(x.availability.get(c, "unknown"))] for c in covers]], [52 * mm, 38 * mm])
     corp = v.customer_type == "Corporate"
     extra = [["Particulars", "Selected Option", "Premium (Rs)"],
              ["PA to Owner Cover", "Not allowed (Corporate)" if corp else (f"Rs {(i.pa_owner_si or 1500000):,.0f}" if i.pa_owner else "Not Selected"), _rs(b.pa_owner)],
@@ -199,7 +200,7 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
              *([[Paragraph("LL to Coolies / Cleaners", P8), f"{i.ll_employees} person(s)", _rs(b.ll_employees)]] if v.product_type == "GCV" and i.ll_employees else []),
              *([["IMT 23", "Selected — in Net OD", _rs(b.imt23)]] if b.imt23 else []),
              ["TPPD Limit", "Rs 6,000 (restricted)" if i.tppd_restricted else "Rs 7.5 Lakh", f"-{_rs(b.tppd_discount)}" if b.tppd_discount else "Included"],
-             ["Other Covers", ", ".join(k for k in b.addon_lines) or "Nil", _rs(b.addons) if b.addons else "-"]]
+             ["Other Covers", Paragraph(", ".join(k for k in b.addon_lines) or "Nil", P8), _rs(b.addons) if b.addons else "-"]]
     ew = W - 94 * mm
     ext = _grid(extra, [ew * 0.38, ew * 0.37, ew * 0.25])
     ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER")]))
@@ -243,7 +244,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     comp.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("BACKGROUND", (0, n_top - 1), (-1, n_top - 1), SOFT), ("FONTNAME", (0, n_top - 1), (-1, n_top - 1), "Helvetica-Bold"),
                               ("LINEBELOW", (0, 0), (-1, 0), 0.8, NAVY)]))
     ahdr = ["Add-on Coverage Availability"] + [[x for x in (_logo(logos.get(x.insurer), 6 * mm, col - 4 * mm), Paragraph(f"<b>{x.insurer}</b>", _s("ah", fontSize=7, leading=8, alignment=1, fontName="Helvetica-Bold"))) if x] for x in quotes]
-    add = _grid([ahdr, *[[c, *[Mark(x.availability.get(c, "unknown")) for x in quotes]] for c in ADDON_COVERS]], [first] + [col] * len(quotes))
+    add = _grid([ahdr, *[[c, *[Mark(x.availability.get(c, "unknown")) for x in quotes]] for c in ADDON_COVERS + sorted({c for x in quotes for c in x.breakdown.addon_lines} - set(ADDON_COVERS))]], [first] + [col] * len(quotes))
     add.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, LINE)]))
     legend = Table([[Mark("available", center=False), "Available (Yes)", Mark("not_available", center=False), "Not Available (No)", Mark("unknown", center=False), "Not Confirmed / Not Applicable"]],
                    colWidths=[4 * mm, 24 * mm, 4 * mm, 28 * mm, 4 * mm, 40 * mm], hAlign="LEFT", style=[("FONTSIZE", (0, 0), (-1, -1), 7.5), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")])

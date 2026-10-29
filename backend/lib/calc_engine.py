@@ -374,6 +374,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 continue
             if cover in inp.addon_premiums:
                 b.addon_lines[cover] = _f(_m(inp.addon_premiums[cover]))
+                if b.addon_lines[cover] > 0:  # a portal premium entered for a cover = insurer offers it
+                    q.availability[cover] = "available"
                 continue
             mr = next((r for r in ins_addons if r["data"]["cover"] == cover), None)
             if mr and (mr["data"].get("rate_percent_idv") is not None or mr["data"].get("flat_amount") is not None):

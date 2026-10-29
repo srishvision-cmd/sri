@@ -114,9 +114,12 @@ def test_bundle_not_double_counted():
     assert q.breakdown.addons == 4500 and "Nil Depreciation" not in q.breakdown.addon_lines
 
 
-def test_availability_never_inferred_from_premium():
+def test_portal_premium_marks_cover_available_unless_explicit_no():
     q = compute(PC, InsurerInputs(insurer="X", od_discount_percent=10, addon_premiums={"Tyre Cover": 700}, selected_addons=["Tyre Cover"]), _ctx())
-    assert q.availability["Tyre Cover"] == "unknown"
+    assert q.availability["Tyre Cover"] == "available" and q.breakdown.addon_lines["Tyre Cover"] == 700
+    no = compute(PC, InsurerInputs(insurer="X", od_discount_percent=10, addon_premiums={"Tyre Cover": 700}, selected_addons=["Tyre Cover"],
+                                   addon_availability={"Tyre Cover": "not_available"}), _ctx())
+    assert no.availability["Tyre Cover"] == "not_available" and "Tyre Cover" not in no.breakdown.addon_lines
 
 
 # ---------- API (permissions, restriction bypass, PDF, conversion) ----------
