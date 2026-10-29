@@ -393,8 +393,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             else:
                 incomplete.append("IMT 23 selected but there is no Basic OD to apply 15% on — enter the Basic OD or turn IMT 23 off")
         ncb = _m((basic - disc + D(str(b.imt23))) * D(str(ncb_pct)) / 100)  # NCB on net OD before NCB (incl. IMT 23)
-        b.ncb, b.net_od = _f(ncb), _f(basic - disc - ncb)
-        b.addons = float(sum(D(str(x)) for x in b.addon_lines.values())) + b.imt23
+        b.ncb, b.net_od = _f(ncb), _f(basic - disc + D(str(b.imt23)) - ncb)  # IMT 23 is part of OD (Net OD includes it)
+        b.addons = float(sum(D(str(x)) for x in b.addon_lines.values()))  # add-on covers only — IMT 23 is not counted here
 
     if has_tp:
         tr = tp_rate_row(m.get("tp_rates", []), v, tp_years)

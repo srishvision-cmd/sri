@@ -311,13 +311,16 @@ export default function Calculator() {
   const gstLabel = isGCV ? `GST (${settings?.gst_tp_gcv_percent ?? 5}% TP · ${settings?.gst_od_percent ?? 18}% OD + Add-ons) (₹)` : `GST @ ${settings?.gst_od_percent ?? 18}% (on OD + Add-ons) (₹)`;
   const q0 = quotes.find((q) => q.applied?.ncb_percent !== undefined);
   const ncbLabel = q0 ? `No Claim Bonus (₹) — prev ${v.previous_ncb}% → ${q0.applied.ncb_percent}%` : "No Claim Bonus (₹)";
+  const hasImt = quotes.some((q) => q.breakdown.imt23 > 0);
   const ROWS: [string, keyof InsurerQuote["breakdown"], boolean?][] = [
     ...(quotes.some((q) => q.breakdown.gvw_loading > 0) ? [["Base OD Premium (₹)", "base_od"], ["GVW Loading (₹)", "gvw_loading"]] as [string, keyof InsurerQuote["breakdown"]][] : []),
-    [quotes.some((q) => q.breakdown.gvw_loading > 0) ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"], [ncbLabel, "ncb"],
-    ["Net OD Premium (₹)", "net_od", true], [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Add-on Premium (₹)", "addons"], [gstLabel, "gst"]];
-  const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"], ["IMT 23 (₹)", "imt23"]] as [string, keyof InsurerQuote["breakdown"]][])
+    [quotes.some((q) => q.breakdown.gvw_loading > 0) ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"],
+    ...(hasImt ? [["IMT 23 (₹) — part of OD", "imt23"]] as [string, keyof InsurerQuote["breakdown"]][] : []), [ncbLabel, "ncb"],
+    [hasImt ? "Net OD Premium (₹) — incl. IMT 23" : "Net OD Premium (₹)", "net_od", true], [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Add-on Premium (₹)", "addons"], [gstLabel, "gst"]];
+  const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"]] as [string, keyof InsurerQuote["breakdown"]][])
     .filter(([, k]) => quotes.some((q) => (q.breakdown[k] as number) > 0));
-  const allRows: [string, keyof InsurerQuote["breakdown"], boolean?][] = [...ROWS.slice(0, 5), ...extraRows, ...ROWS.slice(5)];
+  const tpAt = ROWS.findIndex(([, k]) => k === "tp") + 1;
+  const allRows: [string, keyof InsurerQuote["breakdown"], boolean?][] = [...ROWS.slice(0, tpAt), ...extraRows, ...ROWS.slice(tpAt)];
   const td = "border-l border-[#E2E8F0] px-2 text-center font-mono text-[13px] tabular-nums";
 
   return (
