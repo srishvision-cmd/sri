@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -272,8 +272,9 @@ async def meta(user: User = Depends(staff)):
     await _ensure_seed()
     cfg = await _insurer_cfg()
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
+    custom = sorted({r["data"]["cover"].strip() for r in (await _masters_today()).get("addon_rates", []) if r["data"].get("cover")} - set(ADDON_COVERS))
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
-                    product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [],
+                    addon_covers=ADDON_COVERS + custom, product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [],
                     tp_bands=[{"id": r["id"], **r["data"]} for r in (await _masters_today()).get("tp_rates", []) if int(r["data"].get("term_years") or 1) == 1],
                     rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES})
 
@@ -291,8 +292,11 @@ async def save_settings(body: CalcSettings, user: User = Depends(admin_only)):
 def _validate(kind: str, data: dict) -> dict:
     try:
         return MASTER_MODELS[kind](**data).model_dump()
-    except Exception as e:  # pydantic ValidationError → readable 400
-        raise HTTPException(status_code=400, detail=f"Invalid {kind.replace('_', ' ')} row: {e}")
+    except Exception as e:  # pydantic ValidationError → readable 400 ("Included covers: required")
+        names = {"covers": "Included covers", "name": "Bundle name", "cover": "Add-on name", "insurer": "Insurer", "product_type": "Product"}
+        msg = "; ".join(f"{names.get(str(x['loc'][0]), str(x['loc'][0]))}: {'required' if x['type'] in ('missing', 'too_short') else x['msg']}"
+                        for x in e.errors()) if hasattr(e, "errors") else str(e)
+        raise HTTPException(status_code=400, detail=f"Invalid {kind.replace('_', ' ')} row — {msg}")
 
 
 @router.get("/masters/{kind}", response_model=List[MasterRow])

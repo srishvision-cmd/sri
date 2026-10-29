@@ -234,7 +234,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
 
     # availability: stored per insurer quote, else the add-on master; never inferred from a premium
     ins_addons = [r for r in m.get("addon_rates", []) if same_family(r["data"]["insurer"], inp.insurer) and r["data"]["product_type"] == v.product_type]
-    for cover in ADDON_COVERS:
+    custom = sorted({r["data"]["cover"] for r in ins_addons if r["data"]["cover"] not in ADDON_COVERS and r["data"]["cover"] != "IMT 23"})
+    for cover in ADDON_COVERS + custom:  # custom add-on names added by Admin in Add-on Rates are quoted like the built-in ones
         master = next((r["data"]["availability"] for r in ins_addons if r["data"]["cover"] == cover), None)
         q.availability[cover] = inp.addon_availability.get(cover) or master or "unknown"
 

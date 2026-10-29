@@ -29,7 +29,7 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
   pa_owner_rates: { title: "PA to Owner (company-wise)", fields: [insF, { ...prod, label: "Product (blank = All)", options: ["", ...P] }, { key: "premium", label: "PA to Owner premium ₹", type: "number" }] },
   tppd_discounts: { title: "TPPD Discount", fields: [{ ...insF, label: "Insurer (blank = all)" }, prod, { key: "segment", label: "Segment (3W / Taxi / Bus / Public…)", type: "text" },
     { key: "tppd_limit", label: "TPPD limit ₹", type: "select", options: ["6000"] }, { key: "discount", label: "Discount ₹", type: "number" }] },
-  addon_rates: { title: "Add-on Rates", fields: [insF, prod, { key: "cover", label: "Cover", type: "select", options: COVERS }, { key: "availability", label: "Availability", type: "select", options: ["available", "not_available", "unknown"] },
+  addon_rates: { title: "Add-on Rates", fields: [insF, prod, { key: "cover", label: "Add-on name", type: "text" }, { key: "availability", label: "Availability", type: "select", options: ["available", "not_available", "unknown"] },
     { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }, { key: "max_age", label: "Max age", type: "number" }] },
   addon_bundles: { title: "Add-on Bundles", fields: [insF, prod, { key: "name", label: "Bundle name", type: "text" }, { key: "covers", label: "Included covers (comma)", type: "list" },
     { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }] },
@@ -114,9 +114,14 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
   const [eff, setEff] = useState(today());
   const [effTo, setEffTo] = useState("");
   const [testing, setTesting] = useState<MasterRow | null>(null);
+  const metaQ = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
+  const allCovers = metaQ.data?.addon_covers ?? COVERS;
   const [editing, setEditing] = useState<string | null>(null);
   const refresh = () => { qc.invalidateQueries({ queryKey: ["calc-master", kind] }); setForm({}); setEditing(null); };
-  const clean = () => Object.fromEntries(Object.entries(form).filter(([, v]) => v !== "" && v !== null && v !== undefined));
+  const listKeys = new Set(fields.filter((f) => f.type === "list").map((f) => f.key));
+  // list fields are typed as free text ("Nil Depreciation, Consumables") and split only when saving
+  const clean = () => Object.fromEntries(Object.entries(form).map(([k, v]) => [k, listKeys.has(k) && typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v])
+    .filter(([, v]) => v !== "" && v !== null && v !== undefined));
   const save = useMutation({
     mutationFn: () => { const b: MasterIn = { data: clean(), effective_from: eff, effective_to: effTo || null, active: true }; return editing ? apiPut<MasterRow>(`/calculator/masters/${kind}/${editing}`, b) : apiPost<MasterRow>(`/calculator/masters/${kind}`, b); },
     onSuccess: () => { refresh(); toast.success(`${title} saved`); }, onError,
@@ -129,8 +134,16 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
       const opts = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" ? ["", ...insurers] : insurers) : f.options ?? [];
       return <SimpleSelect testId={`master-${kind}-${f.key}`} className="w-full" value={String(val ?? "")} onChange={(x) => setForm((p) => ({ ...p, [f.key]: x }))} placeholder={f.label} options={opts.map((o) => ({ value: o, label: o || "All" }))} />;
     }
-    return <Input data-testid={`master-${kind}-${f.key}`} type={f.type === "number" ? "number" : "text"} className="h-9" value={f.type === "list" ? ((val as string[]) ?? []).join(", ") : String(val ?? "")}
-      onChange={(e) => setForm((p) => ({ ...p, [f.key]: f.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : f.type === "list" ? e.target.value.split(",").map((s) => s.trim()).filter(Boolean) : e.target.value }))} />;
+    const sugg = f.key === "cover" || (kind === "addon_bundles" && f.key === "covers") ? `master-${kind}-${f.key}-list` : undefined;
+    return (
+      <>
+        <Input data-testid={`master-${kind}-${f.key}`} type={f.type === "number" ? "number" : "text"} className="h-9" list={sugg}
+          placeholder={f.key === "cover" ? "Pick or type a new add-on name" : f.type === "list" ? "e.g. Nil Depreciation, Consumables" : undefined}
+          value={Array.isArray(val) ? val.join(", ") : String(val ?? "")}
+          onChange={(e) => setForm((p) => ({ ...p, [f.key]: f.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value }))} />
+        {sugg && <datalist id={sugg}>{allCovers.map((c) => <option key={c} value={c} />)}</datalist>}
+      </>
+    );
   };
   return (
     <div className="space-y-3">

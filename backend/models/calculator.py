@@ -94,7 +94,7 @@ class TppdDiscountRow(BaseModel):
 class AddonRateRow(BaseModel):
     insurer: str
     product_type: CalcProduct
-    cover: str
+    cover: str = Field(min_length=2)  # built-in name or a custom add-on name typed by Admin (e.g. "EV Secure")
     availability: Availability = "available"
     rate_percent_idv: Optional[float] = Field(default=None, ge=0, le=100)
     flat_amount: Optional[float] = Field(default=None, ge=0)
