@@ -1785,7 +1785,7 @@ export type CalcProduct = "Two Wheeler" | "Private Car" | "PCV" | "GCV" | "Misc 
 export type CalcPolicyType = "Package" | "SAOD" | "SATP";
 export type Availability = "available" | "not_available" | "unknown";
 export type CalcQuoteStatus = "ok" | "declined" | "incomplete" | "ineligible" | "restricted";
-export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility" | "pa_owner_rates" | "unnamed_pa_rates" | "tppd_discounts";
+export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility" | "pa_owner_rates" | "unnamed_pa_rates" | "tppd_discounts" | "gvw_loadings";
 export interface BulkRateError {
   sheet: string;
   row: number;
@@ -1861,6 +1861,7 @@ export interface InsurerInputs {
   override_reason?: string | null;
 }
 export interface Breakdown {
+  base_od: number; gvw_loading: number;
   basic_od: number; od_discount: number; ncb: number; net_od: number; tp: number; tppd_discount: number; pa_owner: number; unnamed_pa: number;
   paid_driver: number; ll_employees: number; imt23: number; addons: number; addon_lines: Record<string, number>; gst_od: number; gst_tp: number; gst: number; final_premium: number;
 }
@@ -1952,6 +1953,7 @@ export interface CalcSettings {
   ll_paid_driver: number;
   ll_employee_per_person: number;
   imt23_percent: number;
+  imt23_basis: "base_od_after_discount" | "gross_od";
   tppd_restricted_discount: Record<string, number>;
   tppd_default_limit: string;
   zone_a_rtos: string[];

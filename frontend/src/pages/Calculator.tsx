@@ -183,7 +183,8 @@ export default function Calculator() {
   const pickModel = (model: string) => {
     const r = modelList.find((x) => x.data.model === model);
     setV((p) => ({ ...p, model, ...(r ? { variant: (r.data.variant as string) ?? p.variant, cc: (r.data.cc as number) ?? p.cc, fuel: (r.data.fuel as string) ?? p.fuel,
-      seating: (r.data.seating as number) ?? p.seating, idv: (r.data.default_idv as number) ?? p.idv } : {}) }));
+      seating: (r.data.seating as number) ?? p.seating, idv: (r.data.default_idv as number) ?? p.idv,
+      ...(p.product_type === "GCV" && r.data.gvw != null ? { gvw: Number(r.data.gvw) } : {}) } : {}) }));  // GVW from Make & Model → GVW band auto-selected
   };
 
   const save = useMutation({
@@ -290,6 +291,7 @@ export default function Calculator() {
     gvw: chk && v.product_type === "GCV" && v.gvw == null, idv: chk && hasOD && !v.idv, year: chk && !v.manufacture_year && !v.registration_date,
   };
   const coverFixed = v.product_type === "Private Car" || v.product_type === "Two Wheeler";
+  const odYears = Number(/(\d)\s*\+\s*\d/.exec(v.product_code ?? "")?.[1] ?? 1);  // same rule as the engine's terms_of()
   const pickSub = (code: string) => setV((p) => ({ ...p, product_code: code || null,
     ...(coverFixed && code ? { policy_type: code.endsWith("SAOD") ? "SAOD" : code.endsWith("SATP") ? "SATP" : "Package" } : {}),
     ...(PCV_KIND_OF[code] ? { pcv_kind: PCV_KIND_OF[code] } : {}) }));
@@ -309,7 +311,9 @@ export default function Calculator() {
   const gstLabel = isGCV ? `GST (${settings?.gst_tp_gcv_percent ?? 5}% TP · ${settings?.gst_od_percent ?? 18}% OD + Add-ons) (₹)` : `GST @ ${settings?.gst_od_percent ?? 18}% (on OD + Add-ons) (₹)`;
   const q0 = quotes.find((q) => q.applied?.ncb_percent !== undefined);
   const ncbLabel = q0 ? `No Claim Bonus (₹) — prev ${v.previous_ncb}% → ${q0.applied.ncb_percent}%` : "No Claim Bonus (₹)";
-  const ROWS: [string, keyof InsurerQuote["breakdown"], boolean?][] = [["Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"], [ncbLabel, "ncb"],
+  const ROWS: [string, keyof InsurerQuote["breakdown"], boolean?][] = [
+    ...(quotes.some((q) => q.breakdown.gvw_loading > 0) ? [["Base OD Premium (₹)", "base_od"], ["GVW Loading (₹)", "gvw_loading"]] as [string, keyof InsurerQuote["breakdown"]][] : []),
+    [quotes.some((q) => q.breakdown.gvw_loading > 0) ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"], [ncbLabel, "ncb"],
     ["Net OD Premium (₹)", "net_od", true], [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Add-on Premium (₹)", "addons"], [gstLabel, "gst"]];
   const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"], ["IMT 23 (₹)", "imt23"]] as [string, keyof InsurerQuote["breakdown"]][])
     .filter(([, k]) => quotes.some((q) => (q.breakdown[k] as number) > 0));
@@ -446,10 +450,14 @@ export default function Calculator() {
                     {cols.map((n) => { const i = inp(n); const ok = qOf(n)?.applied.tppd_available !== false; return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1"><div className="flex items-center justify-center gap-2"><SimpleSelect testId={`calc-tppd-${slug(n)}`} className="w-40" value={i.tppd_restricted ? "r" : "d"} onChange={(x) => setIn(n, { tppd_restricted: x === "r" })} placeholder="TPPD"
                       options={[{ value: "d", label: `₹${settings?.tppd_default_limit ?? "7.5 Lakh"}` }, ...(ok || i.tppd_restricted ? [{ value: "r", label: "₹6,000 (restricted)" }] : [])]} />{amt(n, "tppd_discount")}</div></td>; })}</tr>
                   {!isTW && (
-                    <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">{isGCV ? "LL to Coolies / Cleaners / Employees" : "LL to Paid Driver"}</td>
-                      {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1" data-testid={`calc-paid-driver-${slug(n)}`}><div className="flex items-center justify-center gap-2">{isGCV
-                        ? <><Input data-testid={`calc-ll-employees-${slug(n)}`} type="number" min={0} className="h-7 w-14 px-1 text-center text-xs" value={i.ll_employees ?? 0} onChange={(e) => setIn(n, { ll_employees: num(e.target.value) ?? 0 })} /><span className="text-[11px]">person(s)</span>{amt(n, "ll_employees")}</>
-                        : <><YesNo small testId={`calc-ll-${slug(n)}`} value={i.ll_paid_driver} onChange={(x) => setIn(n, { ll_paid_driver: x })} />{amt(n, "paid_driver")}</>}</div></td>; })}</tr>
+                    <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">LL to Paid Driver{isGCV ? " (compulsory)" : ""}</td>
+                      {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1" data-testid={`calc-paid-driver-${slug(n)}`}><div className="flex items-center justify-center gap-2">
+                        <YesNo small testId={`calc-ll-${slug(n)}`} value={i.ll_paid_driver} onChange={(x) => setIn(n, { ll_paid_driver: x })} />{amt(n, "paid_driver")}</div></td>; })}</tr>
+                  )}
+                  {isGCV && (
+                    <tr className="border-b border-[#F1F5F9]"><td className="whitespace-nowrap px-2 py-1.5">LL to Coolies / Cleaners (excl. driver)</td>
+                      {cols.map((n) => { const i = inp(n); return <td key={n} className="border-l border-[#F1F5F9] px-2 py-1" data-testid={`calc-ll-employees-cell-${slug(n)}`}><div className="flex items-center justify-center gap-2">
+                        <Input data-testid={`calc-ll-employees-${slug(n)}`} type="number" min={0} className="h-7 w-14 px-1 text-center text-xs" value={i.ll_employees ?? 0} onChange={(e) => setIn(n, { ll_employees: num(e.target.value) ?? 0 })} /><span className="text-[11px]">person(s)</span>{amt(n, "ll_employees")}</div></td>; })}</tr>
                   )}
                   {imt23Shown && (
                     <tr className="border-b border-[#F1F5F9]" data-testid="calc-imt23-row"><td className="whitespace-nowrap px-2 py-1.5">IMT 23</td>
@@ -593,11 +601,11 @@ export default function Calculator() {
                       })}
                     </tr>
                   )}
-                  {portalEdit && v.policy_type !== "SATP" && (
+                  {(portalEdit || v.product_type === "Private Car" || odYears > 1) && v.policy_type !== "SATP" && (
                     <>
                       <tr className="bg-[#EFF6FF]">
-                        <td className="px-2 py-1 text-[12px] text-[#1E3A8A]">Basic OD from portal (optional)</td>
-                        {cols.map((n) => <td key={n} className="border-l border-[#E2E8F0] px-2 py-1"><Input data-testid={`calc-basic-od-override-${slug(n)}`} type="number" placeholder="tariff" className="h-7 text-center" value={inp(n).basic_od_override ?? ""} onChange={(e) => setIn(n, { basic_od_override: num(e.target.value) })} /></td>)}
+                        <td className="px-2 py-1 text-[12px] text-[#1E3A8A]" data-testid="calc-basic-od-override-label">{odYears > 1 ? `Insurer-confirmed ${odYears}-year Basic OD Premium (required)` : "Basic OD from portal (optional)"}</td>
+                        {cols.map((n) => <td key={n} className="border-l border-[#E2E8F0] px-2 py-1"><Input data-testid={`calc-basic-od-override-${slug(n)}`} type="number" min={0} placeholder={odYears > 1 ? `${odYears}-yr OD ₹` : "tariff"} className={cn("h-7 text-center", odYears > 1 && !(inp(n).basic_od_override! > 0) && "border-[#DC2626] bg-[#FEF2F2]")} value={inp(n).basic_od_override ?? ""} onChange={(e) => { const x = num(e.target.value); setIn(n, { basic_od_override: x != null && x < 0 ? null : x }); }} /></td>)}
                       </tr>
                     </>
                   )}

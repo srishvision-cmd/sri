@@ -42,7 +42,10 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "max_cc", label: "Max CC", type: "number" }, { key: "max_gvw", label: "Max GVW", type: "number" }, { key: "note", label: "Note", type: "text" }] },
   od_rates: { title: "OD Tariff Rates", fields: [prod, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }, { key: "segment", label: "Segment", type: "text" },
     { key: "min_cc", label: "CC >", type: "number" }, { key: "max_cc", label: "CC ≤", type: "number" }, { key: "min_age", label: "Age ≥", type: "number" }, { key: "max_age", label: "Age <", type: "number" },
-    { key: "rate_percent", label: "Rate % of IDV", type: "number" }] },
+    { key: "rate_percent", label: "Rate % of IDV", type: "number" }, { key: "term_years", label: "OD term (years)", type: "select", options: ["1", "3", "5"] },
+    { ...insF, label: "Insurer (long-term; blank = all)" }] },
+  gvw_loadings: { title: "GVW Loading (GCV OD)", fields: [{ ...insF, label: "Insurer (blank = all)" }, { key: "threshold_kg", label: "Free up to GVW (kg)", type: "number" },
+    { key: "step_kg", label: "Per every (kg) or part", type: "number" }, { key: "amount_per_step", label: "Loading ₹ per step", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
   tp_rates: { title: "TP / Statutory Rates", fields: [prod, { key: "label", label: "Label", type: "text" }, { key: "segment", label: "Segment", type: "text" }, { key: "electric", label: "Electric", type: "bool" },
     { key: "min_cc", label: "CC/kW >", type: "number" }, { key: "max_cc", label: "CC/kW ≤", type: "number" }, { key: "min_gvw", label: "GVW >", type: "number" }, { key: "max_gvw", label: "GVW ≤", type: "number" },
     { key: "min_seats", label: "Seats ≥", type: "number" }, { key: "max_seats", label: "Seats ≤", type: "number" }, { key: "premium", label: "TP ₹", type: "number" }, { key: "per_passenger", label: "Per passenger ₹", type: "number" },
@@ -153,7 +156,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
     if (f.type === "bool") return <Checkbox data-testid={`master-${kind}-${f.key}`} checked={!!val} onCheckedChange={(c) => setForm((p) => ({ ...p, [f.key]: !!c }))} />;
     if (f.type === "select" || f.key === "insurer") {
       const cur = String(val ?? "");
-      const base = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" ? ["", ...insurers] : insurers) : f.src ? [...(kind === "od_discounts" ? [""] : []), ...srcOpts(f.src)] : f.options ?? [];
+      const base = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" || kind === "od_rates" || kind === "gvw_loadings" ? ["", ...insurers] : insurers) : f.src ? [...(kind === "od_discounts" ? [""] : []), ...srcOpts(f.src)] : f.options ?? [];
       const opts = cur && !base.includes(cur) ? [...base, cur] : base;
       return <SimpleSelect testId={`master-${kind}-${f.key}`} className="w-full" value={String(val ?? "")} onChange={(x) => setForm((p) => ({ ...p, [f.key]: x }))} placeholder={f.label} options={opts.map((o) => ({ value: o, label: o || "All" }))} />;
     }
@@ -316,7 +319,7 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount", addon_rates: "Add-on Rates", make_models: "Make & Model" };
+const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount", addon_rates: "Add-on Rates", make_models: "Make & Model", addon_bundles: "Add-on Bundles" };
 
 function BulkRates({ unmapped }: { unmapped: string[] }) {
   const qc = useQueryClient();
@@ -342,7 +345,7 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
-          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed) and Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
+          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed), Add-on Bundles (included covers) and Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
         </div>
         <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">

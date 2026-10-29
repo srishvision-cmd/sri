@@ -12,8 +12,18 @@ CalcPolicyType = Literal["Package", "SAOD", "SATP"]
 Availability = Literal["available", "not_available", "unknown"]
 ADDON_COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"]
 QuoteStatus = Literal["ok", "declined", "incomplete", "ineligible", "restricted"]
-MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts"]
-MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts"]
+MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings"]
+MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings"]
+
+
+class GvwLoadingRow(BaseModel):
+    """GCV OD loading: amount_per_step ₹ for every step_kg (or part) of GVW above threshold_kg, added to the tariff Basic OD before discount / NCB.
+    insurer None = default for every insurer; an insurer-specific row wins."""
+    insurer: Optional[str] = None
+    threshold_kg: float = Field(default=12000, ge=0)
+    step_kg: float = Field(default=100, gt=0)
+    amount_per_step: float = Field(default=27, ge=0)
+    note: Optional[str] = None
 
 
 # ---------- master rows (validated per kind; stored in calc_masters with kind + data) ----------
@@ -28,6 +38,8 @@ class OdRateRow(BaseModel):
     min_gvw: float = 0
     max_gvw: float = 9999999
     rate_percent: float = Field(ge=0, le=100)
+    term_years: int = Field(default=1, ge=1, le=5)  # OD term; 3/5 = an approved long-term OD tariff (never derived from the 1-year rate)
+    insurer: Optional[str] = None  # long-term rows: the insurer that approved it (blank = any insurer)
 
 
 class TpRateRow(BaseModel):
@@ -171,7 +183,7 @@ class EligibilityRow(BaseModel):
 
 MASTER_MODELS = {"od_rates": OdRateRow, "tp_rates": TpRateRow, "od_discounts": OdDiscountRow, "addon_rates": AddonRateRow,
                  "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow,
-                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow}
+                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow}
 
 
 class MasterIn(BaseModel):
@@ -202,7 +214,8 @@ class CalcSettings(BaseModel):
     tw_pa_paid_driver: float = 50  # compulsory, Two Wheelers only
     ll_paid_driver: float = 50  # every product except GCV
     ll_employee_per_person: float = 50  # GCV legal liability to coolies / cleaners / employees, per person
-    imt23_percent: float = 15  # IMT 23 = this % of the gross Basic OD (before any discount / NCB)
+    imt23_percent: float = 15  # IMT 23 rate
+    imt23_basis: Literal["base_od_after_discount", "gross_od"] = "base_od_after_discount"  # insurer calculator: base OD × 15% × (1 − OD discount %); gross_od = 15% of gross Basic OD
     tppd_restricted_discount: Dict[str, float] = {"Two Wheeler": 50, "Private Car": 100, "PCV": 150, "GCV": 200, "Misc D": 100}
     tppd_default_limit: str = "7.5 Lakh"
     zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",
@@ -300,7 +313,9 @@ class InsurerInputs(BaseModel):
 
 
 class Breakdown(BaseModel):
-    basic_od: float = 0
+    base_od: float = 0  # tariff / portal Basic OD before GVW loading
+    gvw_loading: float = 0  # GCV only, tariff-rated (never on a portal Basic OD, never on TP)
+    basic_od: float = 0  # adjusted Basic OD = base_od + gvw_loading
     od_discount: float = 0
     ncb: float = 0
     net_od: float = 0

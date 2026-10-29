@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -43,6 +43,7 @@ async def _audit(user: User, entity: str, entity_id: str, action: str, note: Opt
 
 async def _ensure_seed() -> None:
     await _ensure_tppd_seed()
+    await _ensure_gvw_loading_seed()
     await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
@@ -62,6 +63,15 @@ async def _ensure_tariff_seed() -> None:
     rows = [MasterRow(kind="od_rates", data=d, effective_from=SEED_FROM, updated_by_name="India Motor Tariff (seed)").model_dump() for d in OD_DEFAULTS]
     rows += [MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="TP rates (seed)").model_dump() for d in TP_DEFAULTS]
     await db.calc_masters.insert_many(rows)
+
+
+async def _ensure_gvw_loading_seed() -> None:
+    """Supplied rule (₹27 per 100 kg or part above 12,000 kg GVW, GCV OD) — configurable; verify against the current tariff before production."""
+    if await db.calc_masters.count_documents({"kind": "gvw_loadings"}, limit=1):
+        return
+    await db.calc_masters.insert_one(MasterRow(kind="gvw_loadings", data={"insurer": None, "threshold_kg": 12000, "step_kg": 100, "amount_per_step": 27,
+                                                                          "note": "Supplied rule — verify against current IRDAI / insurer tariff"},
+                                               effective_from=SEED_FROM, updated_by_name="Supplied requirement (seed)").model_dump())
 
 
 async def _ensure_tppd_seed() -> None:
@@ -685,7 +695,9 @@ BULK_SHEETS = {
     "OD Discount": OD_COLS,
     "Add-on Rates": ["Insurer", "Product Category", "Add-on Name", "Availability", "% of IDV", "Flat Premium (Rs)", "Max Vehicle Age", "Effective From", "Effective To", "Status"],
     "Make & Model": ["Product Category", "Make", "Model", "Variant", "CC / kW", "Fuel Type", "GVW (kg)", "Seating Capacity", "Default IDV (Rs)", "Effective From", "Effective To", "Status"],
+    "Add-on Bundles": ["Insurer", "Product Category", "Bundle Name", "Included Covers", "% of IDV", "Flat Premium (Rs)", "Effective From", "Effective To", "Status"],
 }
+BUNDLE_REQUIRED = ["Insurer", "Product Category", "Bundle Name", "Included Covers", "Effective From"]
 MM_REQUIRED = ["Product Category", "Make", "Model", "Fuel Type", "Effective From"]
 ADDON_REQUIRED = ["Insurer", "Product Category", "Add-on Name", "Effective From"]
 INSTRUCTIONS = [
@@ -701,11 +713,12 @@ INSTRUCTIONS = [
     ("Add-on Rates", "Availability: available / not_available / unknown (blank = available). Give % of IDV OR Flat Premium (Rs) — not both; leave both blank for not_available. Max Vehicle Age blank = no limit."),
     ("Make & Model", "One row per make + model (+ variant). Mandatory: " + ", ".join(MM_REQUIRED) + "; CC / kW for Private Car, Two Wheeler and PCV; GVW (kg) for GCV; Seating Capacity (incl. driver) for PCV."),
     ("Make & Model", "Make: pick from the list or type a new one. Fuel Type from the dropdown. Rows appear in the calculator's Make / Model dropdowns and fill CC, fuel, seats and IDV."),
+    ("Add-on Bundles", "One row per insurer + product category + bundle. Mandatory: " + ", ".join(BUNDLE_REQUIRED) + ". Included Covers: comma separated add-on names (pick from the list; a new name is created). Give % of IDV OR Flat Premium (Rs) — not both."),
 ]
 
 
 REQUIRED_COLS = {"PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From"],
-                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED}
+                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED}
 HEADER_ALIAS = {"Premium (Rs)": "PA to Owner Premium (Rs)", "Premium": "PA to Owner Premium (Rs)", "NCB (any / with / without)": "NCB",
                 "Premium per 1 Lakh SI per Seat": "Premium per Rs 1 Lakh SI per Seat", "Premium per Rs 1,00,000 SI per Seat": "Premium per Rs 1 Lakh SI per Seat"}  # earlier template versions
 
@@ -835,13 +848,14 @@ async def bulk_template(_: User = Depends(admin_only)):
     ins.append(["Example (do not paste as is)", "OD Discount: Digit PC with NCB TN09 | Go Digit | Private Car | Private Car Package | with | package | TN09 | | | Diesel | | | 1000 | 1500 | | | | | 55 | 2026-11-01 | | Active"])
     # data sheets hold only real data: Unnamed PA is pre-filled with the CURRENT global rule (importing it unchanged changes nothing)
     ins.append(["Example (do not paste as is)", "Add-on Rates: Go Digit | Private Car | Nil Depreciation | available | 0.35 | | 5 | 2026-11-01 | | Active"])
-    eg = {"PA to Owner": [], "OD Discount": [], "Add-on Rates": [], "Make & Model": [],
+    eg = {"PA to Owner": [], "OD Discount": [], "Add-on Rates": [], "Make & Model": [], "Add-on Bundles": [],
           "Unnamed PA": [[s.unnamed_pa_per_lakh]]}
+    req_of = {"OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED}
     for sheet, cols in BULK_SHEETS.items():
         ws = wb.create_sheet(sheet)
         ws.append(cols)
         for c in ws[1]:
-            req = c.value in OD_REQUIRED if sheet == "OD Discount" else c.value in ADDON_REQUIRED if sheet == "Add-on Rates" else c.value in MM_REQUIRED if sheet == "Make & Model" else True
+            req = c.value in req_of[sheet] if sheet in req_of else True
             c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8" if req else "64748B")
         for r in eg[sheet]:
             ws.append(r)
@@ -913,6 +927,15 @@ async def bulk_template(_: User = Depends(admin_only)):
         mmws.add_data_validation(nv)
         letter = get_column_letter(BULK_SHEETS["Make & Model"].index(h) + 1)
         nv.add(f"{letter}2:{letter}1000")
+    bw = wb["Add-on Bundles"]
+    for h, lh, strict, skip in [("Insurer", "Insurers (Insurance Company Master)", True, False), ("Product Category", "Product Category", True, True),
+                                ("Included Covers", "Add-on Names", False, False), ("Status", "Status", True, False)]:
+        dv(bw, h, lh, strict, skip)
+    for h, hi in [("% of IDV", "100"), ("Flat Premium (Rs)", "10000000")]:
+        nv = DataValidation(type="decimal", operator="between", formula1="0", formula2=hi, allow_blank=True, showErrorMessage=True, error=f"{h} must be 0–{hi}")
+        bw.add_data_validation(nv)
+        letter = get_column_letter(BULK_SHEETS["Add-on Bundles"].index(h) + 1)
+        nv.add(f"{letter}2:{letter}1000")
     num = DataValidation(type="decimal", operator="between", formula1="0", formula2="95", allow_blank=True, showErrorMessage=True, error="Discount % must be 0–95")
     od.add_data_validation(num)
     num.add(f"{get_column_letter(OD_COLS.index('Discount %') + 1)}2:{get_column_letter(OD_COLS.index('Discount %') + 1)}1000")
@@ -921,7 +944,7 @@ async def bulk_template(_: User = Depends(admin_only)):
         ws.add_data_validation(pos)
         letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
         pos.add(f"{letter}2:{letter}1000")
-    for ws, h in [(pa, "Effective From"), (pa, "Effective To"), (od, "Effective From"), (od, "Effective To"), (ad, "Effective From"), (ad, "Effective To"), (mmws, "Effective From"), (mmws, "Effective To")]:
+    for ws, h in [(pa, "Effective From"), (pa, "Effective To"), (od, "Effective From"), (od, "Effective To"), (ad, "Effective From"), (ad, "Effective To"), (mmws, "Effective From"), (mmws, "Effective To"), (bw, "Effective From"), (bw, "Effective To")]:
         d = DataValidation(type="date", operator="greaterThan", formula1="36526", allow_blank=True, showErrorMessage=True, error="Enter a date (YYYY-MM-DD)")
         ws.add_data_validation(d)
         letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
@@ -988,6 +1011,39 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
                     unnamed["rate"] = rate
                     accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · ₹{rate:g} per ₹1 lakh SI per seat",
                                                      note="unchanged" if cur.unnamed_pa_per_lakh == rate else f"changes the global rate from ₹{cur.unnamed_pa_per_lakh:g}"))
+                elif sheet == "Add-on Bundles":
+                    for col in BUNDLE_REQUIRED:
+                        if _blank(r.get(col)):
+                            raise _Cell(col, f"{col} is required")
+                    ins, note = _canon_insurer(r.get("Insurer"), names)
+                    cat = _category(r, False)
+                    bname = " ".join(str(r["Bundle Name"]).split())
+                    if len(bname) < 2:
+                        raise _Cell("Bundle Name", "Bundle Name is too short")
+                    known = unnamed.get("_an") or await _addon_names()
+                    unnamed["_an"] = known
+                    covers = list(dict.fromkeys(next((c for c in known if c.lower() == x.lower()), " ".join(x.split())) for x in _list(r["Included Covers"])))
+                    if not covers:
+                        raise _Cell("Included Covers", "Included Covers is required")
+                    pct, flat = _num(r, "% of IDV"), _num(r, "Flat Premium (Rs)")
+                    if pct is not None and flat is not None:
+                        raise _Cell("Flat Premium (Rs)", "Give % of IDV or Flat Premium (Rs) — not both")
+                    if pct is not None and not 0 <= pct <= 100:
+                        raise _Cell("% of IDV", "% of IDV must be between 0 and 100")
+                    if flat is not None and flat < 0:
+                        raise _Cell("Flat Premium (Rs)", "Flat Premium cannot be negative")
+                    key = (ins, cat, bname.lower())
+                    seen = unnamed.setdefault("_bundle_keys", {})
+                    if key in seen:
+                        raise _Cell("Bundle Name", f"Duplicate of row {seen[key]} (same insurer, product and bundle)")
+                    seen[key] = n
+                    frm, to = _dates(r, True)
+                    data = AddonBundleRow(insurer=ins, product_type=cat, name=bname, covers=covers, rate_percent_idv=pct, flat_amount=flat).model_dump()
+                    rows.append(MasterRow(kind="addon_bundles", data=data, effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                    new = [c for c in covers if c not in known]
+                    price = f"{pct:g}% of IDV" if pct is not None else f"₹{flat:g}" if flat is not None else "no rate"
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, note="; ".join(x for x in (note, f"new add-on name(s): {', '.join(new)}" if new else None) if x) or None,
+                                                     summary=f"{ins} · {cat} · {bname} · {', '.join(covers)} · {price} · from {frm}"))
                 elif sheet == "Make & Model":
                     for col in MM_REQUIRED:
                         if _blank(r.get(col)):

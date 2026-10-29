@@ -141,9 +141,14 @@ def _seg_ok(row: dict, v: VehicleDetails) -> bool:
     return not seg or seg == segment_of(v)
 
 
-def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float) -> Optional[dict]:
+def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float, years: int = 1, insurer: Optional[str] = None) -> Optional[dict]:
+    """1-year tariff rows by default. Long-term (years > 1) only from an approved row configured for that exact OD term
+    (and, when the row names an insurer, that insurer) — never derived from the annual rate."""
+    cand = [r for r in rows if int(r["data"].get("term_years") or 1) == years
+            and (years == 1 or not r["data"].get("insurer") or (insurer and same_family(r["data"]["insurer"], insurer)))]
+    cand.sort(key=lambda r: not r["data"].get("insurer"))  # insurer-specific long-term row beats an all-insurer one
     for z in ([zone, "B"] if zone == "C" else [zone]):
-        for r in rows:
+        for r in cand:
             d = r["data"]
             if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
                     and d["min_age"] <= age < d["max_age"] and _within(v.gvw, d.get("min_gvw", 0), d.get("max_gvw", 9999999)):
@@ -286,19 +291,36 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     if has_od:
         if not v.idv:
             incomplete.append("Enter IDV")
-        row = od_rate_row(m.get("od_rates", []), v, zone, age)
-        if inp.basic_od_override is not None:
+        row = od_rate_row(m.get("od_rates", []), v, zone, age, od_years, inp.insurer)
+        if inp.basic_od_override is not None and (od_years == 1 or inp.basic_od_override > 0):
             basic = _m(inp.basic_od_override)
-            applied["basic_od"] = "insurer portal"
+            applied["basic_od"] = "insurer portal" + (f" ({od_years}-year, insurer-confirmed)" if od_years > 1 else "")
+        elif od_years > 1 and row:  # approved long-term OD tariff for this exact term
+            basic = _m(idv * D(str(row["data"]["rate_percent"])) / 100)
+            applied["od_rate"] = {"id": row["id"], "rate_percent": row["data"]["rate_percent"], "term_years": od_years, "version": row.get("version")}
         elif od_years > 1:
             basic = D(0)
-            incomplete.append(f"Enter the {od_years}-year Basic OD from the insurer portal — the OD tariff master holds 1-year rates only")
+            incomplete.append(f"Enter the insurer-confirmed {od_years}-year Basic OD Premium. Annual OD rates cannot be used to derive the long-term premium.")
         elif row:
             basic = _m(idv * D(str(row["data"]["rate_percent"])) / 100)
             applied["od_rate"] = {"id": row["id"], "rate_percent": row["data"]["rate_percent"], "version": row.get("version")}
         else:
             basic = D(0)
             incomplete.append("No OD rate in the OD tariff master for this vehicle")
+        b.base_od = _f(basic)
+        if v.product_type == "GCV" and "3W" not in (v.product_code or "") and applied.get("od_rate") and v.gvw:  # 4W trucks, tariff-rated only — a portal Basic OD already includes any loading
+            lr = sorted([r for r in m.get("gvw_loadings", []) if not r["data"].get("insurer") or same_family(r["data"]["insurer"], inp.insurer)],
+                        key=lambda r: not r["data"].get("insurer"))
+            if lr:
+                d = lr[0]["data"]
+                excess = max(D(0), D(str(v.gvw)) - D(str(d["threshold_kg"])))
+                units = int((excess / D(str(d["step_kg"]))).to_integral_value(rounding="ROUND_CEILING"))
+                load = _m(units * D(str(d["amount_per_step"])))
+                if load > 0:
+                    basic += load
+                    b.gvw_loading = _f(load)
+                applied["gvw_loading"] = {"id": lr[0]["id"], "excess_kg": float(excess), "units": units, "per_step": d["amount_per_step"], "step_kg": d["step_kg"],
+                                          "threshold_kg": d["threshold_kg"], "amount": _f(load), "version": lr[0].get("version")}
         disc_pct = inp.od_discount_percent
         ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age)
         applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
@@ -317,9 +339,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                                   + (f" ({miss})" if miss else ""))
         b.basic_od = _f(basic)
         disc = _m(basic * D(str(disc_pct or 0)) / 100)
-        ncb = _m((basic - disc) * D(str(ncb_pct)) / 100)
         applied["ncb_percent"] = ncb_pct
-        b.od_discount, b.ncb, b.net_od = _f(disc), _f(ncb), _f(basic - disc - ncb)
+        b.od_discount = _f(disc)  # NCB / net OD are set after IMT 23 (NCB base = OD after discount + IMT 23)
 
         # add-ons: bundle first (its covers never charged again), then the remaining selected covers
         covered: set = set()
@@ -361,11 +382,18 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             elif "IMT 23" in inp.addon_premiums:
                 b.imt23 = _f(_m(inp.addon_premiums["IMT 23"]))
                 applied["imt23"] = {"source": "insurer portal", "amount": b.imt23}
-            elif basic > 0:  # IMT 23 wording: 15% of the gross OD premium BEFORE any discount
-                b.imt23 = _f(_m(basic * D(str(s.imt23_percent)) / 100))
-                applied["imt23"] = {"source": "rule", "percent": s.imt23_percent, "on_gross_od": _f(basic)}
+            elif basic > 0:
+                base_od = D(str(b.base_od)) or basic
+                if s.imt23_basis == "gross_od":  # 15% of the gross Basic OD before any discount
+                    b.imt23 = _f(_m(basic * D(str(s.imt23_percent)) / 100))
+                    applied["imt23"] = {"source": "rule", "basis": "gross_od", "percent": s.imt23_percent, "on": _f(basic)}
+                else:  # insurer calculator: base OD (excl. GVW loading) × 15% × (1 − OD discount %)
+                    b.imt23 = _f(_m(base_od * D(str(s.imt23_percent)) / 100 * (1 - D(str(disc_pct or 0)) / 100)))
+                    applied["imt23"] = {"source": "rule", "basis": "base_od_after_discount", "percent": s.imt23_percent, "on": _f(base_od), "od_discount_percent": disc_pct or 0}
             else:
                 incomplete.append("IMT 23 selected but there is no Basic OD to apply 15% on — enter the Basic OD or turn IMT 23 off")
+        ncb = _m((basic - disc + D(str(b.imt23))) * D(str(ncb_pct)) / 100)  # NCB on net OD before NCB (incl. IMT 23)
+        b.ncb, b.net_od = _f(ncb), _f(basic - disc - ncb)
         b.addons = float(sum(D(str(x)) for x in b.addon_lines.values())) + b.imt23
 
     if has_tp:
@@ -406,7 +434,9 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             else:  # ₹1 lakh SI → ₹50 per seat; ₹2 lakh → ₹100 per seat; × covered seats
                 b.unnamed_pa = _f(_m(D(str(inp.unnamed_pa_si)) / 100000 * D(str(ur)) * seats))
                 applied["unnamed_pa_rule"] = {"source": "global", "per_lakh": ur, "seats": seats, "si": inp.unnamed_pa_si, "settings_version": ctx.get("settings_version")}
-        if v.product_type not in ("GCV", "Two Wheeler") and inp.ll_paid_driver:  # Two Wheelers: no driver cover; GCV: separate employee LL
+        if v.product_type == "GCV" and inp.ll_paid_driver:  # GCV: compulsory LL to the paid driver (insurer calculator), coolies / cleaners counted separately
+            b.paid_driver = _f(_m(s.ll_paid_driver))
+        elif v.product_type not in ("GCV", "Two Wheeler") and inp.ll_paid_driver:  # Two Wheelers: no driver cover
             b.paid_driver = _f(_m(s.ll_paid_driver))
         if v.product_type == "GCV" and inp.ll_employees:
             b.ll_employees = _f(_m(D(str(s.ll_employee_per_person)) * inp.ll_employees))

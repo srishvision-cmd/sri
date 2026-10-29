@@ -41,7 +41,8 @@ def test_private_car_needs_portal_od_discount():
 def test_gcv_gst_5_percent_on_tp_only_and_no_paid_driver():
     v = VehicleDetails(product_type="GCV", customer_name="Raj", reg_no="TN29X1", gvw=7000, idv=800000, manufacture_year=2020)
     q = compute(v, InsurerInputs(insurer="ICICI Lombard", pa_owner=False), _ctx())
-    assert q.breakdown.tp == 16049 and q.breakdown.paid_driver == 0 and q.breakdown.gst_tp == round(16049 * 0.05)
+    # GCV: compulsory LL to paid driver ₹50 (18% GST), basic TP alone at 5%
+    assert q.breakdown.tp == 16049 and q.breakdown.paid_driver == 50 and q.breakdown.gst_tp == round(16049 * 0.05 + 50 * 0.18)
 
 
 def test_two_wheeler_compulsory_paid_driver_and_corporate_no_pa_owner():
@@ -348,7 +349,8 @@ def test_acceptance_ncb_rules_and_covers():
     assert any("IMT 23 not applicable" in r for r in run(pcv, imt23=True).reasons)
     gcv = VehicleDetails(product_type="GCV", product_code="GCV", customer_name="Acceptance", manufacture_year=2022, gvw=7500, idv=900000)
     g = run(gcv, imt23=True, ll_employees=2, unnamed_pa=True)
-    assert g.breakdown.imt23 == round(g.breakdown.basic_od * 0.15) and g.breakdown.ll_employees == 100 and g.breakdown.paid_driver == 0  # 15% of GROSS OD
+    # IMT 23 (insurer calculator) = base OD × 15% × (1 − OD discount %); coolies 2 × ₹50; GCV compulsory LL to driver ₹50
+    assert g.breakdown.imt23 == round(g.breakdown.base_od * 0.15 * (1 - g.applied["od_discount"]["percent"] / 100)) and g.breakdown.ll_employees == 100 and g.breakdown.paid_driver == 50
     assert g.breakdown.unnamed_pa == 0 and any("not applicable to GCV" in r for r in g.reasons)
     assert g.breakdown.final_premium == g.breakdown.net_od + g.breakdown.addons + g.breakdown.tp - g.breakdown.tppd_discount + g.breakdown.pa_owner \
         + g.breakdown.unnamed_pa + g.breakdown.paid_driver + g.breakdown.ll_employees + g.breakdown.gst
