@@ -291,7 +291,7 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount" };
+const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount", addon_rates: "Add-on Rates" };
 
 function BulkRates({ unmapped }: { unmapped: string[] }) {
   const qc = useQueryClient();
@@ -317,7 +317,7 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
-          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule) and OD Discount (Commission Grid conditions). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
+          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) and Add-on Rates (company + product wise, new add-on names allowed). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
         </div>
         <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">
