@@ -296,6 +296,7 @@ class InsurerInputs(BaseModel):
     insurer: str
     od_discount_percent: Optional[float] = Field(default=None, ge=0, le=95)  # Private Car: from the insurer portal / quote
     basic_od_override: Optional[float] = Field(default=None, ge=0)  # premium from the portal, when it differs from the tariff
+    portal_final_premium: Optional[float] = Field(default=None, ge=0)  # typed from the insurer portal — only compared with the quote (match check), never used in rating
     addon_premiums: Dict[str, float] = {}  # portal-derived add-on premium for THIS insurer quote
     addon_availability: Dict[str, Availability] = {}  # stored separately — never inferred from a premium
     selected_addons: List[str] = []

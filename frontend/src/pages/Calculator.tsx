@@ -625,6 +625,27 @@ export default function Calculator() {
                       return <td key={n} data-testid={`calc-final-${slug(n)}`} className={cn(td, "py-2 text-[18px] font-bold text-[#0F172A]", q?.lowest_premium && "bg-[#BBF7D0]", showComm && q?.highest_commission && "ring-2 ring-inset ring-[#8B5CF6]")}>{cell(n, "final_premium")}</td>;
                     })}
                   </tr>
+                  <tr className="border-b border-[#F1F5F9] text-[12px]" data-testid="calc-portal-check-row">
+                    <td className="px-2 py-1 text-[#1E3A8A]">Portal Final Premium (₹) — match check</td>
+                    {cols.map((n) => {
+                      const q = qOf(n);
+                      const typed = inp(n).portal_final_premium;
+                      const diff = q && q.status === "ok" && typed != null && typed > 0 ? Math.round(q.breakdown.final_premium - typed) : null;
+                      const ok = diff != null && Math.abs(diff) <= 1;
+                      return (
+                        <td key={n} className="border-l border-[#E2E8F0] px-2 py-1">
+                          <div className="flex items-center justify-center gap-2">
+                            <Input data-testid={`calc-portal-final-${slug(n)}`} type="number" min={0} placeholder="from portal" className="h-7 w-28 text-center"
+                              value={typed ?? ""} onChange={(e) => { const x = num(e.target.value); setIn(n, { portal_final_premium: x != null && x >= 0 ? x : null }); }} />
+                            {diff != null && (ok
+                              ? <span data-testid={`calc-portal-match-${slug(n)}`} className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#15803D] transition-opacity duration-200"><Check className="size-3.5" strokeWidth={3} /> Matches portal</span>
+                              : <span data-testid={`calc-portal-mismatch-${slug(n)}`} className="inline-flex items-center gap-1 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[11px] font-semibold text-[#B91C1C] transition-opacity duration-200"><X className="size-3.5" strokeWidth={3} /> {diff > 0 ? "₹" + inr(diff) + " higher" : "₹" + inr(-diff) + " lower"} than portal</span>)}
+                            {typed != null && typed > 0 && q && q.status !== "ok" && <span data-testid={`calc-portal-pending-${slug(n)}`} className="text-[11px] text-[#64748B]">complete the quote to compare</span>}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
                   {showComm && (
                     <tr className="text-[11px] text-[#5B21B6]" data-testid="calc-commission-row">
                       <td className="px-2 py-1">Expected commission (internal)</td>

@@ -1844,6 +1844,7 @@ export interface InsurerInputs {
   insurer: string;
   od_discount_percent?: number | null;
   basic_od_override?: number | null;
+  portal_final_premium?: number | null;
   addon_premiums: Record<string, number>;
   addon_availability: Record<string, Availability>;
   selected_addons: string[];
