@@ -141,16 +141,25 @@ def _seg_ok(row: dict, v: VehicleDetails) -> bool:
     return not seg or seg == segment_of(v)
 
 
+def _od_cc(v: VehicleDetails) -> Optional[float]:
+    """OD tariff bands are in CC. An electric Private Car carries kW in v.cc, so map its battery band to the
+    equivalent CC band (≤30 kW → ≤1000 CC, 30–65 kW → 1000–1500 CC, >65 kW → >1500 CC) — same for every insurer."""
+    if v.product_type == "Private Car" and v.electric and v.cc is not None:
+        return 1000 if v.cc <= 30 else 1500 if v.cc <= 65 else 1501
+    return v.cc
+
+
 def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float, years: int = 1, insurer: Optional[str] = None) -> Optional[dict]:
     """1-year tariff rows by default. Long-term (years > 1) only from an approved row configured for that exact OD term
     (and, when the row names an insurer, that insurer) — never derived from the annual rate."""
     cand = [r for r in rows if int(r["data"].get("term_years") or 1) == years
             and (years == 1 or not r["data"].get("insurer") or (insurer and same_family(r["data"]["insurer"], insurer)))]
     cand.sort(key=lambda r: not r["data"].get("insurer"))  # insurer-specific long-term row beats an all-insurer one
+    cc = _od_cc(v)
     for z in ([zone, "B"] if zone == "C" else [zone]):
         for r in cand:
             d = r["data"]
-            if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(v.cc, d["min_cc"], d["max_cc"]) \
+            if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(cc, d["min_cc"], d["max_cc"]) \
                     and d["min_age"] <= age < d["max_age"] and _within(v.gvw, d.get("min_gvw", 0), d.get("max_gvw", 9999999)):
                 return r
     return None
