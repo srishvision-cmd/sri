@@ -124,6 +124,21 @@ export default function Calculator() {
   }, [existing.data]);
 
   const set = <K extends keyof VehicleDetails>(k: K, val: VehicleDetails[K]) => setV((p) => ({ ...p, [k]: val }));
+  // Product change = clean quotation: only customer / registration / NCB history carries over; vehicle, sub category,
+  // cover and every insurer's portal values, add-ons, bundles and PA/LL choices are reset (selected insurers stay ticked).
+  const switchProduct = (pt: VehicleDetails["product_type"]) => {
+    if (pt === v.product_type) return;
+    const { customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
+      previous_ncb, claim_last_year, name_transfer, policy_start, engine_no, chassis_no } = v;
+    setV({ ...BLANK, product_type: pt, product_code: null, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
+      registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, engine_no, chassis_no });
+    setIns((p) => p.map((i) => newInputs(i.insurer)));
+    setPdfPick([]);
+    setPortalEdit(false);
+    setAddonEdit(false);
+    qc.removeQueries({ queryKey: ["calc-preview"] });
+    toast.info(`Switched to ${PRODUCTS.find((x) => x.key === pt)?.label ?? pt} — previous quotation cleared. Select the Product Sub Category to calculate.`);
+  };
   const setIn = (name: string, patch: Partial<InsurerInputs>) => setIns((p) => p.map((i) => (i.insurer === name ? { ...i, ...patch } : i)));
   const body: QuoteIn = { vehicle: v, insurers: ins, agent_id: agentId || null };
   const [debounced, setDebounced] = useState(body);
@@ -133,9 +148,14 @@ export default function Calculator() {
     queryKey: ["calc-preview", JSON.stringify(debounced)],
     queryFn: () => apiPost<PreviewOut>("/calculator/preview", debounced),
     enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2,
-    placeholderData: (p) => p,
+    placeholderData: (p, pq) => {
+      const pv = pq ? (JSON.parse(String(pq.queryKey[1])) as QuoteIn).vehicle : null;
+      return pv && pv.product_type === debounced.vehicle.product_type && pv.product_code === debounced.vehicle.product_code ? p : undefined;
+    },
   });
-  const quotes: InsurerQuote[] = preview.data?.quotes ?? [];
+  // results are shown only for the product currently on screen (never a previous product's quotes)
+  const sameProduct = debounced.vehicle.product_type === v.product_type && debounced.vehicle.product_code === v.product_code && !!v.product_code;
+  const quotes: InsurerQuote[] = sameProduct ? preview.data?.quotes ?? [] : [];
   const qOf = (name: string) => quotes.find((q) => q.insurer === name);
   const insurers = meta.data?.insurers ?? [];
   const hasLogo = (n: string) => !!insurers.find((i) => i.name === n)?.has_logo;
@@ -200,7 +220,7 @@ export default function Calculator() {
     const path = pdfUrl(inline)?.replace(/^\/api/, "");
     if (!path || needSave()) return;
     const sel = pdfPick.length ? pdfPick : cols;
-    const skipped = sel.filter((n) => preview.data?.quotes.find((q) => q.insurer === n)?.status === "incomplete");
+    const skipped = sel.filter((n) => quotes.find((q) => q.insurer === n)?.status === "incomplete");
     setPdfBusy(true);
     try {
       await (inline ? apiGetOpen : apiGetDownload)(path, "Quotation.pdf");
@@ -218,7 +238,7 @@ export default function Calculator() {
     if (!path || !savedId || needSave()) return;
     if (!waNumber(v.mobile)) toast.warning("No valid customer mobile — pick the contact in WhatsApp");
     const sel = pdfPick.length ? pdfPick : cols;
-    const qs = (preview.data?.quotes ?? []).filter((q) => sel.includes(q.insurer));
+    const qs = quotes.filter((q) => sel.includes(q.insurer));
     setPdfBusy(true);
     try {
       const how = await shareQuoteOnWhatsApp(`${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs));
@@ -258,8 +278,8 @@ export default function Calculator() {
   const pcvFixed = v.product_type === "PCV" && !!v.product_code && v.product_code !== "PCV - Others";
   const zoneShown = v.zone ?? (v.rto_code && meta.data?.settings?.zone_a_rtos?.includes(v.rto_code) ? "A" : v.rto_code ? "B" : "—");
   const canFixRto = me.role !== "agent";
-  const q0Ncb = (preview.data?.quotes ?? []).find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
-  const ncbNote = (preview.data?.quotes ?? []).find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
+  const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
+  const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
   // fields the premium engine needs — highlighted once insurers are being compared
   const hasOD = v.policy_type !== "SATP";
   const chk = cols.length > 0;
@@ -330,7 +350,7 @@ export default function Calculator() {
               <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
               <div className="grid grid-cols-5 gap-1.5">
                 {PRODUCTS.map((p) => (
-                  <button key={p.key} type="button" data-testid={`calc-product-${slug(p.key)}`} onClick={() => setV((x) => (x.product_type === p.key ? x : { ...x, product_type: p.key, product_code: null, cc: null, gvw: null, misc_class: null }))}
+                  <button key={p.key} type="button" data-testid={`calc-product-${slug(p.key)}`} onClick={() => switchProduct(p.key)}
                     className={cn("flex min-w-0 flex-col items-center gap-0.5 rounded-md border px-1 py-1.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-150",
                       v.product_type === p.key ? "border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8]" : "border-[#E2E8F0] text-[#1E293B] hover:border-[#93C5FD]")}>
                     <p.icon className={cn("size-8", p.color)} strokeWidth={1.7} />{p.label}
@@ -537,7 +557,7 @@ export default function Calculator() {
                   </tr>
                 </thead>
                 <tbody className="text-[13px]">
-                  {cols.length > 0 && !preview.isError && !preview.data && !preview.isFetching && (
+                  {cols.length > 0 && !preview.isError && !quotes.length && !preview.isFetching && (
                     <tr><td colSpan={cols.length + 1} data-testid="calc-preview-waiting" className="bg-[#FFFBEB] px-2 py-2 text-[12px] font-semibold text-[#B45309]">
                       To calculate, {[!v.product_code && "select the Product Sub Category", v.customer_name.trim().length < 2 && "enter the Customer Name"].filter(Boolean).join(" and ") || "wait a moment…"}
                     </td></tr>
