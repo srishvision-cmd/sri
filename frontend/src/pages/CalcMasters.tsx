@@ -117,7 +117,8 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
   const metaQ = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
   const allCovers = metaQ.data?.addon_covers ?? COVERS;
   const [editing, setEditing] = useState<string | null>(null);
-  const refresh = () => { qc.invalidateQueries({ queryKey: ["calc-master", kind] }); setForm({}); setEditing(null); };
+  const [newCover, setNewCover] = useState("");
+  const refresh = () => { qc.invalidateQueries({ queryKey: ["calc-meta"] }); qc.invalidateQueries({ queryKey: ["calc-master", kind] }); setForm({}); setEditing(null); };
   const listKeys = new Set(fields.filter((f) => f.type === "list").map((f) => f.key));
   // list fields are typed as free text ("Nil Depreciation, Consumables") and split only when saving
   const clean = () => Object.fromEntries(Object.entries(form).map(([k, v]) => [k, listKeys.has(k) && typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v])
@@ -150,6 +151,13 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
     const picked = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [];
     const opts = [...allCovers, ...picked.filter((c) => !allCovers.includes(c))];
     const toggle = (c: string, on: boolean) => setForm((p) => ({ ...p, [f.key]: on ? [...picked, c] : picked.filter((x) => x !== c) }));
+    const addNew = () => {
+      const n = newCover.trim();
+      if (!n) return;
+      const existing = opts.find((c) => c.toLowerCase() === n.toLowerCase());
+      if (!picked.includes(existing ?? n)) toggle(existing ?? n, true);
+      setNewCover("");
+    };
     return (
       <div key={f.key} className="col-span-full space-y-1 text-xs text-slate-600" data-testid={`master-${kind}-covers-picker`}>
         <div className="flex items-center justify-between">
@@ -169,6 +177,11 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
               </label>
             );
           })}
+        </div>
+        <div className="flex items-center gap-2 pt-1">
+          <Input data-testid={`master-${kind}-new-cover-input`} className="h-8 max-w-xs" placeholder="New add-on name, e.g. EV Secure" value={newCover}
+            onChange={(e) => setNewCover(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }} />
+          <Button type="button" size="sm" variant="outline" className="h-8" data-testid={`master-${kind}-new-cover-add`} disabled={!newCover.trim()} onClick={addNew}><Plus className="size-4" /> Add add-on</Button>
         </div>
       </div>
     );

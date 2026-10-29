@@ -272,7 +272,10 @@ async def meta(user: User = Depends(staff)):
     await _ensure_seed()
     cfg = await _insurer_cfg()
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
-    custom = sorted({r["data"]["cover"].strip() for r in (await _masters_today()).get("addon_rates", []) if r["data"].get("cover")} - set(ADDON_COVERS))
+    mt = await _masters_today()
+    names = {r["data"]["cover"].strip() for r in mt.get("addon_rates", []) if r["data"].get("cover")}
+    names |= {c.strip() for r in mt.get("addon_bundles", []) for c in (r["data"].get("covers") or []) if c and c.strip()}  # new names added in a bundle
+    custom = sorted(names - set(ADDON_COVERS) - {"IMT 23"})
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
                     addon_covers=ADDON_COVERS + custom, product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [],
                     tp_bands=[{"id": r["id"], **r["data"]} for r in (await _masters_today()).get("tp_rates", []) if int(r["data"].get("term_years") or 1) == 1],

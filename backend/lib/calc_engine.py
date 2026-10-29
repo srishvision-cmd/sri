@@ -333,7 +333,7 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 b.addon_lines[f"Bundle: {bd['name']}"] = _f(amt)
                 covered = set(bd["covers"])
                 for c in covered:
-                    if q.availability.get(c) == "unknown":
+                    if q.availability.get(c) in (None, "unknown"):  # custom names typed only in the bundle
                         q.availability[c] = "available"
                 applied["bundle"] = {"id": br["id"], "name": bd["name"], "covers": bd["covers"]}
         for cover in inp.selected_addons:
