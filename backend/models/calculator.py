@@ -2,7 +2,7 @@
 import uuid
 from typing import Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from models.common import UtcDatetime, now_utc
 
@@ -69,6 +69,20 @@ class OdDiscountRow(BaseModel):
     discount_percent: float = Field(ge=0, le=95)
     source: str = "Insurer supplied"
 
+    @field_validator("products", "rtos", "makes", "fuel_types", "vehicle_ages", "business_types", mode="before")
+    @classmethod
+    def _drop_all(cls, v):  # "All" in a condition list = no restriction (blank)
+        return [x for x in (v or []) if str(x).strip() and str(x).strip().lower() != "all"]
+
+    @field_validator("vehicle_ages")
+    @classmethod
+    def _age_bands(cls, v):
+        from models.policy import AGE_BANDS
+        bad = [a for a in v if a not in AGE_BANDS]
+        if bad:
+            raise ValueError(f"{', '.join(bad)} is not an age band — pick from: {', '.join(AGE_BANDS)}")
+        return v
+
 
 class PaOwnerRateRow(BaseModel):
     """Fixed ₹ PA to Owner premium per insurer; product_type None = All motor categories (a specific category wins over All)."""
@@ -123,13 +137,26 @@ class RtoDeclineRow(BaseModel):
 
 class MakeModelRow(BaseModel):
     product_type: CalcProduct
-    make: str
-    model: str
+    make: str = Field(min_length=1)
+    model: str = Field(min_length=1)
     variant: Optional[str] = None
-    cc: Optional[float] = None
+    cc: Optional[float] = Field(default=None, ge=0)
     fuel: Optional[str] = None
-    seating: Optional[int] = None
+    gvw: Optional[float] = Field(default=None, ge=0)  # GCV only
+    seating: Optional[int] = Field(default=None, ge=1)  # PCV
     default_idv: Optional[float] = None
+
+    @model_validator(mode="after")
+    def _required_by_product(self):
+        miss = [lbl for ok, lbl in [(bool((self.fuel or "").strip()), "Fuel type"),
+                                    (self.product_type not in ("Private Car", "Two Wheeler", "PCV") or self.cc is not None, "CC / kW"),
+                                    (self.product_type != "GCV" or self.gvw is not None, "GVW"),
+                                    (self.product_type != "PCV" or self.seating is not None, "Seating capacity")] if not ok]
+        if miss:
+            raise ValueError(f"{', '.join(miss)} required for {self.product_type}")
+        if self.product_type != "GCV":
+            self.gvw = None
+        return self
 
 
 class EligibilityRow(BaseModel):

@@ -11,9 +11,10 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiDelete, apiGet, apiGetDownload, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import type { BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 
-type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select"; options?: string[] };
+type Src = "ages" | "fuels" | "makes" | "subcats" | "covers" | "models";
+type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select" | "multi"; options?: string[]; src?: Src; allowNew?: boolean; show?: (form: Record<string, unknown>) => boolean };
 const P = ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"];
 const COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"];
 const prod: F = { key: "product_type", label: "Product", type: "select", options: P };
@@ -21,9 +22,9 @@ const insF: F = { key: "insurer", label: "Insurer", type: "select" };
 type Kind = Exclude<MasterKind, "rto_declines" | "unnamed_pa_rates">;  // Unnamed PA is the global rule in GST / PA / TPPD Rules
 const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
   od_discounts: { title: "OD Discount", fields: [insF, { ...prod, label: "Product (blank = all)", options: ["", ...P] }, { key: "name", label: "Rule name", type: "text" },
-    { key: "products", label: "Grid products (comma)", type: "list" }, { key: "rtos", label: "RTOs (TN / TN09, comma)", type: "list" }, { key: "ncb", label: "NCB", type: "select", options: ["any", "with", "without"] },
-    { key: "makes", label: "Makes (comma)", type: "list" }, { key: "model", label: "Model", type: "text" }, { key: "fuel_types", label: "Fuel (comma)", type: "list" },
-    { key: "vehicle_ages", label: "Age bands (comma)", type: "list" }, { key: "cover", label: "Cover", type: "select", options: ["any", "package", "saod", "satp"] },
+    { key: "products", label: "Grid products (blank = all)", type: "multi", src: "subcats" }, { key: "rtos", label: "RTOs (TN / TN09, comma)", type: "list" }, { key: "ncb", label: "NCB", type: "select", options: ["any", "with", "without"] },
+    { key: "makes", label: "Makes (blank = all)", type: "multi", src: "makes" }, { key: "model", label: "Model (blank = all)", type: "select", src: "models" }, { key: "fuel_types", label: "Fuel (blank = all)", type: "multi", src: "fuels" },
+    { key: "vehicle_ages", label: "Age bands (blank = all)", type: "multi", src: "ages" }, { key: "cover", label: "Cover", type: "select", options: ["any", "package", "saod", "satp"] },
     { key: "cc_min", label: "CC from", type: "number" }, { key: "cc_max", label: "CC to", type: "number" }, { key: "gvw_min", label: "GVW from", type: "number" }, { key: "gvw_max", label: "GVW to", type: "number" },
     { key: "discount_percent", label: "OD Discount %", type: "number" }, { key: "source", label: "Source", type: "text" }] },
   pa_owner_rates: { title: "PA to Owner (company-wise)", fields: [insF, { ...prod, label: "Product (blank = All)", options: ["", ...P] }, { key: "premium", label: "PA to Owner premium ₹", type: "number" }] },
@@ -31,10 +32,12 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "tppd_limit", label: "TPPD limit ₹", type: "select", options: ["6000"] }, { key: "discount", label: "Discount ₹", type: "number" }] },
   addon_rates: { title: "Add-on Rates", fields: [insF, prod, { key: "cover", label: "Add-on name", type: "text" }, { key: "availability", label: "Availability", type: "select", options: ["available", "not_available", "unknown"] },
     { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }, { key: "max_age", label: "Max age", type: "number" }] },
-  addon_bundles: { title: "Add-on Bundles", fields: [insF, prod, { key: "name", label: "Bundle name", type: "text" }, { key: "covers", label: "Included covers", type: "list" },
+  addon_bundles: { title: "Add-on Bundles", fields: [insF, prod, { key: "name", label: "Bundle name", type: "text" }, { key: "covers", label: "Included covers", type: "multi", src: "covers", allowNew: true },
     { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }] },
-  make_models: { title: "Make & Model", fields: [prod, { key: "make", label: "Make", type: "text" }, { key: "model", label: "Model", type: "text" }, { key: "variant", label: "Variant", type: "text" },
-    { key: "cc", label: "CC / kW", type: "number" }, { key: "fuel", label: "Fuel", type: "text" }, { key: "seating", label: "Seats", type: "number" }, { key: "default_idv", label: "Default IDV", type: "number" }] },
+  make_models: { title: "Make & Model", fields: [prod, { key: "make", label: "Make *", type: "select", src: "makes" }, { key: "model", label: "Model *", type: "text" }, { key: "variant", label: "Variant", type: "text" },
+    { key: "cc", label: "CC / kW", type: "number" }, { key: "fuel", label: "Fuel type *", type: "select", src: "fuels" },
+    { key: "gvw", label: "GVW (kg) *", type: "number", show: (f) => f.product_type === "GCV" }, { key: "seating", label: "Seating capacity *", type: "number", show: (f) => f.product_type === "PCV" },
+    { key: "default_idv", label: "Default IDV", type: "number" }] },
   eligibility: { title: "Vehicle Eligibility", fields: [{ ...insF, options: undefined }, prod, { key: "max_age", label: "Max age (yrs)", type: "number" }, { key: "min_cc", label: "Min CC", type: "number" },
     { key: "max_cc", label: "Max CC", type: "number" }, { key: "max_gvw", label: "Max GVW", type: "number" }, { key: "note", label: "Note", type: "text" }] },
   od_rates: { title: "OD Tariff Rates", fields: [prod, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }, { key: "segment", label: "Segment", type: "text" },
@@ -116,12 +119,29 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
   const [testing, setTesting] = useState<MasterRow | null>(null);
   const metaQ = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta") });
   const allCovers = metaQ.data?.addon_covers ?? COVERS;
+  const cm = useQuery({ queryKey: ["commission-masters"], queryFn: () => apiGet<CommissionMasters>("/commission/masters"), staleTime: Infinity });
+  const mmQ = useQuery({ queryKey: ["calc-master", "make_models"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/make_models"), enabled: kind === "od_discounts" || kind === "make_models" });
+  const pt = String(form.product_type ?? "");
+  const uniq = (a: string[]) => [...new Set(a.filter(Boolean))];
+  const mmRows = (mmQ.data ?? []).filter((r) => r.active && (!pt || r.data.product_type === pt));
+  const pickedMakes = Array.isArray(form.makes) ? (form.makes as string[]) : [];
+  const srcOpts = (src: Src): string[] => {
+    const c = cm.data;
+    if (src === "covers") return allCovers;
+    if (src === "ages") return c?.age_bands ?? [];
+    if (src === "subcats") return pt ? metaQ.data?.product_subcategories?.[pt] ?? [] : uniq(Object.values(metaQ.data?.product_subcategories ?? {}).flat());
+    if (src === "fuels") return pt && c?.fuel_by_type[pt] ? c.fuel_by_type[pt] : uniq([...(c?.fuel_types ?? []), ...Object.values(c?.fuel_by_type ?? {}).flat()]);
+    if (src === "makes") return uniq([...(pt ? c?.makes[pt] ?? [] : Object.values(c?.makes ?? {}).flat()), ...mmRows.map((r) => String(r.data.make ?? ""))]).sort();
+    return uniq(mmRows.filter((r) => !pickedMakes.length || pickedMakes.includes(String(r.data.make))).map((r) => String(r.data.model ?? ""))).sort();
+  };
+  const visible = fields.filter((f) => !f.show || f.show(form));
   const [editing, setEditing] = useState<string | null>(null);
   const [newCover, setNewCover] = useState("");
   const refresh = () => { qc.invalidateQueries({ queryKey: ["calc-meta"] }); qc.invalidateQueries({ queryKey: ["calc-master", kind] }); setForm({}); setEditing(null); };
   const listKeys = new Set(fields.filter((f) => f.type === "list").map((f) => f.key));
   // list fields are typed as free text ("Nil Depreciation, Consumables") and split only when saving
-  const clean = () => Object.fromEntries(Object.entries(form).map(([k, v]) => [k, listKeys.has(k) && typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v])
+  const hidden = new Set(fields.filter((f) => f.show && !f.show(form)).map((f) => f.key));
+  const clean = () => Object.fromEntries(Object.entries(form).filter(([k]) => !hidden.has(k)).map(([k, v]) => [k, listKeys.has(k) && typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v])
     .filter(([, v]) => v !== "" && v !== null && v !== undefined));
   const save = useMutation({
     mutationFn: () => { const b: MasterIn = { data: clean(), effective_from: eff, effective_to: effTo || null, active: true }; return editing ? apiPut<MasterRow>(`/calculator/masters/${kind}/${editing}`, b) : apiPost<MasterRow>(`/calculator/masters/${kind}`, b); },
@@ -132,24 +152,28 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
     const val = form[f.key];
     if (f.type === "bool") return <Checkbox data-testid={`master-${kind}-${f.key}`} checked={!!val} onCheckedChange={(c) => setForm((p) => ({ ...p, [f.key]: !!c }))} />;
     if (f.type === "select" || f.key === "insurer") {
-      const opts = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" ? ["", ...insurers] : insurers) : f.options ?? [];
+      const cur = String(val ?? "");
+      const base = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" ? ["", ...insurers] : insurers) : f.src ? [...(kind === "od_discounts" ? [""] : []), ...srcOpts(f.src)] : f.options ?? [];
+      const opts = cur && !base.includes(cur) ? [...base, cur] : base;
       return <SimpleSelect testId={`master-${kind}-${f.key}`} className="w-full" value={String(val ?? "")} onChange={(x) => setForm((p) => ({ ...p, [f.key]: x }))} placeholder={f.label} options={opts.map((o) => ({ value: o, label: o || "All" }))} />;
     }
     const sugg = f.key === "cover" || (kind === "addon_bundles" && f.key === "covers") ? `master-${kind}-${f.key}-list` : undefined;
     return (
       <>
         <Input data-testid={`master-${kind}-${f.key}`} type={f.type === "number" ? "number" : "text"} className="h-9" list={sugg}
-          placeholder={f.key === "cover" ? "Pick or type a new add-on name" : f.type === "list" ? "e.g. Nil Depreciation, Consumables" : undefined}
+          placeholder={f.key === "cover" ? "Pick or type a new add-on name" : f.type === "list" ? (f.key === "rtos" ? "e.g. TN09, TN10 (blank = all)" : "Separate with commas") : undefined}
           value={Array.isArray(val) ? val.join(", ") : String(val ?? "")}
           onChange={(e) => setForm((p) => ({ ...p, [f.key]: f.type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value }))} />
         {sugg && <datalist id={sugg}>{allCovers.map((c) => <option key={c} value={c} />)}</datalist>}
       </>
     );
   };
-  const coverPicker = (f: F) => {
+  const multiPicker = (f: F) => {
     const raw = form[f.key];
     const picked = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [];
-    const opts = [...allCovers, ...picked.filter((c) => !allCovers.includes(c))];
+    const src = srcOpts(f.src ?? "covers");
+    const opts = [...src, ...picked.filter((c) => !src.includes(c))];
+    const item = f.key === "covers" ? "cover" : f.key;
     const toggle = (c: string, on: boolean) => setForm((p) => ({ ...p, [f.key]: on ? [...picked, c] : picked.filter((x) => x !== c) }));
     const addNew = () => {
       const n = newCover.trim();
@@ -159,17 +183,18 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
       setNewCover("");
     };
     return (
-      <div key={f.key} className="col-span-full space-y-1 text-xs text-slate-600" data-testid={`master-${kind}-covers-picker`}>
+      <div key={f.key} className="col-span-full space-y-1 text-xs text-slate-600" data-testid={`master-${kind}-${f.key}-picker`}>
         <div className="flex items-center justify-between">
-          <span>Included covers <span className="text-slate-400">({picked.length} selected)</span></span>
+          <span>{f.label} <span className="text-slate-400">({picked.length ? `${picked.length} selected` : f.allowNew ? "0 selected" : "none = all"})</span></span>
           <span className="flex gap-2">
-            <button type="button" className="text-blue-700 transition-colors hover:text-blue-900" data-testid={`master-${kind}-covers-all`} onClick={() => setForm((p) => ({ ...p, [f.key]: [...opts] }))}>Select all</button>
-            <button type="button" className="text-slate-500 transition-colors hover:text-slate-800" data-testid={`master-${kind}-covers-clear`} onClick={() => setForm((p) => ({ ...p, [f.key]: [] }))}>Clear</button>
+            <button type="button" className="text-blue-700 transition-colors hover:text-blue-900" data-testid={`master-${kind}-${f.key}-all`} onClick={() => setForm((p) => ({ ...p, [f.key]: [...opts] }))}>Select all</button>
+            <button type="button" className="text-slate-500 transition-colors hover:text-slate-800" data-testid={`master-${kind}-${f.key}-clear`} onClick={() => setForm((p) => ({ ...p, [f.key]: [] }))}>Clear</button>
           </span>
         </div>
-        <div className="grid max-h-40 grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-1 overflow-auto rounded-md border border-blue-100 bg-blue-50/40 p-2">
+        <div className="grid max-h-32 grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-1 overflow-auto rounded-md border border-blue-100 bg-blue-50/40 p-2">
+          {!opts.length && <span className="text-slate-400" data-testid={`master-${kind}-${f.key}-empty`}>{f.src === "subcats" ? "Pick a Product first" : "No options"}</span>}
           {opts.map((c) => {
-            const id = `master-${kind}-cover-${c.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+            const id = `master-${kind}-${item}-${c.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
             return (
               <label key={c} htmlFor={id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-slate-700 transition-colors hover:bg-white">
                 <Checkbox id={id} data-testid={id} checked={picked.includes(c)} onCheckedChange={(v) => toggle(c, !!v)} />
@@ -178,11 +203,11 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
             );
           })}
         </div>
-        <div className="flex items-center gap-2 pt-1">
+        {f.allowNew && <div className="flex items-center gap-2 pt-1">
           <Input data-testid={`master-${kind}-new-cover-input`} className="h-8 max-w-xs" placeholder="New add-on name, e.g. EV Secure" value={newCover}
             onChange={(e) => setNewCover(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }} />
           <Button type="button" size="sm" variant="outline" className="h-8" data-testid={`master-${kind}-new-cover-add`} disabled={!newCover.trim()} onClick={addNew}><Plus className="size-4" /> Add add-on</Button>
-        </div>
+        </div>}
       </div>
     );
   };
@@ -191,7 +216,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
       <div className="rounded-lg border border-blue-100 bg-white p-3">
         <p className="mb-2 text-sm font-semibold text-blue-800">{editing ? "Edit" : "Add"} {title} row</p>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] items-end gap-2">
-          {fields.map((f) => kind === "addon_bundles" && f.key === "covers" ? coverPicker(f) : <label key={f.key} className="min-w-0 space-y-1 text-xs text-slate-600"><span className="block truncate" title={f.label}>{f.label}</span>{input(f)}</label>)}
+          {visible.map((f) => f.type === "multi" ? multiPicker(f) : <label key={f.key} className="min-w-0 space-y-1 text-xs text-slate-600"><span className="block truncate" title={f.label}>{f.label}</span>{input(f)}</label>)}
           <label className="space-y-1 text-xs text-slate-600"><span>Effective from</span><Input data-testid={`master-${kind}-effective`} type="date" className="h-9" value={eff} onChange={(e) => setEff(e.target.value)} /></label>
           <label className="space-y-1 text-xs text-slate-600"><span>Effective to (optional)</span><Input data-testid={`master-${kind}-effective-to`} type="date" className="h-9" value={effTo} onChange={(e) => setEffTo(e.target.value)} /></label>
         </div>
@@ -291,7 +316,7 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
   );
 }
 
-const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount", addon_rates: "Add-on Rates" };
+const KIND_LABEL: Record<string, string> = { pa_owner_rates: "PA to Owner", unnamed_pa_global: "Unnamed PA (global)", od_discounts: "OD Discount", addon_rates: "Add-on Rates", make_models: "Make & Model" };
 
 function BulkRates({ unmapped }: { unmapped: string[] }) {
   const qc = useQueryClient();
@@ -317,7 +342,7 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
-          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) and Add-on Rates (company + product wise, new add-on names allowed). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
+          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed) and Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
         </div>
         <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">

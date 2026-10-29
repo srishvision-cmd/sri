@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -293,8 +293,12 @@ def _validate(kind: str, data: dict) -> dict:
         return MASTER_MODELS[kind](**data).model_dump()
     except Exception as e:  # pydantic ValidationError → readable 400 ("Included covers: required")
         names = {"covers": "Included covers", "name": "Bundle name", "cover": "Add-on name", "insurer": "Insurer", "product_type": "Product"}
-        msg = "; ".join(f"{names.get(str(x['loc'][0]), str(x['loc'][0]))}: {'required' if x['type'] in ('missing', 'too_short') else x['msg']}"
-                        for x in e.errors()) if hasattr(e, "errors") else str(e)
+        def one(x):
+            msg_ = "required" if x["type"] in ("missing", "too_short") else str(x["msg"]).removeprefix("Value error, ")
+            if not x["loc"]:  # whole-row rule (e.g. "GVW required for GCV")
+                return msg_
+            return f"{names.get(str(x['loc'][0]), str(x['loc'][0]))}: {msg_}"
+        msg = "; ".join(one(x) for x in e.errors()) if hasattr(e, "errors") else str(e)
         raise HTTPException(status_code=400, detail=f"Invalid {kind.replace('_', ' ')} row — {msg}")
 
 
@@ -680,7 +684,9 @@ BULK_SHEETS = {
     "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"],
     "OD Discount": OD_COLS,
     "Add-on Rates": ["Insurer", "Product Category", "Add-on Name", "Availability", "% of IDV", "Flat Premium (Rs)", "Max Vehicle Age", "Effective From", "Effective To", "Status"],
+    "Make & Model": ["Product Category", "Make", "Model", "Variant", "CC / kW", "Fuel Type", "GVW (kg)", "Seating Capacity", "Default IDV (Rs)", "Effective From", "Effective To", "Status"],
 }
+MM_REQUIRED = ["Product Category", "Make", "Model", "Fuel Type", "Effective From"]
 ADDON_REQUIRED = ["Insurer", "Product Category", "Add-on Name", "Effective From"]
 INSTRUCTIONS = [
     ("General", "Every sheet is validated before anything is saved. Any rejected row = nothing is imported. Upload shows a preview first; confirm to save."),
@@ -693,11 +699,13 @@ INSTRUCTIONS = [
     ("OD Discount", "Vehicle Ages: " + ", ".join(AGE_BANDS) + ". Business Types: " + ", ".join(BUSINESS_TYPES) + "."),
     ("Add-on Rates", "One row per insurer + product category + add-on. Mandatory: " + ", ".join(ADDON_REQUIRED) + ". Add-on Name: pick from the list or type a NEW name (e.g. EV Secure) — it then appears in New Quote."),
     ("Add-on Rates", "Availability: available / not_available / unknown (blank = available). Give % of IDV OR Flat Premium (Rs) — not both; leave both blank for not_available. Max Vehicle Age blank = no limit."),
+    ("Make & Model", "One row per make + model (+ variant). Mandatory: " + ", ".join(MM_REQUIRED) + "; CC / kW for Private Car, Two Wheeler and PCV; GVW (kg) for GCV; Seating Capacity (incl. driver) for PCV."),
+    ("Make & Model", "Make: pick from the list or type a new one. Fuel Type from the dropdown. Rows appear in the calculator's Make / Model dropdowns and fill CC, fuel, seats and IDV."),
 ]
 
 
 REQUIRED_COLS = {"PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From"],
-                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED}
+                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED}
 HEADER_ALIAS = {"Premium (Rs)": "PA to Owner Premium (Rs)", "Premium": "PA to Owner Premium (Rs)", "NCB (any / with / without)": "NCB",
                 "Premium per 1 Lakh SI per Seat": "Premium per Rs 1 Lakh SI per Seat", "Premium per Rs 1,00,000 SI per Seat": "Premium per Rs 1 Lakh SI per Seat"}  # earlier template versions
 
@@ -796,6 +804,11 @@ def _category(r: dict, allow_all: bool) -> Optional[str]:
     return hit
 
 
+def _mm_fuels() -> List[str]:
+    from models.masters import FUEL_BY_TYPE, FUEL_TYPES
+    return list(dict.fromkeys([*FUEL_TYPES, *(f for v in FUEL_BY_TYPE.values() for f in v)]))
+
+
 async def _addon_names() -> List[str]:
     """Built-in add-ons + custom names already in the Add-on Rates / Bundles masters (same list New Quote shows)."""
     mt = await _masters_today()
@@ -822,13 +835,13 @@ async def bulk_template(_: User = Depends(admin_only)):
     ins.append(["Example (do not paste as is)", "OD Discount: Digit PC with NCB TN09 | Go Digit | Private Car | Private Car Package | with | package | TN09 | | | Diesel | | | 1000 | 1500 | | | | | 55 | 2026-11-01 | | Active"])
     # data sheets hold only real data: Unnamed PA is pre-filled with the CURRENT global rule (importing it unchanged changes nothing)
     ins.append(["Example (do not paste as is)", "Add-on Rates: Go Digit | Private Car | Nil Depreciation | available | 0.35 | | 5 | 2026-11-01 | | Active"])
-    eg = {"PA to Owner": [], "OD Discount": [], "Add-on Rates": [],
+    eg = {"PA to Owner": [], "OD Discount": [], "Add-on Rates": [], "Make & Model": [],
           "Unnamed PA": [[s.unnamed_pa_per_lakh]]}
     for sheet, cols in BULK_SHEETS.items():
         ws = wb.create_sheet(sheet)
         ws.append(cols)
         for c in ws[1]:
-            req = c.value in OD_REQUIRED if sheet == "OD Discount" else c.value in ADDON_REQUIRED if sheet == "Add-on Rates" else True
+            req = c.value in OD_REQUIRED if sheet == "OD Discount" else c.value in ADDON_REQUIRED if sheet == "Add-on Rates" else c.value in MM_REQUIRED if sheet == "Make & Model" else True
             c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8" if req else "64748B")
         for r in eg[sheet]:
             ws.append(r)
@@ -847,6 +860,7 @@ async def bulk_template(_: User = Depends(admin_only)):
         "RTOs": sorted({c for c in TN_RTO.values()} | {f"{st}{i:02d}" for st, _, n in RTO_STATES for i in range(1, n + 1)}),
         "Makes": sorted({m for ms in MAKES.values() for m in ms}), "Fuel Types": FUEL_TYPES, "Vehicle Ages": AGE_BANDS, "Business Types": BUSINESS_TYPES,
         "Add-on Names": await _addon_names(), "Availability": ["available", "not_available", "unknown"],
+        "Vehicle Fuel Types": _mm_fuels(),
     }
     ls = wb.create_sheet("Lists")
     ref: dict = {}
@@ -890,6 +904,15 @@ async def bulk_template(_: User = Depends(admin_only)):
         ad.add_data_validation(nv)
         letter = get_column_letter(BULK_SHEETS["Add-on Rates"].index(h) + 1)
         nv.add(f"{letter}2:{letter}1000")
+    mmws = wb["Make & Model"]
+    for h, lh, strict, skip in [("Product Category", "Product Category", True, True), ("Make", "Makes", False, False),
+                                ("Fuel Type", "Vehicle Fuel Types", True, False), ("Status", "Status", True, False)]:
+        dv(mmws, h, lh, strict, skip)
+    for h in ["CC / kW", "GVW (kg)", "Seating Capacity", "Default IDV (Rs)"]:
+        nv = DataValidation(type="decimal", operator="greaterThanOrEqual", formula1="0", allow_blank=True, showErrorMessage=True, error=f"{h} must be a number")
+        mmws.add_data_validation(nv)
+        letter = get_column_letter(BULK_SHEETS["Make & Model"].index(h) + 1)
+        nv.add(f"{letter}2:{letter}1000")
     num = DataValidation(type="decimal", operator="between", formula1="0", formula2="95", allow_blank=True, showErrorMessage=True, error="Discount % must be 0–95")
     od.add_data_validation(num)
     num.add(f"{get_column_letter(OD_COLS.index('Discount %') + 1)}2:{get_column_letter(OD_COLS.index('Discount %') + 1)}1000")
@@ -898,7 +921,7 @@ async def bulk_template(_: User = Depends(admin_only)):
         ws.add_data_validation(pos)
         letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
         pos.add(f"{letter}2:{letter}1000")
-    for ws, h in [(pa, "Effective From"), (pa, "Effective To"), (od, "Effective From"), (od, "Effective To"), (ad, "Effective From"), (ad, "Effective To")]:
+    for ws, h in [(pa, "Effective From"), (pa, "Effective To"), (od, "Effective From"), (od, "Effective To"), (ad, "Effective From"), (ad, "Effective To"), (mmws, "Effective From"), (mmws, "Effective To")]:
         d = DataValidation(type="date", operator="greaterThan", formula1="36526", allow_blank=True, showErrorMessage=True, error="Enter a date (YYYY-MM-DD)")
         ws.add_data_validation(d)
         letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
@@ -965,6 +988,42 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
                     unnamed["rate"] = rate
                     accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · ₹{rate:g} per ₹1 lakh SI per seat",
                                                      note="unchanged" if cur.unnamed_pa_per_lakh == rate else f"changes the global rate from ₹{cur.unnamed_pa_per_lakh:g}"))
+                elif sheet == "Make & Model":
+                    for col in MM_REQUIRED:
+                        if _blank(r.get(col)):
+                            raise _Cell(col, f"{col} is required")
+                    cat = _category(r, False)
+                    from models.masters import MAKES
+                    typed = " ".join(str(r["Make"]).split())
+                    make = next((m for m in MAKES.get(cat, []) if m.lower() == typed.lower()), typed)
+                    model = " ".join(str(r["Model"]).split())
+                    fuels = _mm_fuels()
+                    fuel = next((f for f in fuels if f.lower() == str(r["Fuel Type"]).strip().lower()), None)
+                    if not fuel:
+                        raise _Cell("Fuel Type", f"Fuel Type must be one of: {', '.join(fuels)}")
+                    cc, gvw, seats, idv = _num(r, "CC / kW"), _num(r, "GVW (kg)"), _num(r, "Seating Capacity"), _num(r, "Default IDV (Rs)")
+                    for col, val in [("CC / kW", cc), ("GVW (kg)", gvw), ("Seating Capacity", seats), ("Default IDV (Rs)", idv)]:
+                        if val is not None and val < 0:
+                            raise _Cell(col, f"{col} cannot be negative")
+                    if cat in ("Private Car", "Two Wheeler", "PCV") and cc is None:
+                        raise _Cell("CC / kW", f"CC / kW is required for {cat}")
+                    if cat == "GCV" and gvw is None:
+                        raise _Cell("GVW (kg)", "GVW (kg) is required for GCV")
+                    if cat == "PCV" and not seats:
+                        raise _Cell("Seating Capacity", "Seating Capacity is required for PCV")
+                    variant = None if _blank(r.get("Variant")) else " ".join(str(r["Variant"]).split())
+                    key = (cat, make.lower(), model.lower(), (variant or "").lower())
+                    seen = unnamed.setdefault("_mm_keys", {})
+                    if key in seen:
+                        raise _Cell("Model", f"Duplicate of row {seen[key]} (same product, make, model and variant)")
+                    seen[key] = n
+                    frm, to = _dates(r, True)
+                    data = MakeModelRow(product_type=cat, make=make, model=model, variant=variant, cc=cc, fuel=fuel, gvw=gvw,
+                                        seating=int(seats) if seats else None, default_idv=idv).model_dump()
+                    rows.append(MasterRow(kind="make_models", data=data, effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                    spec = " · ".join(x for x in [f"{cc:g} CC" if cc is not None else "", fuel, f"GVW {gvw:g} kg" if data["gvw"] is not None else "", f"{int(seats)} seats" if seats else ""] if x)
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, note=None if make in MAKES.get(cat, []) else "new make",
+                                                     summary=f"{cat} · {make} {model}{f' {variant}' if variant else ''} · {spec} · from {frm}"))
                 elif sheet == "Add-on Rates":
                     for col in ADDON_REQUIRED:
                         if _blank(r.get(col)):
