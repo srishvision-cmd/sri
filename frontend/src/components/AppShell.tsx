@@ -51,7 +51,6 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/statements", label: "Reports", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-reports", noActive: true },
 ];
 const NAV: NavItem[] = NAV_RAW.map((n) => ({ ...n, group: NAV_GROUP[n.testId] })).sort((a, b) => NAV_ORDER.indexOf(a.testId) - NAV_ORDER.indexOf(b.testId));
-const COLLAPSE_KEY = "gimis-nav-collapsed";
 
 const TITLES: [RegExp, string][] = [
   [/^\/$/, "Dashboard"],
@@ -86,10 +85,11 @@ export default function AppShell() {
     [me],
   );
   const [pwOpen, setPwOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? "[]"); } catch { return []; } });
+  // one section open at a time; every section starts collapsed and closes again after a page is picked
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false); // mobile
-  useEffect(() => setMenuOpen(false), [location.pathname]);
-  const toggle = (k: string) => setCollapsed((c) => { const n = c.includes(k) ? c.filter((x) => x !== k) : [...c, k]; localStorage.setItem(COLLAPSE_KEY, JSON.stringify(n)); return n; });
+  useEffect(() => { setMenuOpen(false); setOpenGroup(null); }, [location.pathname]);
+  const toggle = (k: string) => setOpenGroup((o) => (o === k ? null : k));
   const groups = GROUPS.map((g) => ({ ...g, items: navItems.filter((n) => n.group === g.key) })).filter((g) => g.items.length);
   const link = (n: NavItem) => (
     <NavLink key={n.testId} to={n.to} end={n.to === "/" || n.to === "/calculator"} data-testid={n.testId}
@@ -187,12 +187,14 @@ export default function AppShell() {
         <nav data-testid="top-nav" className={cn("z-10 border-b border-border bg-white", menuOpen ? "block" : "hidden md:block")}>
           <div className="flex flex-col divide-y divide-[#EEF2F6] overflow-x-auto px-3 md:flex-row md:divide-x md:divide-y-0 md:px-4" data-testid="mobile-nav">
             {groups.map((g) => {
-              const shut = collapsed.includes(g.key);
+              const shut = openGroup !== g.key;
               const active = g.items.some((n) => !n.noActive && (n.to === "/" || n.to === "/calculator" ? location.pathname === n.to : location.pathname.startsWith(n.to)));
               return (
-                <section key={g.key} data-testid={`nav-group-${g.key}`} className="min-w-0 shrink-0 py-2.5 md:min-w-[190px] md:px-3 md:first:pl-0 lg:flex-1">
+                <section key={g.key} data-testid={`nav-group-${g.key}`} data-active={active || undefined} className="min-w-0 shrink-0 py-2 md:min-w-[190px] md:px-3 md:first:pl-0 lg:flex-1">
                   <button type="button" onClick={() => toggle(g.key)} data-testid={`nav-group-toggle-${g.key}`} aria-expanded={!shut}
-                    className="mb-1 flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[14.5px] font-semibold text-[#0F2747] transition-colors duration-150 hover:bg-[#F8FAFC]">
+                    className={cn("relative flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[14.5px] font-semibold transition-colors duration-150",
+                      !shut && "mb-1", active ? "bg-[#ECFDF3] text-[#166534]" : "text-[#0F2747] hover:bg-[#F8FAFC]")}>
+                    {active && <span className="absolute inset-y-1 left-0 w-1 rounded-r-full bg-[#16A34A]" />}
                     <g.icon className={cn("size-5 shrink-0", active ? "text-[#16A34A]" : "text-[#0F2747]")} strokeWidth={1.8} />
                     <span className="flex-1 whitespace-nowrap">{g.label}</span>
                     <ChevronDown className={cn("size-4 shrink-0 text-[#64748B] transition-transform duration-200", shut && "-rotate-90")} />
