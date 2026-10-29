@@ -384,7 +384,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 applied["imt23"] = {"source": "insurer portal", "amount": b.imt23}
             elif basic > 0:
                 base_od = D(str(b.base_od)) or basic
-                if s.imt23_basis == "gross_od":  # 15% of the gross Basic OD before any discount
+                basis = next((b_ for k_, b_ in s.imt23_basis_by_insurer.items() if same_family(k_, inp.insurer)), s.imt23_basis)
+                if basis == "gross_od":  # 15% of the gross Basic OD before any discount
                     b.imt23 = _f(_m(basic * D(str(s.imt23_percent)) / 100))
                     applied["imt23"] = {"source": "rule", "basis": "gross_od", "percent": s.imt23_percent, "on": _f(basic)}
                 else:  # insurer calculator: base OD (excl. GVW loading) × 15% × (1 − OD discount %)

@@ -1954,6 +1954,7 @@ export interface CalcSettings {
   ll_employee_per_person: number;
   imt23_percent: number;
   imt23_basis: "base_od_after_discount" | "gross_od";
+  imt23_basis_by_insurer: Record<string, "base_od_after_discount" | "gross_od">;
   tppd_restricted_discount: Record<string, number>;
   tppd_default_limit: string;
   zone_a_rtos: string[];

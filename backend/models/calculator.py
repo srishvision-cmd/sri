@@ -216,6 +216,7 @@ class CalcSettings(BaseModel):
     ll_employee_per_person: float = 50  # GCV legal liability to coolies / cleaners / employees, per person
     imt23_percent: float = 15  # IMT 23 rate
     imt23_basis: Literal["base_od_after_discount", "gross_od"] = "base_od_after_discount"  # insurer calculator: base OD × 15% × (1 − OD discount %); gross_od = 15% of gross Basic OD
+    imt23_basis_by_insurer: Dict[str, Literal["base_od_after_discount", "gross_od"]] = {}  # per-insurer override of imt23_basis
     tppd_restricted_discount: Dict[str, float] = {"Two Wheeler": 50, "Private Car": 100, "PCV": 150, "GCV": 200, "Misc D": 100}
     tppd_default_limit: str = "7.5 Lakh"
     zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",

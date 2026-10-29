@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, CheckCircle2, FileDown, Plus, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -295,6 +296,8 @@ function InsurerRow({ i }: { i: CalcInsurer }) {
   );
 }
 
+const IMT_OPTS: [CalcSettings["imt23_basis"], string][] = [["base_od_after_discount", "Base OD × % × (1 − OD discount)"], ["gross_od", "% of gross Basic OD (before discount)"]];
+
 function SettingsForm({ meta }: { meta: CalcMeta }) {
   const qc = useQueryClient();
   const [s, setS] = useState<CalcSettings>(meta.settings);
@@ -311,6 +314,26 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
         <label>PA to paid driver (Two Wheeler) ₹ {n("tw_pa_paid_driver")}</label><label>LL to paid driver ₹ (except GCV) {n("ll_paid_driver")}</label><label>PA owner sum insured ₹ {n("pa_owner_si")}</label>
       </div>
       <div className="space-y-2"><p className="font-medium">PA to owner premium ₹</p>{map("pa_owner_premium")}<label className="block max-w-sm font-medium">Unnamed PA ₹ per ₹1 lakh SI per seat (global){n("unnamed_pa_per_lakh")}<span className="block font-normal text-slate-500" data-testid="settings-unnamed-example">e.g. ₹{s.unnamed_pa_per_lakh}: 1 lakh = ₹{s.unnamed_pa_per_lakh}/seat · 2 lakh = ₹{s.unnamed_pa_per_lakh * 2}/seat · 5 seats × 1 lakh = ₹{s.unnamed_pa_per_lakh * 5}</span></label><p className="font-medium">TPPD restricted discount ₹</p>{map("tppd_restricted_discount")}</div>
+      <div className="space-y-2 rounded-md border border-blue-100 bg-blue-50/30 p-3" data-testid="settings-imt23-section">
+        <p className="font-medium">IMT 23 calculation method <span className="font-normal text-slate-500">({s.imt23_percent}% · counted in OD)</span></p>
+        <label className="flex max-w-xl items-center gap-2">Default for all insurers
+          <select data-testid="settings-imt23-basis" className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2 transition-colors focus:border-blue-400" value={s.imt23_basis} onChange={(e) => setS((p) => ({ ...p, imt23_basis: e.target.value as CalcSettings["imt23_basis"] }))}>
+            {IMT_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select></label>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-4 gap-y-1">
+          {meta.insurers.map((ins) => {
+            const cur = s.imt23_basis_by_insurer?.[ins.name] ?? "";
+            return (
+              <label key={ins.name} className="flex items-center justify-between gap-2 text-[11px] text-slate-600">{ins.name}
+                <select data-testid={`settings-imt23-basis-${ins.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} className={cn("h-7 w-40 rounded-md border bg-white px-1 transition-colors", cur ? "border-blue-400 text-blue-900" : "border-slate-200 text-slate-500")} value={cur}
+                  onChange={(e) => setS((p) => { const m = { ...(p.imt23_basis_by_insurer ?? {}) }; if (e.target.value) m[ins.name] = e.target.value as CalcSettings["imt23_basis"]; else delete m[ins.name]; return { ...p, imt23_basis_by_insurer: m }; })}>
+                  <option value="">Use default</option>
+                  {IMT_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select></label>
+            );
+          })}
+        </div>
+      </div>
       <label className="block">Zone A RTO prefixes (comma)<Input data-testid="settings-zone-a" value={s.zone_a_rtos.join(", ")} onChange={(e) => setS((p) => ({ ...p, zone_a_rtos: e.target.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) }))} /></label>
       <label className="block">PDF footer text<Input data-testid="settings-pdf-footer" value={s.pdf_footer} onChange={(e) => setS((p) => ({ ...p, pdf_footer: e.target.value }))} /></label>
       <label className="flex items-center gap-2"><Checkbox data-testid="settings-tax-verified" checked={s.tax_verified} onCheckedChange={(c) => setS((p) => ({ ...p, tax_verified: !!c }))} /> I have verified the current applicable tax treatment</label>
