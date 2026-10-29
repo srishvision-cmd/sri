@@ -12,6 +12,7 @@ import { quoteMessage, shareQuoteOnWhatsApp, waNumber } from "@/lib/whatsapp";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
+import { mismatchHints } from "@/lib/mismatch";
 import type { Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 
 const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
@@ -642,6 +643,11 @@ export default function Calculator() {
                               : <span data-testid={`calc-portal-mismatch-${slug(n)}`} className="inline-flex items-center gap-1 rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[11px] font-semibold text-[#B91C1C] transition-opacity duration-200"><X className="size-3.5" strokeWidth={3} /> {diff > 0 ? "₹" + inr(diff) + " higher" : "₹" + inr(-diff) + " lower"} than portal</span>)}
                             {typed != null && typed > 0 && q && q.status !== "ok" && <span data-testid={`calc-portal-pending-${slug(n)}`} className="text-[11px] text-[#64748B]">complete the quote to compare</span>}
                           </div>
+                          {diff != null && !ok && q && (
+                            <ul data-testid={`calc-portal-hints-${slug(n)}`} className="mx-auto mt-1 max-w-[280px] space-y-0.5 text-left text-[10.5px] leading-snug text-[#7F1D1D]">
+                              {mismatchHints(q, diff, v.product_type).map((h, k) => <li key={k} data-testid={`calc-portal-hint-${slug(n)}-${k}`} className="flex gap-1"><span className="shrink-0 whitespace-nowrap font-semibold text-[#B91C1C]">{k === 0 ? "Most likely:" : "Or:"}</span><span>{h}</span></li>)}
+                            </ul>
+                          )}
                         </td>
                       );
                     })}
