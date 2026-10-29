@@ -31,7 +31,7 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "tppd_limit", label: "TPPD limit ₹", type: "select", options: ["6000"] }, { key: "discount", label: "Discount ₹", type: "number" }] },
   addon_rates: { title: "Add-on Rates", fields: [insF, prod, { key: "cover", label: "Add-on name", type: "text" }, { key: "availability", label: "Availability", type: "select", options: ["available", "not_available", "unknown"] },
     { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }, { key: "max_age", label: "Max age", type: "number" }] },
-  addon_bundles: { title: "Add-on Bundles", fields: [insF, prod, { key: "name", label: "Bundle name", type: "text" }, { key: "covers", label: "Included covers (comma)", type: "list" },
+  addon_bundles: { title: "Add-on Bundles", fields: [insF, prod, { key: "name", label: "Bundle name", type: "text" }, { key: "covers", label: "Included covers", type: "list" },
     { key: "rate_percent_idv", label: "% of IDV", type: "number" }, { key: "flat_amount", label: "Flat ₹", type: "number" }] },
   make_models: { title: "Make & Model", fields: [prod, { key: "make", label: "Make", type: "text" }, { key: "model", label: "Model", type: "text" }, { key: "variant", label: "Variant", type: "text" },
     { key: "cc", label: "CC / kW", type: "number" }, { key: "fuel", label: "Fuel", type: "text" }, { key: "seating", label: "Seats", type: "number" }, { key: "default_idv", label: "Default IDV", type: "number" }] },
@@ -145,12 +145,40 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
       </>
     );
   };
+  const coverPicker = (f: F) => {
+    const raw = form[f.key];
+    const picked = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [];
+    const opts = [...allCovers, ...picked.filter((c) => !allCovers.includes(c))];
+    const toggle = (c: string, on: boolean) => setForm((p) => ({ ...p, [f.key]: on ? [...picked, c] : picked.filter((x) => x !== c) }));
+    return (
+      <div key={f.key} className="col-span-full space-y-1 text-xs text-slate-600" data-testid={`master-${kind}-covers-picker`}>
+        <div className="flex items-center justify-between">
+          <span>Included covers <span className="text-slate-400">({picked.length} selected)</span></span>
+          <span className="flex gap-2">
+            <button type="button" className="text-blue-700 transition-colors hover:text-blue-900" data-testid={`master-${kind}-covers-all`} onClick={() => setForm((p) => ({ ...p, [f.key]: [...opts] }))}>Select all</button>
+            <button type="button" className="text-slate-500 transition-colors hover:text-slate-800" data-testid={`master-${kind}-covers-clear`} onClick={() => setForm((p) => ({ ...p, [f.key]: [] }))}>Clear</button>
+          </span>
+        </div>
+        <div className="grid max-h-40 grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-1 overflow-auto rounded-md border border-blue-100 bg-blue-50/40 p-2">
+          {opts.map((c) => {
+            const id = `master-${kind}-cover-${c.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+            return (
+              <label key={c} htmlFor={id} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-slate-700 transition-colors hover:bg-white">
+                <Checkbox id={id} data-testid={id} checked={picked.includes(c)} onCheckedChange={(v) => toggle(c, !!v)} />
+                <span className="truncate" title={c}>{c}</span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
   return (
     <div className="space-y-3">
       <div className="rounded-lg border border-blue-100 bg-white p-3">
         <p className="mb-2 text-sm font-semibold text-blue-800">{editing ? "Edit" : "Add"} {title} row</p>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] items-end gap-2">
-          {fields.map((f) => <label key={f.key} className="min-w-0 space-y-1 text-xs text-slate-600"><span className="block truncate" title={f.label}>{f.label}</span>{input(f)}</label>)}
+          {fields.map((f) => kind === "addon_bundles" && f.key === "covers" ? coverPicker(f) : <label key={f.key} className="min-w-0 space-y-1 text-xs text-slate-600"><span className="block truncate" title={f.label}>{f.label}</span>{input(f)}</label>)}
           <label className="space-y-1 text-xs text-slate-600"><span>Effective from</span><Input data-testid={`master-${kind}-effective`} type="date" className="h-9" value={eff} onChange={(e) => setEff(e.target.value)} /></label>
           <label className="space-y-1 text-xs text-slate-600"><span>Effective to (optional)</span><Input data-testid={`master-${kind}-effective-to`} type="date" className="h-9" value={effTo} onChange={(e) => setEffTo(e.target.value)} /></label>
         </div>
