@@ -32,16 +32,16 @@ function misState(q: Quotation): { key: "converted" | "pending" | "not_matched";
 function SortHead({ label, k, sort, order, onSort, sub, className }: { label: string; k: string; sort: string; order: string; onSort: (k: string) => void; sub?: string; className?: string }) {
   const on = sort === k;
   return (
-    <th className={cn("px-3 py-2 text-left align-middle text-[12px] font-semibold text-[#0F172A]", className)}>
-      <button type="button" data-testid={`quotes-sort-${k}`} onClick={() => onSort(k)} className="inline-flex items-center gap-1 transition-colors duration-150 hover:text-[#1D4ED8]">
-        {label}<ArrowUpDown className={cn("size-3.5", on ? "text-[#1D4ED8]" : "text-slate-400")} />{on && <span className="sr-only">{order}</span>}
+    <th className={cn("px-2 py-2 text-left align-middle text-[12px] font-semibold text-[#0F172A] xl:px-3", className)}>
+      <button type="button" data-testid={`quotes-sort-${k}`} onClick={() => onSort(k)} className="inline-flex items-center gap-1 text-left transition-colors duration-150 hover:text-[#1D4ED8]">
+        {label}<ArrowUpDown className={cn("size-3.5 shrink-0", on ? "text-[#1D4ED8]" : "text-slate-400")} />{on && <span className="sr-only">{order}</span>}
       </button>
       {sub && <div className="text-[11px] font-medium text-[#475569]">{sub}</div>}
     </th>
   );
 }
 
-const iconBtn = "inline-flex size-8 items-center justify-center rounded-md border bg-white transition-colors duration-150 disabled:opacity-40";
+const iconBtn = "inline-flex size-7 shrink-0 items-center justify-center rounded-md border bg-white transition-colors duration-150 disabled:opacity-40";
 
 export default function CalcQuotes() {
   const me = useOutletContext<User>();
@@ -78,6 +78,27 @@ export default function CalcQuotes() {
       else if (how === "cancelled") toast.info("Sharing cancelled — the PDF was not sent");
       else toast.warning("This browser cannot attach files to WhatsApp. The PDF has been downloaded — attach it in the WhatsApp chat that just opened.", { duration: 10000 });
     }).catch(onError);
+  const renderActions = (x: Quotation, pre = "quote") => {
+    const ok = x.quotes.filter((i) => i.status === "ok").sort((a, b) => a.breakdown.final_premium - b.breakdown.final_premium);
+    const canEdit = !(x.status === "finalised" && me.role === "agent");
+    return (
+                      <div className="flex items-center gap-1">
+        {canEdit ? <Link to={`/calculator?id=${x.id}`} title="Edit" data-testid={`${pre}-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-7" />}
+        <button type="button" title="Download PDF" data-testid={`${pre}-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
+        <button type="button" title={waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]")} onClick={() => share(x)}><MessageCircle className="size-4" /></button>
+        <button type="button" title={x.verified_by_name ? `Verified by ${x.verified_by_name}` : me.role === "agent" ? "Verification by back office" : "Verify"} data-testid={`${pre}-verify-${x.number}`} disabled={me.role === "agent" || !!x.verified_by_name || verify.isPending}
+          className={cn(iconBtn, "border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF]")} onClick={() => verify.mutate(x.id)}><BadgeCheck className="size-4" /></button>
+        <DropdownMenu>
+          <DropdownMenuTrigger data-testid={`${pre}-more-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><MoreVertical className="size-4" /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-52">
+            <DropdownMenuItem data-testid={`${pre}-convert-${x.number}`} onClick={() => convert.mutate(x.id)}>Re-check Policy MIS match</DropdownMenuItem>
+            {x.status === "draft" && ok.length > 0 && <><DropdownMenuSeparator /><DropdownMenuLabel className="text-[11px] text-slate-500">Finalise with</DropdownMenuLabel>
+              {ok.map((i) => <DropdownMenuItem key={i.insurer} data-testid={`${pre}-finalise-${x.number}-${i.insurer.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={() => finalise.mutate({ id: x.id, insurer: i.insurer })}>{i.insurer} · {inr(i.breakdown.final_premium)}</DropdownMenuItem>)}</>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  };
   const lbl = "mb-1 block text-[12px] font-medium text-[#334155]";
   return (
     <div className="space-y-3 animate-rise" data-testid="quotes-page">
@@ -89,7 +110,7 @@ export default function CalcQuotes() {
         <Link to="/calculator"><Button className="h-10 bg-[#1D4ED8] px-4 hover:bg-[#1E40AF]" data-testid="quotes-new"><Plus className="size-4" /> New Quotation</Button></Link>
       </div>
 
-      <div className="grid grid-cols-2 items-end gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm md:grid-cols-4 xl:grid-cols-[1.25fr_1fr_1fr_1fr_0.9fr_0.8fr_auto_auto]" data-testid="quotes-filters">
+      <div className="grid grid-cols-2 items-end gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm md:grid-cols-4 xl:grid-cols-[minmax(0,1.5fr)_repeat(5,minmax(0,1fr))_auto_auto]" data-testid="quotes-filters">
         <div className="col-span-2 md:col-span-1"><span className={lbl}>Date Range</span>
           <div className="flex h-9 items-center gap-1 rounded-md border border-[#E2E8F0] px-2"><CalendarDays className="size-4 shrink-0 text-slate-500" />
             <input data-testid="quotes-date-from" type="date" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none" value={draft.date_from} onChange={(e) => setF("date_from")(e.target.value)} />
@@ -123,17 +144,41 @@ export default function CalcQuotes() {
             </div>
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className={cn("w-full min-w-[1180px] border-collapse transition-opacity duration-150", list.isFetching && "opacity-70")}>
+        <div className={cn("divide-y divide-[#EEF2F7] border-t border-[#E2E8F0] lg:hidden", list.isFetching && "opacity-70")} data-testid="quotes-cards">
+          {rows.map((x) => {
+            const ok = x.quotes.filter((i) => i.status === "ok").sort((a, b) => a.breakdown.final_premium - b.breakdown.final_premium);
+            const best = (x.finalised_insurer && ok.find((i) => i.insurer === x.finalised_insurer)) || ok[0];
+            const m = misState(x);
+            return (
+              <div key={x.id} data-testid={`quote-card-${x.number}`} className="space-y-1.5 px-3 py-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0"><div className="text-[13px] font-semibold text-[#0F172A]">{x.number} <span className="text-[11px] font-normal text-[#64748B]">· rev {x.revision} · {dmy(x.updated_at)}</span></div>
+                    <div className="truncate text-[12.5px] font-semibold uppercase text-[#0F172A]">{x.vehicle.customer_name}</div>
+                    <div className="truncate text-[11.5px] text-[#64748B]">{x.vehicle.reg_no || "—"} · {x.vehicle.product_code || x.vehicle.product_type} · {x.agent_name ?? "—"}</div></div>
+                  <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold", x.status === "finalised" ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#FEF3C7] text-[#92400E]")}>{x.status === "finalised" ? "Finalised" : "Draft"}</span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">{best ? <span className="text-[12px] text-[#0F172A]">{best.insurer} <b className="font-heading text-[15px] text-[#1D4ED8]">{inr(best.breakdown.final_premium)}</b>{x.quotes.length > 1 && <span className="text-[11px] text-[#64748B]"> · {x.quotes.length} insurers</span>}</span> : <span className="text-[12px] text-[#B91C1C]">No complete premium</span>}
+                    <div className={cn("text-[11px]", m.key === "converted" ? "text-[#166534]" : "text-[#475569]")}>{m.label}{m.sub ? ` · ${m.sub}` : ""}</div></div>
+                  {renderActions(x, "card")}
+                </div>
+              </div>
+            );
+          })}
+          {!list.isLoading && rows.length === 0 && <p className="py-8 text-center text-sm text-slate-500">No quotations match these filters.</p>}
+        </div>
+        <div className="hidden lg:block">
+          <table className={cn("w-full table-fixed border-collapse transition-opacity duration-150", list.isFetching && "opacity-70")}>
+            <colgroup><col className="w-[11.5%]" /><col className="w-[12%]" /><col className="w-[10%]" /><col className="w-[12%]" /><col /><col className="w-[7.5%]" /><col className="w-[13%]" /><col className="w-[168px]" /></colgroup>
             <thead className="border-y border-[#E2E8F0] bg-[#F8FAFC]"><tr>
               <SortHead label="Quote No." sub="Date / Revision" k="created_at" sort={sort} order={order} onSort={onSort} />
               <SortHead label="Customer" k="customer" sort={sort} order={order} onSort={onSort} />
               <SortHead label="Partner" k="partner" sort={sort} order={order} onSort={onSort} />
               <SortHead label="Vehicle" k="vehicle" sort={sort} order={order} onSort={onSort} />
-              <SortHead label="Insurers (Quoted Premium)" k="premium" sort={sort} order={order} onSort={onSort} />
+              <SortHead label="Insurers / Premium" k="premium" sort={sort} order={order} onSort={onSort} />
               <SortHead label="Status" k="status" sort={sort} order={order} onSort={onSort} />
               <SortHead label="MIS Conversion" k="conversion" sort={sort} order={order} onSort={onSort} />
-              <th className="px-3 py-2 text-left text-[12px] font-semibold text-[#0F172A]">Actions</th>
+              <th className="px-2 py-2 text-left text-[12px] font-semibold text-[#0F172A]">Actions</th>
             </tr></thead>
             <tbody data-testid="quotes-table">
               {rows.map((x) => {
@@ -141,21 +186,20 @@ export default function CalcQuotes() {
                 const best = (x.finalised_insurer && ok.find((i) => i.insurer === x.finalised_insurer)) || ok[0];
                 const others = x.quotes.filter((i) => i !== best);
                 const m = misState(x);
-                const canEdit = !(x.status === "finalised" && me.role === "agent");
-                const cell = "border-r border-[#F1F5F9] px-3 py-1.5 align-middle last:border-r-0";
+                const cell = "border-r border-[#F1F5F9] px-2 py-1.5 align-middle last:border-r-0 xl:px-3 min-w-0 break-words";
                 return (
                   <tr key={x.id} data-testid={`quote-row-${x.number}`} className="border-b border-[#EEF2F7] transition-colors duration-150 hover:bg-[#F8FAFF]">
-                    <td className={cell}><div className="text-[13px] font-semibold text-[#0F172A]">{x.number}</div><div className="text-[11.5px] text-[#64748B]">rev {x.revision} · {dmy(x.updated_at)}</div>
+                    <td className={cell}><div className="whitespace-nowrap text-[11.5px] font-semibold text-[#0F172A] xl:text-[12.5px]">{x.number}</div><div className="text-[11px] leading-tight text-[#64748B]">rev {x.revision} · {dmy(x.updated_at)}</div>
                       <span className="mt-0.5 inline-block rounded bg-[#DBEAFE] px-1.5 text-[10.5px] font-medium text-[#1D4ED8]">Latest</span></td>
                     <td className={cell}><div className="text-[13px] font-semibold uppercase text-[#0F172A]" data-testid={`quote-customer-${x.number}`}>{x.vehicle.customer_name}</div><div className="text-[11.5px] text-[#64748B]">{x.vehicle.customer_type}</div>
                       {x.vehicle.mobile && <div className="flex items-center gap-1 text-[11.5px] text-[#334155]"><Phone className="size-3" />{x.vehicle.mobile}</div>}</td>
                     <td className={cn(cell, "text-[13px] text-[#0F172A]")} data-testid={`quote-partner-${x.number}`}>{x.agent_name ?? "—"}</td>
-                    <td className={cell}><div className="text-[13px] font-semibold text-[#0F172A]">{x.vehicle.reg_no || "—"}</div><div className="text-[11.5px] text-[#64748B]">{x.vehicle.product_code && x.vehicle.product_code !== x.vehicle.product_type ? x.vehicle.product_code : x.vehicle.product_type} · {x.vehicle.policy_type}</div></td>
+                    <td className={cell}><div className="truncate text-[12.5px] font-semibold text-[#0F172A]" title={x.vehicle.reg_no ?? ""}>{x.vehicle.reg_no || "—"}</div><div className="line-clamp-2 text-[11px] text-[#64748B]">{x.vehicle.product_code && x.vehicle.product_code !== x.vehicle.product_type ? x.vehicle.product_code : x.vehicle.product_type} · {x.vehicle.policy_type}</div></td>
                     <td className={cell} data-testid={`quote-insurers-${x.number}`}>
-                      <div className="flex items-center gap-3">
-                        <div className="min-w-[130px]">{best ? <><div className="flex items-center gap-1.5 text-[13px] font-semibold text-[#0F172A]">{best.insurer}{best.lowest_premium && <span className="rounded bg-[#DCFCE7] px-1.5 text-[10.5px] font-medium text-[#166534]">Lowest</span>}</div>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <div className="min-w-0 flex-1">{best ? <><div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] font-semibold text-[#0F172A]"><span className="truncate">{best.insurer}</span>{best.lowest_premium && <span className="rounded bg-[#DCFCE7] px-1.5 text-[10.5px] font-medium text-[#166534]">Lowest</span>}</div>
                           <div className="font-heading text-[17px] font-extrabold leading-tight text-[#1D4ED8]">{inr(best.breakdown.final_premium)}</div></> : <span className="text-[12px] text-[#B91C1C]">No complete premium</span>}</div>
-                        {others.length > 0 && <div className="min-w-[150px] border-l border-[#E2E8F0] pl-3 text-[11.5px] text-[#475569]">
+                        {others.length > 0 && <div className="hidden min-w-0 flex-1 border-l border-[#E2E8F0] pl-2 text-[11px] text-[#475569] xl:block">
                           {others.slice(0, 2).map((i) => <div key={i.insurer} className="flex justify-between gap-3"><span className="truncate">{i.insurer}</span><span className={i.status === "ok" ? "" : "text-[#B91C1C]"}>{i.status === "ok" ? inr(i.breakdown.final_premium) : i.status.toUpperCase()}</span></div>)}
                           {others.length > 2 && <div className="text-[#1D4ED8]">+ {others.length - 2} more</div>}</div>}
                       </div></td>
@@ -165,24 +209,10 @@ export default function CalcQuotes() {
                     <td className={cell} data-testid={`quote-conversion-${x.number}`}>
                       <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] font-medium", m.key === "converted" ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#F1F5F9] text-[#475569]")}>
                         {m.key === "converted" ? <CheckCircle2 className="size-4 fill-[#16A34A] text-white" /> : <Clock className="size-3.5" />}{m.label}</span>
-                      <div className="text-[11.5px] text-[#475569]">{m.sub || "—"}</div>
+                      <div className="break-all text-[11px] leading-tight text-[#475569]">{m.sub || "—"}</div>
                       {m.key === "converted" && x.conversion.note && /^\d{4}-\d{2}-\d{2}/.test(x.conversion.note) && <div className="text-[11.5px] text-[#475569]">{dmy(x.conversion.note)}</div>}</td>
-                    <td className="px-3 py-1.5 align-middle">
-                      <div className="flex items-center gap-1.5">
-                        {canEdit ? <Link to={`/calculator?id=${x.id}`} title="Edit" data-testid={`quote-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-8" />}
-                        <button type="button" title="Download PDF" data-testid={`quote-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
-                        <button type="button" title={waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`quote-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]")} onClick={() => share(x)}><MessageCircle className="size-4" /></button>
-                        <button type="button" title={x.verified_by_name ? `Verified by ${x.verified_by_name}` : me.role === "agent" ? "Verification by back office" : "Verify"} data-testid={`quote-verify-${x.number}`} disabled={me.role === "agent" || !!x.verified_by_name || verify.isPending}
-                          className={cn(iconBtn, "border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF]")} onClick={() => verify.mutate(x.id)}><BadgeCheck className="size-4" /></button>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger data-testid={`quote-more-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><MoreVertical className="size-4" /></DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="min-w-52">
-                            <DropdownMenuItem data-testid={`quote-convert-${x.number}`} onClick={() => convert.mutate(x.id)}>Re-check Policy MIS match</DropdownMenuItem>
-                            {x.status === "draft" && ok.length > 0 && <><DropdownMenuSeparator /><DropdownMenuLabel className="text-[11px] text-slate-500">Finalise with</DropdownMenuLabel>
-                              {ok.map((i) => <DropdownMenuItem key={i.insurer} data-testid={`quote-finalise-${x.number}-${i.insurer.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={() => finalise.mutate({ id: x.id, insurer: i.insurer })}>{i.insurer} · {inr(i.breakdown.final_premium)}</DropdownMenuItem>)}</>}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </div></td>
+                    <td className="px-2 py-1.5 align-middle">
+                      {renderActions(x)}</td>
                   </tr>
                 );
               })}
