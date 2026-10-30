@@ -12,8 +12,25 @@ CalcPolicyType = Literal["Package", "SAOD", "SATP"]
 Availability = Literal["available", "not_available", "unknown"]
 ADDON_COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"]
 QuoteStatus = Literal["ok", "declined", "incomplete", "ineligible", "restricted"]
-MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings"]
-MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings"]
+MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings", "rto_zones"]
+MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings", "rto_zones"]
+RtoProduct = Literal["Private Car", "Two Wheeler", "GCV", "GCV 3W", "PCV", "Misc D", "Tractor"]
+RTO_PRODUCTS = ["Private Car", "Two Wheeler", "GCV", "GCV 3W", "PCV", "Misc D", "Tractor"]
+
+
+class RtoZoneRow(BaseModel):
+    """Product-wise RTO → geographical zone. The same RTO may sit in different zones for different products."""
+    products: List[RtoProduct] = Field(min_length=1)
+    state: str = Field(min_length=2)
+    rto_code: str = Field(min_length=2)  # e.g. TN01, DL (Delhi series)
+    rto_name: Optional[str] = None
+    city: Optional[str] = None
+    zone: Literal["A", "B", "C"]
+
+    @field_validator("rto_code")
+    @classmethod
+    def _code(cls, v):
+        return v.strip().upper().replace(" ", "").replace("-", "")
 
 
 class PcvCapacityLoadingRow(BaseModel):
@@ -52,6 +69,7 @@ class OdRateRow(BaseModel):
     insurer: Optional[str] = None  # long-term rows: the insurer that approved it (blank = any insurer)
     min_passengers: int = Field(default=0, ge=0)  # PCV passenger slab (excl. driver): min < passengers ≤ max; 0 / 9999 = any
     max_passengers: int = Field(default=9999, ge=1)
+    gcv_3w: Optional[bool] = None  # GCV only: True = 3-Wheeler goods, False = other GCV, blank = any
 
 
 class TpRateRow(BaseModel):
@@ -195,7 +213,7 @@ class EligibilityRow(BaseModel):
 
 MASTER_MODELS = {"od_rates": OdRateRow, "tp_rates": TpRateRow, "od_discounts": OdDiscountRow, "addon_rates": AddonRateRow,
                  "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow,
-                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow, "pcv_capacity_loadings": PcvCapacityLoadingRow}
+                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow, "pcv_capacity_loadings": PcvCapacityLoadingRow, "rto_zones": RtoZoneRow}
 
 
 class MasterIn(BaseModel):

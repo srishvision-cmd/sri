@@ -632,12 +632,12 @@ export default function Calculator() {
                       return <td key={n} data-testid={`calc-final-${slug(n)}`} className={cn(td, "py-2 text-[18px] font-bold text-[#0F172A]", q?.lowest_premium && "bg-[#BBF7D0]", showComm && q?.highest_commission && "ring-2 ring-inset ring-[#8B5CF6]")}>{cell(n, "final_premium")}</td>;
                     })}
                   </tr>
-                  {v.product_type === "PCV" && (
+                  {(v.product_type === "PCV" || v.product_type === "GCV") && (
                     <tr className="border-b border-[#F1F5F9] text-[11.5px]" data-testid="calc-rating-basis-row">
-                      <td className="px-2 py-1 text-[#1E3A8A]">PCV rating basis</td>
+                      <td className="px-2 py-1 text-[#1E3A8A]">{v.product_type} rating basis</td>
                       {cols.map((n) => { const rb = qOf(n)?.applied?.rating_basis as Record<string, unknown> | undefined; return (
                         <td key={n} className="border-l border-[#E2E8F0] px-2 py-1 text-center text-[#334155]" data-testid={`calc-rating-basis-${slug(n)}`}>
-                          {rb ? <>Zone <b>{String(rb.zone)}</b> · {String(rb.age_slab ?? "—")} · {String(rb.passengers)} pax ({String(rb.passenger_slab ?? "—")}) · OD <b>{rb.od_rate != null ? `${Number(rb.od_rate).toFixed(3)}%` : "—"}</b> · loading ₹{inr(Number(rb.loading ?? 0))}</> : "—"}
+                          {rb ? <><span className={rb.zone === "REVIEW_REQUIRED" ? "font-bold text-[#B91C1C]" : ""}>Zone <b>{String(rb.zone)}</b></span> · {String(rb.age_slab ?? "—")}{rb.passengers != null ? ` · ${String(rb.passengers)} pax (${String(rb.passenger_slab ?? "—")})` : ""} · OD <b>{rb.od_rate != null ? `${Number(rb.od_rate).toFixed(3)}%` : "—"}</b> · Basic OD ₹{inr(Number(rb.base_od ?? 0))}{Number(rb.loading ?? 0) > 0 ? ` · loading ₹${inr(Number(rb.loading))}` : ""}<div className="text-[10.5px] text-[#64748B]">{String(rb.zone_rule ?? "")}</div></> : "—"}
                         </td>); })}
                     </tr>
                   )}

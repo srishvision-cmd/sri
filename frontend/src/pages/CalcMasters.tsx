@@ -44,7 +44,11 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
   od_rates: { title: "OD Tariff Rates", fields: [prod, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }, { key: "segment", label: "Segment", type: "text" },
     { key: "min_cc", label: "CC >", type: "number" }, { key: "max_cc", label: "CC ≤", type: "number" }, { key: "min_age", label: "Age ≥", type: "number" }, { key: "max_age", label: "Age <", type: "number" },
     { key: "rate_percent", label: "Rate % of IDV", type: "number" }, { key: "term_years", label: "OD term (years)", type: "select", options: ["1", "3", "5"] },
-    { ...insF, label: "Insurer (long-term; blank = all)" }, { key: "min_passengers", label: "PCV passengers >", type: "number" }, { key: "max_passengers", label: "PCV passengers ≤", type: "number" }] },
+    { ...insF, label: "Insurer (long-term; blank = all)" }, { key: "min_passengers", label: "PCV passengers >", type: "number" }, { key: "max_passengers", label: "PCV passengers ≤", type: "number" },
+    { key: "gcv_3w", label: "GCV 3-Wheeler (blank = any)", type: "bool" }] },
+  rto_zones: { title: "RTO Zone Master", fields: [{ key: "products", label: "Products (own zone per product)", type: "multi", options: ["Private Car", "Two Wheeler", "GCV", "GCV 3W", "PCV", "Misc D", "Tractor"] },
+    { key: "state", label: "State", type: "text" }, { key: "rto_code", label: "RTO Code (e.g. TN01)", type: "text" }, { key: "rto_name", label: "RTO Name", type: "text" },
+    { key: "city", label: "City / District", type: "text" }, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }] },
   pcv_capacity_loadings: { title: "PCV Carrying Capacity Loading", fields: [{ ...insF, label: "Insurer (blank = all)" }, { key: "segments", label: "PCV kinds (comma; blank = all)", type: "list" },
     { key: "min_passengers", label: "Passengers above", type: "number" }, { key: "max_passengers", label: "Passengers up to", type: "number" },
     { key: "amount", label: "Loading ₹", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
@@ -178,7 +182,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
   const multiPicker = (f: F) => {
     const raw = form[f.key];
     const picked = Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(",").map((x) => x.trim()).filter(Boolean) : [];
-    const src = srcOpts(f.src ?? "covers");
+    const src = f.options ?? srcOpts(f.src ?? "covers");
     const opts = [...src, ...picked.filter((c) => !src.includes(c))];
     const item = f.key === "covers" ? "cover" : f.key;
     const toggle = (c: string, on: boolean) => setForm((p) => ({ ...p, [f.key]: on ? [...picked, c] : picked.filter((x) => x !== c) }));
@@ -373,8 +377,9 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
-          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed), Add-on Bundles (included covers), Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV), PCV OD Rates (zone × age × passenger slab) and PCV Capacity Loading. The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
+          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed), Add-on Bundles (included covers), Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV), PCV OD Rates (zone × age × passenger slab), PCV Capacity Loading and RTO Zones (product-wise RTO → zone). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
         </div>
+        <Button size="sm" variant="outline" data-testid="rto-zones-export" onClick={() => apiGetDownload("/calculator/rto-zones/export", "RTO_Zone_Master.xlsx").then(() => toast.success("RTO Zone Master downloaded — edit and upload it here")).catch(onError)}><FileDown className="size-4" /> Export RTO zones</Button>
         <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">
           <Upload className="size-4" /> {up.isPending ? "Checking…" : "Upload Excel"}

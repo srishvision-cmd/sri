@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -45,6 +45,7 @@ async def _ensure_seed() -> None:
     await _ensure_tppd_seed()
     await _ensure_gvw_loading_seed()
     await _ensure_pcv_matrix_seed()
+    await _ensure_gcv_matrix_seed()
     await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
@@ -97,6 +98,50 @@ async def _ensure_pcv_matrix_seed() -> None:
                                                                 "amount": amt, "note": PCV_MATRIX_V2}, effective_from=t, updated_by_name=PCV_MATRIX_V2).model_dump()
                  for (lo, hi, _), amt in zip(PCV_PAX_SLABS, (350, 450, 550, 680))]
     await db.calc_masters.insert_many(rows)
+
+
+GCV_MATRIX_SRC = "Supplied GCV 3-zone OD matrix (Oct 2026)"
+GCV_ZONE_RATES = {False: {"A": (1.751, 1.795, 1.839), "B": (1.743, 1.787, 1.830), "C": (1.730, 1.770, 1.812)},   # GCV: <5 / 5–7 / >7 yrs
+                  True: {"A": (1.664, 1.706, 1.747), "B": (1.656, 1.697, 1.739), "C": (1.640, 1.681, 1.722)}}    # 3-Wheeler GCV
+
+
+def _all_rto_codes() -> List[tuple]:
+    """(state, code, place) for every RTO series from the RTO state list (TN with its office names)."""
+    tn = _rto_locations()
+    return [(name, f"{st}{n:02d}", tn.get(f"{st}{n:02d}") if st == "TN" else None) for st, name, mx in RTO_STATES for n in range(1, mx + 1)]
+
+
+async def _ensure_gcv_matrix_seed() -> None:
+    """One-time: GCV + 3W GCV OD matrices (all insurers, any carrier) and the GCV / GCV 3W RTO Zone Master
+    (A = Chennai, Delhi, Kolkata, Mumbai; B = other State Capitals; C = rest). Older all-insurer GCV rows are end-dated, never deleted."""
+    if await db.calc_masters.count_documents({"kind": "od_rates", "updated_by_name": GCV_MATRIX_SRC}, limit=1):
+        await db.calc_masters.update_many({"kind": "od_rates", "updated_by_name": GCV_MATRIX_SRC, "data.gcv_3w": True, "data.segment": None}, {"$set": {"data.segment": "3W"}})
+        return
+    t = today_iso()
+    await _supersede_od({"data.product_type": "GCV", "data.insurer": {"$in": [None, ""]}}, t)
+    rows = [MasterRow(kind="od_rates", data=OdRateRow(product_type="GCV", zone=z, segment="3W" if w3 else None, min_age=a0, max_age=a1, rate_percent=rates[i], gcv_3w=w3).model_dump(),
+                      effective_from=t, updated_by_name=GCV_MATRIX_SRC).model_dump()
+            for w3, zr in GCV_ZONE_RATES.items() for z, rates in zr.items() for i, (a0, a1, _) in enumerate(PCV_AGE_SLABS)]
+    if not await db.calc_masters.count_documents({"kind": "rto_zones", "data.products": {"$in": ["GCV", "GCV 3W"]}}, limit=1):
+        st = SettingsDoc(effective_from=t)  # default capital / metro RTO lists
+        def zone(code: str) -> str:
+            return "A" if any(code.startswith(z) for z in st.pcv_large_zone_a_rtos) else "B" if any(code.startswith(z) for z in st.pcv_large_zone_b_rtos) else "C"
+        rows += [MasterRow(kind="rto_zones", data=RtoZoneRow(products=["GCV", "GCV 3W"], state=state, rto_code=code, rto_name=place, city=place, zone=zone(code)).model_dump(),
+                           effective_from=t, updated_by_name=GCV_MATRIX_SRC).model_dump() for state, code, place in _all_rto_codes()]
+    await db.calc_masters.insert_many(rows)
+
+
+async def _rto_zone_clash(data: dict, frm: str, to: Optional[str], skip_id: Optional[str] = None) -> Optional[str]:
+    """Another active mapping of the same RTO for any of the same products in an overlapping period?"""
+    q = {"kind": "rto_zones", "active": True, "data.rto_code": data["rto_code"], "data.products": {"$in": data["products"]},
+         "$and": [{"$or": [{"effective_to": None}, {"effective_to": {"$gte": frm}}]}] + ([{"effective_from": {"$lte": to}}] if to else [])}
+    if skip_id:
+        q["id"] = {"$ne": skip_id}
+    hit = await db.calc_masters.find_one(q, {"_id": 0})
+    if not hit:
+        return None
+    both = sorted(set(hit["data"]["products"]) & set(data["products"]))
+    return f"{data['rto_code']} already has an active {', '.join(both)} zone ({hit['data']['zone']}) from {hit['effective_from']} — end-date or edit that row first"
 
 
 async def _ensure_gvw_loading_seed() -> None:
@@ -360,6 +405,8 @@ async def list_master(kind: MasterKind, user: User = Depends(staff)):
 async def add_master(kind: MasterKind, body: MasterIn, user: User = Depends(admin_only)):
     row = MasterRow(kind=kind, data=_validate(kind, body.data), effective_from=body.effective_from, effective_to=body.effective_to, active=body.active,
                     updated_by_name=user.full_name)
+    if kind == "rto_zones" and row.active and (clash := await _rto_zone_clash(row.data, row.effective_from, row.effective_to)):
+        raise HTTPException(status_code=409, detail=clash)
     await db.calc_masters.insert_one(row.model_dump())
     await _audit(user, kind, row.id, "added", str(row.data))
     return row
@@ -372,6 +419,8 @@ async def edit_master(kind: MasterKind, id: str, body: MasterIn, user: User = De
         raise HTTPException(status_code=404, detail="Master row not found")
     sets = {"data": _validate(kind, body.data), "effective_from": body.effective_from, "effective_to": body.effective_to, "active": body.active,
             "version": old.get("version", 1) + 1, "updated_by_name": user.full_name, "updated_at": now_utc()}
+    if kind == "rto_zones" and body.active and (clash := await _rto_zone_clash(sets["data"], body.effective_from, body.effective_to, id)):
+        raise HTTPException(status_code=409, detail=clash)
     await db.calc_masters.update_one({"id": id}, {"$set": sets})
     await _audit(user, kind, id, "edited", f"before {old['data']} → after {sets['data']}")
     return MasterRow(**{**old, **sets})
@@ -732,7 +781,9 @@ BULK_SHEETS = {
     "Add-on Bundles": ["Insurer", "Product Category", "Bundle Name", "Included Covers", "% of IDV", "Flat Premium (Rs)", "Effective From", "Effective To", "Status"],
     "PCV OD Rates": ["PCV Kinds", "Zone", "Age Slab", "Passenger Slab", "OD Rate %", "Insurer", "Effective From", "Effective To", "Status"],
     "PCV Capacity Loading": ["Insurer", "PCV Kinds", "Passenger Slab", "Loading (Rs)", "Effective From", "Effective To", "Status"],
+    "RTO Zones": ["Products", "State", "RTO Code", "RTO Name", "City / District", "Zone", "Effective From", "Effective To", "Status"],
 }
+RTOZ_REQUIRED = ["Products", "State", "RTO Code", "Zone", "Effective From"]
 PCVOD_REQUIRED = ["Zone", "Age Slab", "Passenger Slab", "OD Rate %", "Effective From"]
 PCVLOAD_REQUIRED = ["Passenger Slab", "Loading (Rs)", "Effective From"]
 BUNDLE_REQUIRED = ["Insurer", "Product Category", "Bundle Name", "Included Covers", "Effective From"]
@@ -756,7 +807,7 @@ INSTRUCTIONS = [
 
 
 REQUIRED_COLS = {"PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From"],
-                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED, "PCV OD Rates": PCVOD_REQUIRED, "PCV Capacity Loading": PCVLOAD_REQUIRED}
+                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED, "PCV OD Rates": PCVOD_REQUIRED, "PCV Capacity Loading": PCVLOAD_REQUIRED, "RTO Zones": RTOZ_REQUIRED}
 HEADER_ALIAS = {"Premium (Rs)": "PA to Owner Premium (Rs)", "Premium": "PA to Owner Premium (Rs)", "NCB (any / with / without)": "NCB",
                 "Premium per 1 Lakh SI per Seat": "Premium per Rs 1 Lakh SI per Seat", "Premium per Rs 1,00,000 SI per Seat": "Premium per Rs 1 Lakh SI per Seat"}  # earlier template versions
 
@@ -875,6 +926,30 @@ async def _pcv_matrix_rows() -> tuple:
     return od, sorted(ld, key=lambda x: (x[0], x[3]))
 
 
+@router.get("/rto-zones/export")
+async def rto_zones_export(_: User = Depends(admin_only)):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from lib.excel_safe import neutralise_formulas
+    mt = await _masters_today()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "RTO Zones"
+    ws.append(BULK_SHEETS["RTO Zones"])
+    for c in ws[1]:
+        c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8")
+    for r in sorted(mt.get("rto_zones", []), key=lambda r: (r["data"]["rto_code"], r["data"]["products"])):
+        d = r["data"]
+        ws.append([", ".join(d["products"]), d["state"], d["rto_code"], d.get("rto_name") or "", d.get("city") or "", d["zone"], r["effective_from"], r.get("effective_to") or "", "Active"])
+    for i in range(9):
+        ws.column_dimensions[chr(65 + i)].width = 18
+    neutralise_formulas(wb)
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="RTO_Zone_Master_{today_iso()}.xlsx"'})
+
+
 @router.get("/pcv-matrix/export")
 async def pcv_matrix_export(_: User = Depends(admin_only)):
     from openpyxl import Workbook
@@ -935,8 +1010,8 @@ async def bulk_template(_: User = Depends(admin_only)):
     ins.append(["Example (do not paste as is)", "Add-on Rates: Go Digit | Private Car | Nil Depreciation | available | 0.35 | | 5 | 2026-11-01 | | Active"])
     eg = {"PA to Owner": [], "OD Discount": [], "Add-on Rates": [], "Make & Model": [], "Add-on Bundles": [],
           "Unnamed PA": [[s.unnamed_pa_per_lakh]]}
-    eg["PCV OD Rates"], eg["PCV Capacity Loading"] = [], []  # filled copy: PCV Rate Matrix → Export matrix
-    req_of = {"OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED,
+    eg["PCV OD Rates"], eg["PCV Capacity Loading"], eg["RTO Zones"] = [], [], []  # filled copies: Export matrix / Export RTO zones
+    req_of = {"RTO Zones": RTOZ_REQUIRED, "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED,
               "PCV OD Rates": PCVOD_REQUIRED, "PCV Capacity Loading": PCVLOAD_REQUIRED}
     for sheet, cols in BULK_SHEETS.items():
         ws = wb.create_sheet(sheet)
@@ -958,7 +1033,7 @@ async def bulk_template(_: User = Depends(admin_only)):
         "Product Category": [ALL] + CALC_PRODUCTS,
         "Product Sub Categories (Product Master)": [ALL] + [p for c in CALC_PRODUCTS for p in sub[c]],
         "NCB": ["any", "with", "without"], "Cover": ["any", "package", "saod", "satp"], "Status": ["Active", "Inactive"], "Zones": ["A", "B", "C"], "PCV Age Slabs": [l for *_, l in PCV_AGE_SLABS],
-        "PCV Passenger Slabs": [l for *_, l in PCV_PAX_SLABS], "PCV Kinds": ["Bus", "School Bus", "Taxi", "3W"],
+        "PCV Passenger Slabs": [l for *_, l in PCV_PAX_SLABS], "PCV Kinds": ["Bus", "School Bus", "Taxi", "3W"], "RTO Products": RTO_PRODUCTS,
         "RTOs": sorted({c for c in TN_RTO.values()} | {f"{st}{i:02d}" for st, _, n in RTO_STATES for i in range(1, n + 1)}),
         "Makes": sorted({m for ms in MAKES.values() for m in ms}), "Fuel Types": FUEL_TYPES, "Vehicle Ages": AGE_BANDS, "Business Types": BUSINESS_TYPES,
         "Add-on Names": await _addon_names(), "Availability": ["available", "not_available", "unknown"],
@@ -1034,6 +1109,7 @@ async def bulk_template(_: User = Depends(admin_only)):
         pos.add(f"{letter}2:{letter}1000")
     for sheet, specs in [("PCV OD Rates", [("PCV Kinds", "PCV Kinds", False), ("Zone", "Zones", True), ("Age Slab", "PCV Age Slabs", True),
                                            ("Passenger Slab", "PCV Passenger Slabs", True), ("Insurer", "Insurers (Insurance Company Master)", True), ("Status", "Status", True)]),
+                         ("RTO Zones", [("Products", "RTO Products", False), ("Zone", "Zones", True), ("Status", "Status", True)]),
                          ("PCV Capacity Loading", [("Insurer", "Insurers (Insurance Company Master)", True), ("PCV Kinds", "PCV Kinds", False),
                                                    ("Passenger Slab", "PCV Passenger Slabs", True), ("Status", "Status", True)])]:
         for h, lh, strict in specs:
@@ -1111,6 +1187,28 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
                     unnamed["rate"] = rate
                     accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · ₹{rate:g} per ₹1 lakh SI per seat",
                                                      note="unchanged" if cur.unnamed_pa_per_lakh == rate else f"changes the global rate from ₹{cur.unnamed_pa_per_lakh:g}"))
+                elif sheet == "RTO Zones":
+                    for col in RTOZ_REQUIRED:
+                        if _blank(r.get(col)):
+                            raise _Cell(col, f"{col} is required")
+                    prods = [next((p for p in RTO_PRODUCTS if p.lower() == x.lower()), x) for x in _list(r["Products"])]
+                    bad = [p for p in prods if p not in RTO_PRODUCTS]
+                    if bad:
+                        raise _Cell("Products", f"Unknown product: {', '.join(bad)} — use {', '.join(RTO_PRODUCTS)}")
+                    zone = str(r["Zone"]).strip().upper()
+                    if zone not in ("A", "B", "C"):
+                        raise _Cell("Zone", "Zone must be A, B or C")
+                    frm, to = _dates(r, True)
+                    txt = lambda c: None if _blank(r.get(c)) else " ".join(str(r[c]).split())
+                    data = RtoZoneRow(products=prods, state=txt("State"), rto_code=str(r["RTO Code"]), rto_name=txt("RTO Name"), city=txt("City / District"), zone=zone).model_dump()
+                    seen = unnamed.setdefault("_rtoz_keys", {})
+                    for p in prods:
+                        if (data["rto_code"], p) in seen:
+                            raise _Cell("RTO Code", f"Duplicate of row {seen[(data['rto_code'], p)]} ({data['rto_code']} · {p})")
+                        seen[(data["rto_code"], p)] = n
+                    rows.append(MasterRow(kind="rto_zones", data=data, effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                    supers.append(("rto_zones", {"data.rto_code": data["rto_code"], "data.products": {"$in": prods}}, frm))
+                    accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"{data['rto_code']} · {', '.join(prods)} · Zone {zone}{' · ' + data['city'] if data['city'] else ''} · from {frm}"))
                 elif sheet in ("PCV OD Rates", "PCV Capacity Loading"):
                     req = PCVOD_REQUIRED if sheet == "PCV OD Rates" else PCVLOAD_REQUIRED
                     for col in req:
@@ -1319,7 +1417,9 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
     if errors or not commit:
         return res
     for kind, q, frm in supers:  # a new PCV rate / loading version ends the older matching row the day before
-        await _supersede_od({**q, "data.insurer": {"$in": [None, ""]} if q.get("data.insurer") is None else q["data.insurer"]}, frm, kind)
+        if kind != "rto_zones":
+            q = {**q, "data.insurer": {"$in": [None, ""]} if q.get("data.insurer") is None else q["data.insurer"]}
+        await _supersede_od(q, frm, kind)
     if rows:
         await db.calc_masters.insert_many([r.model_dump() for r in rows])
     changed = {"rate": unnamed["rate"]} if "rate" in unnamed and unnamed["rate"] != cur.unnamed_pa_per_lakh else {}

@@ -131,6 +131,26 @@ def rto_of(v: VehicleDetails) -> str:
     return raw[:4] if len(raw) >= 4 and raw[2:4].isdigit() else raw[:2]
 
 
+def rto_product(v: VehicleDetails) -> str:
+    """Product key of the RTO Zone Master (each product keeps its own RTO → zone mapping)."""
+    if is_gcv_3w(v):
+        return "GCV 3W"
+    if v.product_type == "Misc D" and "tractor" in (v.product_code or "").lower():
+        return "Tractor"
+    return v.product_type
+
+
+def master_zone(v: VehicleDetails, rows: List[dict]) -> tuple:
+    """(zone, row, uses_master). uses_master=False when the product has no RTO Zone Master rows yet (older zone rules apply)."""
+    pk = rto_product(v)
+    mine = [r for r in rows if pk in (r["data"].get("products") or [])]
+    if not mine:
+        return None, None, False
+    code = rto_of(v)
+    hit = next((r for r in mine if r["data"]["rto_code"] == code), None) or next((r for r in mine if r["data"]["rto_code"] == code[:2] and len(r["data"]["rto_code"]) == 2), None)
+    return (hit["data"]["zone"] if hit else None), hit, True
+
+
 def pcv_large(v: VehicleDetails) -> bool:
     return v.product_type == "PCV" and passengers_of(v) > 6
 
@@ -191,6 +211,7 @@ def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float, year
         for r in cand:
             d = r["data"]
             if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(cc, d["min_cc"], d["max_cc"]) and _pax_ok(d, v) \
+                    and (d.get("gcv_3w") is None or v.product_type != "GCV" or d["gcv_3w"] == is_gcv_3w(v)) \
                     and d["min_age"] <= age < d["max_age"] and _within(v.gvw, d.get("min_gvw", 0), d.get("max_gvw", 9999999)):
                 return r
     return None
@@ -274,8 +295,21 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     q = InsurerQuote(insurer=inp.insurer, inputs=inp)
     reasons: List[str] = []
     age = vehicle_age(v, today)
+    if v.product_type == "GCV" and v.policy_start:  # GCV rating basis: age at policy inception
+        try:
+            age = vehicle_age(v, date.fromisoformat(v.policy_start[:10]))
+        except ValueError:
+            pass
     zone = zone_of(v, s)
-    applied: dict = {"settings_version": ctx.get("settings_version"), "zone": zone, "vehicle_age": age}
+    zsrc: dict = {"source": "manual" if v.zone else "zone rules (GST / PA / TPPD Rules)"}
+    if not v.zone:
+        mz, mrow, uses = master_zone(v, m.get("rto_zones", []))
+        if uses:
+            zone = mz or "REVIEW_REQUIRED"
+            zsrc = {"source": "RTO Zone Master", "product": rto_product(v), "rto": rto_of(v)}
+            if mrow:
+                zsrc.update(id=mrow["id"], version=mrow.get("version"), city=mrow["data"].get("city") or mrow["data"].get("rto_name"))
+    applied: dict = {"settings_version": ctx.get("settings_version"), "zone": zone, "zone_source": zsrc, "vehicle_age": age}
 
     # availability: stored per insurer quote, else the add-on master; never inferred from a premium
     ins_addons = [r for r in m.get("addon_rates", []) if same_family(r["data"]["insurer"], inp.insurer) and r["data"]["product_type"] == v.product_type]
@@ -313,6 +347,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
 
     b = Breakdown()
     incomplete: List[str] = []
+    if zone == "REVIEW_REQUIRED":
+        incomplete.append(f"REVIEW_REQUIRED — RTO {rto_of(v) or '?'} has no {rto_product(v)} zone in the RTO Zone Master; add the mapping (or pick the zone) — the zone is never guessed")
     has_od = v.policy_type != "SATP"
     has_tp = v.policy_type != "SAOD"
     od_years, tp_years = terms_of(v)
@@ -373,13 +409,15 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 basic += load
                 b.capacity_loading = _f(load)
                 applied["capacity_loading"] = {"id": cl[0]["id"], "passengers": pax, "amount": _f(load), "version": cl[0].get("version")}
-        if v.product_type == "PCV":  # shown in the breakdown: which zone / age / passenger slab / rate / loading was picked
+        if v.product_type in ("PCV", "GCV"):  # shown in the breakdown: which zone / age / passenger slab / rate / loading was picked
             od = row["data"] if row and applied.get("od_rate") else {}
             applied["rating_basis"] = {
-                "zone": zone, "zone_rule": "PCV above 6 passengers (A / B State Capitals / C)" if pcv_large(v) else "PCV up to 6 passengers (A metros / B)",
+                "zone": zone, "zone_rule": f"RTO Zone Master · {zsrc.get('product')} · {zsrc.get('rto')}{' · ' + zsrc['city'] if zsrc.get('city') else ''}" if zsrc.get("source") == "RTO Zone Master"
+                else zsrc["source"] if v.zone else "PCV above 6 passengers (A / B State Capitals / C)" if pcv_large(v) else "zone rules (A / B)",
                 "vehicle_age": round(age, 2), "age_slab": slab_label(od["min_age"], od["max_age"], PCV_AGE_SLABS) if od else None,
-                "passengers": passengers_of(v), "passenger_slab": next((l for a, b_, l in PCV_PAX_SLABS if a < passengers_of(v) <= b_), None),
-                "od_rate": od.get("rate_percent"), "loading": b.capacity_loading}
+                "passengers": passengers_of(v) if v.product_type == "PCV" else None,
+                "passenger_slab": next((l for a, b_, l in PCV_PAX_SLABS if a < passengers_of(v) <= b_), None) if v.product_type == "PCV" else None,
+                "product": rto_product(v), "od_rate": od.get("rate_percent"), "base_od": b.base_od, "loading": b.capacity_loading + b.gvw_loading}
         disc_pct = inp.od_discount_percent
         ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age)
         applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
