@@ -231,7 +231,9 @@ def _vehicle_boxes(q: Quotation, x: Optional[InsurerQuote], half: float) -> tupl
     cust = _box("1.  Customer Details", _kv([("Customer Type", v.customer_type), ("Customer Name", v.customer_name), ("Mobile No.", v.mobile), ("Email ID", v.email),
                                            ("Address", v.address)], [27 * mm, 3 * mm, half - 32 * mm]), half)
     left = [("Reg. No.", v.reg_no), ("Make", v.make), ("Model", v.model), ("Variant", v.variant), ("Mfg. Year", v.manufacture_year)]
-    right = [("Fuel Type", v.fuel), ("kW" if v.electric else "CC", _n(v.cc)), ("Seating", v.seating), ("IDV (Rs)", _rs(v.idv)),
+    kit = f"{v.fuel} kit – {v.kit_type or '-'}" if v.cng_kit and not v.electric else None
+    right = [("Fuel Type", v.fuel + (f" ({kit})" if kit else "") if v.fuel else v.fuel), ("kW" if v.electric else "CC", _n(v.cc)), ("Seating", v.seating),
+             ("IDV (Rs)", _rs(v.idv) + (f" + kit {_rs(v.kit_idv)} = {_rs((v.idv or 0) + v.kit_idv)}" if kit and v.kit_type == "External" and v.kit_idv else "")),
              ("RTO", f"{v.rto_code or (v.reg_no or '')[:4]} {v.rto_location or ''}".strip())]
     vrows = [[Paragraph(a[0], P8), ":", Paragraph(str(a[1] if a[1] not in (None, "") else "-"), P8), Paragraph(b_[0], P8), ":", Paragraph(str(b_[1] if b_[1] not in (None, "") else "-"), P8)]
              for a, b_ in zip(left, right)]
@@ -270,11 +272,12 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     half = (W - 4 * mm) / 2
     cust, veh, pol = _vehicle_boxes(q, x, half)
-    load = b.gvw_loading or b.capacity_loading
+    load = b.gvw_loading or b.capacity_loading or b.kit_od
+    kit_lbl = ("External CNG/LPG Kit OD Premium" if v.kit_idv else "Undeclared CNG/LPG Kit OD Loading") if v.kit_type == "External" else "Internal CNG/LPG Kit OD Loading"
     lines = []
     if v.policy_type != "SATP":
         lines += [("Basic OD Premium", b.base_od if load else b.basic_od),
-                  *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []),
+                  *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []), *([(kit_lbl, b.kit_od)] if b.kit_od else []),
                   *([("Adjusted Basic OD Premium", b.basic_od)] if load else []), ("OD Discount (-)", b.od_discount),
                   (f"No Claim Bonus (-) @ {x.applied.get('ncb_percent', 0):g}%", b.ncb),
                   *([("IMT 23 (IMT Covers)", b.imt23)] if b.imt23 else []), (_addon_label(b), b.addons),
@@ -282,7 +285,8 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     if v.policy_type != "SAOD":
         lines += [("Third Party (TP) Premium", b.tp)]
         lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner", b.pa_owner), ("Unnamed PA", b.unnamed_pa),
-                                          ("PA to Paid Driver / Legal Liability", b.paid_driver), ("LL to Coolies / Cleaners", b.ll_employees)) if val]
+                                          ("PA to Paid Driver / Legal Liability", b.paid_driver), ("LL to Coolies / Cleaners", b.ll_employees),
+                                          ("CNG/LPG Kit TP Liability", b.kit_tp)) if val]
     lines += [(f"GST @ {gst['od']:g}% (on Net OD incl. Add-ons)", b.gst_od)] if v.policy_type != "SATP" else []
     lines += [(f"GST @ {gst['tp']:g}% (on TP)", b.gst_tp)] if v.policy_type != "SAOD" else []
     ok = x.status not in STATUS_TEXT
@@ -322,14 +326,15 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     hdr = [Paragraph("<b>Particulars</b>", P8)] + [_ins_head(logos.get(x.insurer), x.insurer, col, 8 * mm) for x in quotes]
     od, tp = v.policy_type != "SATP", v.policy_type != "SAOD"
     imt = any(x.breakdown.imt23 for x in quotes)
-    load = any(x.breakdown.gvw_loading or x.breakdown.capacity_loading for x in quotes)
+    load = any(x.breakdown.gvw_loading or x.breakdown.capacity_loading or x.breakdown.kit_od for x in quotes)
+    kit_tp = any(x.breakdown.kit_tp for x in quotes)
     lines = []
     if od:
-        lines += [*([("Basic OD Premium", "base_od"), ("OD Loading (GVW / Capacity)", "_load"), ("Adjusted Basic OD Premium", "basic_od")] if load else [("Basic OD Premium", "basic_od")]),
+        lines += [*([("Basic OD Premium", "base_od"), ("OD Loading (GVW / Capacity / CNG-LPG Kit)", "_load"), ("Adjusted Basic OD Premium", "basic_od")] if load else [("Basic OD Premium", "basic_od")]),
                   ("OD Discount (-)", "od_discount"), ("No Claim Bonus (-)", "ncb"), *([("IMT 23 (IMT Covers)", "imt23")] if imt else []), ("Selected Add-on Premiums", "addons"),
                   ("Net OD Premium (incl. Add-ons" + (" & IMT" if imt else "") + ")", "net_od_incl")]
     if tp:
-        lines += [("Third Party Premium", "tp"), ("PA / Legal Liability & TPPD", "_pa")]
+        lines += [("Third Party Premium", "tp"), *([("CNG/LPG Kit TP Liability", "kit_tp")] if kit_tp else []), ("PA / Legal Liability & TPPD", "_pa")]
     lines += [("GST", "gst")]
     rows = [hdr]
     for l, k in lines:
@@ -339,7 +344,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
             if x.status in STATUS_TEXT:
                 cells.append(STATUS_TEXT[x.status])
             elif k == "_load":
-                cells.append(_rs(bb.gvw_loading + bb.capacity_loading))
+                cells.append(_rs(bb.gvw_loading + bb.capacity_loading + bb.kit_od))
             elif k == "_pa":
                 cells.append(_rs(bb.pa_owner + bb.unnamed_pa + bb.paid_driver + bb.ll_employees - bb.tppd_discount))
             else:

@@ -283,7 +283,8 @@ export default function Calculator() {
   const st = meta.data?.settings;
   const largePcv = v.product_type === "PCV" && (v.seating ?? 0) - 1 > 6;  // same rule as the engine's zone_of()
   const inList = (l?: string[]) => !!v.rto_code && (l ?? []).some((z) => v.rto_code!.startsWith(z));
-  const zoneShown = v.zone ?? (!v.rto_code ? "—" : largePcv ? (inList(st?.pcv_large_zone_a_rtos) ? "A" : inList(st?.pcv_large_zone_b_rtos) ? "B" : "C") : inList(st?.zone_a_rtos) ? "A" : "B");
+  const engineZone = quotes.find((q) => typeof q.applied?.zone === "string")?.applied.zone as string | undefined;  // RTO Zone Master result from the engine
+  const zoneShown = v.zone ?? (!v.rto_code ? "—" : engineZone ? engineZone : largePcv ? (inList(st?.pcv_large_zone_a_rtos) ? "A" : inList(st?.pcv_large_zone_b_rtos) ? "B" : "C") : inList(st?.zone_a_rtos) ? "A" : "B");
   const canFixRto = me.role !== "agent";
   const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
   const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
@@ -291,6 +292,10 @@ export default function Calculator() {
   const lapseBy = gap ? new Date(new Date(`${gap.previous_expiry}T00:00:00`).getTime() + 90 * 864e5).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
   // fields the premium engine needs — highlighted once insurers are being compared
   const hasOD = v.policy_type !== "SATP";
+  const is3w = v.product_type === "PCV" && v.pcv_kind === "3W";
+  const kitFuel = v.fuel === "CNG" || v.fuel === "LPG";
+  const kitMismatch = !is3w || v.electric ? "" : kitFuel && !v.cng_kit ? `Fuel is ${v.fuel} but CNG/LPG Kit = No — please verify (the compulsory ₹${meta.data?.settings.kit_tp_liability ?? 60} kit TP liability applies to CNG/LPG).`
+    : v.cng_kit && !kitFuel ? "CNG/LPG Kit = Yes — select CNG or LPG as the fuel." : kitFuel && v.cng_kit ? `CNG/LPG kit TP liability ₹${meta.data?.settings.kit_tp_liability ?? 60} (compulsory, all insurers) is added under Third Party.` : "";
   const chk = cols.length > 0;
   const miss = {
     sub: chk && !v.product_code, name: chk && v.customer_name.trim().length < 2, reg: chk && !(v.reg_no ?? "").trim(),
@@ -320,19 +325,21 @@ export default function Calculator() {
   const q0 = quotes.find((q) => q.applied?.ncb_percent !== undefined);
   const ncbLabel = q0 ? `No Claim Bonus (₹) — prev ${v.previous_ncb}% → ${q0.applied.ncb_percent}%` : "No Claim Bonus (₹)";
   const hasImt = quotes.some((q) => q.breakdown.imt23 > 0);
-  const anyLoad = quotes.some((q) => q.breakdown.gvw_loading > 0 || q.breakdown.capacity_loading > 0);
+  const anyLoad = quotes.some((q) => q.breakdown.gvw_loading > 0 || q.breakdown.capacity_loading > 0 || (q.breakdown.kit_od ?? 0) > 0);
+  const kitLabel = v.kit_type === "External" ? (v.kit_idv ? "External CNG/LPG Kit OD Premium (₹)" : "Undeclared CNG/LPG Kit OD Loading (₹)") : "Internal CNG/LPG Kit OD Loading (₹)";
   type RowKey = keyof InsurerQuote["breakdown"] | "net_od_incl";
   const hasOdSide = v.policy_type !== "SATP";
   const ROWS: [string, RowKey, boolean?][] = [
     ...(hasOdSide ? [
       ...(anyLoad ? [["Basic OD Premium (₹)", "base_od"],
         ...(quotes.some((q) => q.breakdown.gvw_loading > 0) ? [["GVW Loading (₹)", "gvw_loading"]] : []),
-        ...(quotes.some((q) => q.breakdown.capacity_loading > 0) ? [["Carrying Capacity Loading (₹)", "capacity_loading"]] : [])] as [string, RowKey][] : []),
+        ...(quotes.some((q) => q.breakdown.capacity_loading > 0) ? [["Carrying Capacity Loading (₹)", "capacity_loading"]] : []),
+        ...(quotes.some((q) => (q.breakdown.kit_od ?? 0) > 0) ? [[kitLabel, "kit_od"]] : [])] as [string, RowKey][] : []),
       [anyLoad ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"], [ncbLabel, "ncb"],
       ...(hasImt ? [["IMT 23 (₹) — IMT Covers", "imt23"]] as [string, RowKey][] : []), ["Selected Add-on Premiums (₹)", "addons"],
       [hasImt ? "Net OD Premium (₹) — incl. Add-ons & IMT" : "Net OD Premium (₹) — incl. Add-ons", "net_od_incl", true]] as [string, RowKey, boolean?][] : []),
     [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], [gstLabel, "gst"]];
-  const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"]] as [string, RowKey][])
+  const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"], ["CNG/LPG Kit TP Liability (₹)", "kit_tp"]] as [string, RowKey][])
     .filter(([, k]) => quotes.some((q) => (q.breakdown[k as keyof InsurerQuote["breakdown"]] as number) > 0));
   const tpAt = ROWS.findIndex(([, k]) => k === "tp") + 1;
   const allRows: [string, RowKey, boolean?][] = [...ROWS.slice(0, tpAt), ...extraRows, ...ROWS.slice(tpAt)];
@@ -423,7 +430,15 @@ export default function Calculator() {
               {!!v.seating && <span data-testid="calc-passengers" className="block text-[10px] text-[#64748B]">{Math.max(v.seating - 1, 0)} passenger(s) + 1 driver for TP</span>}</Field>}
             {v.product_type === "Misc D" && <Field label="Vehicle Classification" req err={miss.misc}><SimpleSelect testId="calc-misc-class" className="w-full" value={v.misc_class ?? ""} onChange={(x) => set("misc_class", (x || null) as VehicleDetails["misc_class"])} placeholder="Tractor / Other"
               options={[{ value: "Tractor", label: "Tractor" }, { value: "Other Than Tractor", label: "Other Than Tractor" }]} /></Field>}
-            <Field label="Fuel"><SimpleSelect testId="calc-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => setV((p) => ({ ...p, fuel: x, electric: x === "Electric", cc: p.electric === (x === "Electric") ? p.cc : null }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((f) => ({ value: f, label: f }))} /></Field>
+            <Field label="Fuel"><SimpleSelect testId="calc-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => setV((p) => ({ ...p, fuel: x, electric: x === "Electric", cc: p.electric === (x === "Electric") ? p.cc : null,
+              ...(x === "CNG" || x === "LPG" ? {} : { cng_kit: false, kit_type: null, kit_idv: null }) }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((f) => ({ value: f, label: f }))} /></Field>
+            {is3w && <Field label="Vehicle Type"><Input data-testid="calc-3w-class" readOnly className="h-9 bg-[#F1F5F9]" value={v.electric ? "Electric / E-Rickshaw" : "Non-Electric"} title="From the fuel: Electric = E-Rickshaw tariff" /></Field>}
+            {is3w && !v.electric && <Field label="CNG/LPG Kit"><YesNo testId="calc-cng-kit" value={!!v.cng_kit} onChange={(x) => setV((p) => ({ ...p, cng_kit: x, kit_type: x ? p.kit_type ?? null : null, kit_idv: x ? p.kit_idv ?? null : null }))} /></Field>}
+            {is3w && !v.electric && v.cng_kit && <Field label="Kit Type" req err={!v.kit_type}><SimpleSelect testId="calc-kit-type" className="w-full" value={v.kit_type ?? ""} onChange={(x) => setV((p) => ({ ...p, kit_type: (x || null) as VehicleDetails["kit_type"], kit_idv: x === "External" ? p.kit_idv ?? null : null }))} placeholder="Internal / External"
+              options={[{ value: "Internal", label: "Internal – Factory-fitted" }, { value: "External", label: "External – Retrofitted" }]} /></Field>}
+            {is3w && !v.electric && v.cng_kit && v.kit_type === "External" && <Field label="External CNG/LPG Kit IDV (₹)" req err={!v.kit_idv}><Input data-testid="calc-kit-idv" type="number" min={0} className="h-9" value={v.kit_idv ?? ""} onChange={(e) => set("kit_idv", num(e.target.value))} />
+              <span data-testid="calc-total-idv" className="block text-[10px] text-[#64748B]">Total IDV ₹{((v.idv ?? 0) + (v.kit_idv ?? 0)).toLocaleString("en-IN")} (vehicle + kit)</span></Field>}
+            {is3w && kitMismatch && <p data-testid="calc-kit-warning" className="col-span-full rounded-md border border-[#F59E0B] bg-[#FFFBEB] px-3 py-1.5 text-[11px] text-[#92400E]">{kitMismatch}</p>}
             <Field label="Policy Type" req>{coverFixed ? <Input data-testid="calc-policy-type-fixed" className="h-9 bg-[#F1F5F9]" readOnly value={{ Package: "Package (OD + TP)", SAOD: "Standalone OD", SATP: "Liability only (SATP)" }[v.policy_type]} title="Set by the Product Sub Category" /> : <SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
               options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} />}</Field>
             <Field label="Make">{makeList.length ? <SimpleSelect testId="calc-make" searchable className="w-full" value={v.make ?? ""} onChange={(x) => setV((p) => ({ ...p, make: x || null, model: null }))} allLabel="—" placeholder="Search make" options={makeList.map((m) => ({ value: m, label: m }))} />

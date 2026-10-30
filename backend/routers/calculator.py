@@ -16,7 +16,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, TpRateRow, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -48,6 +48,7 @@ async def _ensure_seed() -> None:
     await _ensure_gcv_matrix_seed()
     await _ensure_rto_zone_defaults()
     await _ensure_misc_matrix_seed()
+    await _ensure_3w_tariff_seed()
     await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
@@ -146,6 +147,26 @@ async def _ensure_misc_matrix_seed() -> None:
     await db.calc_masters.insert_many([MasterRow(kind="od_rates", data=OdRateRow(product_type="Misc D", zone=z, min_age=a0, max_age=a1, rate_percent=rates[i]).model_dump(),
                                                  effective_from=t, updated_by_name=MISC_MATRIX_SRC).model_dump()
                                        for z, rates in MISC_ZONE_RATES.items() for i, (a0, a1, _) in enumerate(PCV_AGE_SLABS)])
+
+
+W3_TARIFF_SRC = "Supplied PCV 3W Auto / E-Rickshaw tariff (Oct 2026)"
+W3_ZONE_RATES = {"A": (1.278, 1.310, 1.342), "B": (1.272, 1.304, 1.336), "C": (1.260, 1.292, 1.323)}  # <5 / 5–7 / >7 yrs (same matrix supplied for non-electric and electric)
+W3_TP = {False: ("3W ≤6 passengers", 2371, 1134), True: ("E-Rickshaw ≤6 passengers", 1648, 789)}  # basic TP, per licensed passenger (driver excluded)
+
+
+async def _ensure_3w_tariff_seed() -> None:
+    """One-time: PCV 3W Auto OD (separate Non-Electric / Electric rows) + annual TP (≤6 passengers). Older all-insurer 3W rows are end-dated, never deleted."""
+    if await db.calc_masters.count_documents({"updated_by_name": W3_TARIFF_SRC}, limit=1):
+        return
+    t = today_iso()
+    await _supersede_od({"data.product_type": "PCV", "data.segment": "3W", "data.insurer": {"$in": [None, ""]}, "data.term_years": {"$in": [None, 1]}}, t)
+    await _supersede_od({"data.product_type": "PCV", "data.segment": "3W", "data.max_seats": {"$lte": 6}, "data.term_years": {"$in": [None, 1]}}, t, "tp_rates")
+    rows = [MasterRow(kind="od_rates", data=OdRateRow(product_type="PCV", zone=z, segment="3W", electric=el, min_age=a0, max_age=a1, rate_percent=rates[i]).model_dump(),
+                      effective_from=t, updated_by_name=W3_TARIFF_SRC).model_dump()
+            for el in (False, True) for z, rates in W3_ZONE_RATES.items() for i, (a0, a1, _) in enumerate(PCV_AGE_SLABS)]
+    rows += [MasterRow(kind="tp_rates", data=TpRateRow(product_type="PCV", label=lb, segment="3W", electric=el, min_seats=0, max_seats=6, premium=prem, per_passenger=per).model_dump(),
+                       effective_from=t, updated_by_name=W3_TARIFF_SRC).model_dump() for el, (lb, prem, per) in W3_TP.items()]
+    await db.calc_masters.insert_many(rows)
 
 
 RTO_DEFAULTS_SRC = "Product-wise RTO zones (Oct 2026)"

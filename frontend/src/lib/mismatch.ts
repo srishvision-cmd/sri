@@ -19,7 +19,7 @@ export function mismatchHints(q: InsurerQuote, diff: number, productType: string
   const charged: [string, number, number][] = [
     ...Object.entries(b.addon_lines).map(([k, v]) => [`Add-on "${k}"`, v, OD_GST] as [string, number, number]),
     ["IMT 23", b.imt23, OD_GST], ["PA to Owner", b.pa_owner, OD_GST], ["Unnamed PA", b.unnamed_pa, OD_GST],
-    ["Paid driver PA / LL", b.paid_driver, OD_GST], ["LL to coolies / cleaners", b.ll_employees, OD_GST], ["Third Party premium", b.tp, tpGst],
+    ["Paid driver PA / LL", b.paid_driver, OD_GST], ["LL to coolies / cleaners", b.ll_employees, OD_GST], ["CNG/LPG Kit TP Liability", b.kit_tp ?? 0, OD_GST], ["CNG/LPG Kit OD", b.kit_od ?? 0, OD_GST], ["Third Party premium", b.tp, tpGst],
   ];
   const deducted: [string, number, number][] = [["No Claim Bonus", b.ncb, OD_GST], ["OD Discount", b.od_discount, OD_GST], ["TPPD discount", b.tppd_discount, tpGst]];
   for (const [label, v, g] of higher ? charged : deducted) {

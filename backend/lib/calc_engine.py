@@ -126,6 +126,19 @@ def is_gcv_3w(v: VehicleDetails) -> bool:
     return v.product_type == "GCV" and "3W" in (v.product_code or "")
 
 
+def is_3w_auto(v: VehicleDetails) -> bool:
+    return v.product_type == "PCV" and getattr(v, "pcv_kind", None) == "3W"
+
+
+def kit_fuel(v: VehicleDetails) -> bool:
+    return (v.fuel or "").strip().upper() in ("CNG", "LPG")
+
+
+def kit_applies(v: VehicleDetails) -> bool:
+    """Non-electric PCV 3W Auto on CNG / LPG with the kit declared → kit OD + compulsory kit TP liability."""
+    return is_3w_auto(v) and not v.electric and v.cng_kit and kit_fuel(v)
+
+
 def rto_of(v: VehicleDetails) -> str:
     raw = (v.rto_code or v.reg_no or "").upper().replace(" ", "").replace("-", "")
     return raw[:4] if len(raw) >= 4 and raw[2:4].isdigit() else raw[:2]
@@ -143,7 +156,7 @@ def rto_product(v: VehicleDetails) -> str:
 def master_zone(v: VehicleDetails, rows: List[dict]) -> tuple:
     """(zone, row, uses_master). uses_master=False when the product has no RTO Zone Master rows yet (older zone rules apply)."""
     pk = rto_product(v)
-    if v.product_type == "PCV" and passengers_of(v) <= 6:  # PCV up to 6 passengers keeps its own metro A / B rule
+    if v.product_type == "PCV" and getattr(v, "pcv_kind", None) != "3W" and passengers_of(v) <= 6:  # PCV up to 6 passengers (taxis) keeps its own metro A / B rule; 3W Auto uses the master
         return None, None, False
     mine = [r for r in rows if pk in (r["data"].get("products") or [])]
     if not mine:
@@ -209,11 +222,13 @@ def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float, year
             and (years == 1 or not r["data"].get("insurer") or (insurer and same_family(r["data"]["insurer"], insurer)))]
     cand.sort(key=lambda r: not r["data"].get("insurer"))  # insurer-specific long-term row beats an all-insurer one
     cc = _od_cc(v)
-    for z in ([zone, "B"] if zone == "C" and not pcv_large(v) and v.product_type != "Misc D" else [zone]):  # large PCV / MISC-D have their own Zone C rates — never borrowed from B
+    own_c = pcv_large(v) or v.product_type == "Misc D" or is_3w_auto(v)
+    for z in ([zone, "B"] if zone == "C" and not own_c else [zone]):  # large PCV / MISC-D / 3W Auto have their own Zone C rates — never borrowed from B
         for r in cand:
             d = r["data"]
             if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(cc, d["min_cc"], d["max_cc"]) and _pax_ok(d, v) \
                     and (d.get("gcv_3w") is None or v.product_type != "GCV" or d["gcv_3w"] == is_gcv_3w(v)) \
+                    and (d.get("electric") is None or bool(d["electric"]) == v.electric) \
                     and d["min_age"] <= age < d["max_age"] and _within(v.gvw, d.get("min_gvw", 0), d.get("max_gvw", 9999999)):
                 return r
     return None
@@ -395,6 +410,14 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
         incomplete.append("Select the vehicle classification: Tractor / Other Than Tractor")
     if v.product_type == "PCV" and not v.seating:
         incomplete.append("Enter the seating capacity as per RC (including driver)")
+    if is_3w_auto(v) and v.electric and v.cng_kit:
+        reasons.append("CNG/LPG kit is not applicable to an electric 3W / E-Rickshaw — ignored")
+    elif is_3w_auto(v) and kit_fuel(v) and not v.cng_kit:
+        incomplete.append(f"Fuel is {v.fuel} but CNG/LPG Kit = No — please verify the kit (CNG/LPG kit OD and the compulsory kit TP liability depend on it)")
+    elif is_3w_auto(v) and v.cng_kit and not kit_fuel(v):
+        incomplete.append(f"CNG/LPG Kit = Yes but fuel is {v.fuel or 'not selected'} — select CNG or LPG as the fuel")
+    elif kit_applies(v) and not v.kit_type:
+        incomplete.append("Select the CNG/LPG kit type — Internal (factory-fitted) or External (retrofitted)")
     if has_od:
         if not v.idv:
             incomplete.append("Enter IDV")
@@ -440,6 +463,20 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 basic += load
                 b.capacity_loading = _f(load)
                 applied["capacity_loading"] = {"id": cl[0]["id"], "passengers": pax, "amount": _f(load), "version": cl[0].get("version")}
+        if kit_applies(v) and v.kit_type and applied.get("od_rate"):  # tariff-rated only (a portal Basic OD already carries the kit); exactly ONE kit method
+            veh_od = D(str(b.base_od))
+            if v.kit_type == "External" and (v.kit_idv or 0) > 0:
+                k, how = _m(D(str(v.kit_idv)) * D(str(s.kit_external_od_rate_percent)) / 100), {"method": "external_declared", "percent": s.kit_external_od_rate_percent, "on": v.kit_idv}
+            elif v.kit_type == "External":
+                k, how = _m(veh_od * D(str(s.kit_undeclared_od_loading_percent)) / 100), {"method": "undeclared", "percent": s.kit_undeclared_od_loading_percent, "on": _f(veh_od)}
+                reasons.append(f"External kit IDV not declared — {s.kit_undeclared_od_loading_percent:g}% undeclared-kit OD loading applied; enter the kit IDV to use the {s.kit_external_od_rate_percent:g}% declared-kit rate")
+            else:
+                k, how = _m(veh_od * D(str(s.kit_internal_od_loading_percent)) / 100), {"method": "internal", "percent": s.kit_internal_od_loading_percent, "on": _f(veh_od)}
+            basic += k
+            b.kit_od = _f(k)
+            applied["kit"] = {**how, "kit_type": v.kit_type, "fuel": v.fuel, "amount": _f(k), "settings_version": ctx.get("settings_version")}
+        elif kit_applies(v) and v.kit_type and inp.basic_od_override is not None:
+            reasons.append("Portal Basic OD used — the CNG/LPG kit OD is taken as included in it (not added again)")
         if v.product_type in ("PCV", "GCV"):  # shown in the breakdown: which zone / age / passenger slab / rate / loading was picked
             od = row["data"] if row and applied.get("od_rate") else {}
             applied["rating_basis"] = {
@@ -448,7 +485,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 "vehicle_age": round(age, 2), "age_slab": slab_label(od["min_age"], od["max_age"], PCV_AGE_SLABS) if od else None,
                 "passengers": passengers_of(v) if v.product_type == "PCV" else None,
                 "passenger_slab": next((l for a, b_, l in PCV_PAX_SLABS if a < passengers_of(v) <= b_), None) if v.product_type == "PCV" else None,
-                "product": rto_product(v), "od_rate": od.get("rate_percent"), "base_od": b.base_od, "loading": b.capacity_loading + b.gvw_loading}
+                "product": rto_product(v), "od_rate": od.get("rate_percent"), "base_od": b.base_od, "loading": b.capacity_loading + b.gvw_loading,
+                **({"vehicle_class": "Electric (E-Rickshaw)" if v.electric else "Non-Electric"} if is_3w_auto(v) else {})}
         disc_pct = inp.od_discount_percent
         ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age, today)
         applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
@@ -539,6 +577,9 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(passengers_of(v))  # PCV: driver not counted as a passenger
             b.tp = _f(_m(tp))
             applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "passengers": passengers_of(v), "term_years": tp_years, "version": tr.get("version")}
+        if kit_applies(v):  # compulsory CNG/LPG kit TP liability — common rule, every insurer, once per annual policy
+            b.kit_tp = _f(_m(D(str(s.kit_tp_liability)) * tp_years))
+            applied["kit_tp"] = {"amount": b.kit_tp, "per_year": s.kit_tp_liability, "settings_version": ctx.get("settings_version")}
         tp_rule = _pick(m.get("tppd_discounts", []), inp.insurer, v, optional_insurer=True)
         applied["tppd_available"] = bool(tp_rule)
         if inp.tppd_restricted:
@@ -578,7 +619,7 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
 
     od_side = D(str(b.net_od)) + D(str(b.addons))
     basic_tp = D(str(b.tp)) - D(str(b.tppd_discount))
-    extras = D(str(b.pa_owner)) + D(str(b.unnamed_pa)) + D(str(b.paid_driver)) + D(str(b.ll_employees))
+    extras = D(str(b.pa_owner)) + D(str(b.unnamed_pa)) + D(str(b.paid_driver)) + D(str(b.ll_employees)) + D(str(b.kit_tp))
     gst_od = _m(od_side * D(str(s.gst_od_percent)) / 100)
     tp_pct = s.gst_tp_gcv_percent if v.product_type == "GCV" else s.gst_tp_other_percent
     gst_tp = _m(basic_tp * D(str(tp_pct)) / 100 + extras * D(str(s.gst_tp_other_percent)) / 100)

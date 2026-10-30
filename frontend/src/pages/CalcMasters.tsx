@@ -45,7 +45,7 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "min_cc", label: "CC >", type: "number" }, { key: "max_cc", label: "CC ≤", type: "number" }, { key: "min_age", label: "Age ≥", type: "number" }, { key: "max_age", label: "Age <", type: "number" },
     { key: "rate_percent", label: "Rate % of IDV", type: "number" }, { key: "term_years", label: "OD term (years)", type: "select", options: ["1", "3", "5"] },
     { ...insF, label: "Insurer (long-term; blank = all)" }, { key: "min_passengers", label: "PCV passengers >", type: "number" }, { key: "max_passengers", label: "PCV passengers ≤", type: "number" },
-    { key: "gcv_3w", label: "GCV 3-Wheeler (blank = any)", type: "bool" }] },
+    { key: "gcv_3w", label: "GCV 3-Wheeler (blank = any)", type: "bool" }, { key: "electric", label: "Electric only (blank = any; PCV 3W: E-Rickshaw)", type: "bool" }] },
   rto_zones: { title: "RTO Zone Master", fields: [{ key: "products", label: "Products (own zone per product)", type: "multi", options: ["Private Car", "Two Wheeler", "GCV", "GCV 3W", "PCV", "Misc D", "Tractor"] },
     { key: "state", label: "State", type: "text" }, { key: "rto_code", label: "RTO Code (e.g. TN01)", type: "text" }, { key: "rto_name", label: "RTO Name", type: "text" },
     { key: "city", label: "City / District", type: "text" }, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }] },
@@ -321,6 +321,13 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
         <label>PA to paid driver (Two Wheeler) ₹ {n("tw_pa_paid_driver")}</label><label>LL to paid driver ₹ (except GCV) {n("ll_paid_driver")}</label><label>PA owner sum insured ₹ {n("pa_owner_si")}</label>
       </div>
       <div className="space-y-2"><p className="font-medium">PA to owner premium ₹</p>{map("pa_owner_premium")}<label className="block max-w-sm font-medium">Unnamed PA ₹ per ₹1 lakh SI per seat (global){n("unnamed_pa_per_lakh")}<span className="block font-normal text-slate-500" data-testid="settings-unnamed-example">e.g. ₹{s.unnamed_pa_per_lakh}: 1 lakh = ₹{s.unnamed_pa_per_lakh}/seat · 2 lakh = ₹{s.unnamed_pa_per_lakh * 2}/seat · 5 seats × 1 lakh = ₹{s.unnamed_pa_per_lakh * 5}</span></label><p className="font-medium">TPPD restricted discount ₹</p>{map("tppd_restricted_discount")}</div>
+      <div className="grid gap-3 rounded-md border border-blue-100 bg-blue-50/30 p-3 md:grid-cols-4" data-testid="settings-kit-section">
+        <p className="font-medium md:col-span-4">PCV 3W Auto — CNG / LPG kit (common to every insurer)</p>
+        <label>Internal kit OD loading % (of vehicle Basic OD){n("kit_internal_od_loading_percent")}</label>
+        <label>External declared kit OD % (of kit IDV){n("kit_external_od_rate_percent")}</label>
+        <label>Undeclared kit OD loading % (of vehicle Basic OD){n("kit_undeclared_od_loading_percent")}</label>
+        <label>CNG/LPG kit TP liability ₹ / year (compulsory){n("kit_tp_liability")}</label>
+      </div>
       <div className="space-y-2 rounded-md border border-blue-100 bg-blue-50/30 p-3" data-testid="settings-imt23-section">
         <p className="font-medium">IMT 23 calculation method <span className="font-normal text-slate-500">({s.imt23_percent}% · counted in OD)</span></p>
         <label className="flex max-w-xl items-center gap-2">Default for all insurers

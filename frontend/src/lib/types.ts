@@ -1840,6 +1840,9 @@ export interface VehicleDetails {
   existing_tp_expiry?: string | null;
   policy_start?: string | null;
   previous_policy_expiry?: string | null;
+  cng_kit?: boolean;
+  kit_type?: "Internal" | "External" | null;
+  kit_idv?: number | null;
 }
 export interface InsurerInputs {
   insurer: string;
@@ -1863,7 +1866,7 @@ export interface InsurerInputs {
   override_reason?: string | null;
 }
 export interface Breakdown {
-  base_od: number; gvw_loading: number; capacity_loading: number;
+  base_od: number; gvw_loading: number; capacity_loading: number; kit_od: number; kit_tp: number;
   basic_od: number; od_discount: number; ncb: number; net_od: number; tp: number; tppd_discount: number; pa_owner: number; unnamed_pa: number;
   paid_driver: number; ll_employees: number; imt23: number; addons: number; addon_lines: Record<string, number>; gst_od: number; gst_tp: number; gst: number; final_premium: number;
 }
@@ -1955,6 +1958,10 @@ export interface CalcSettings {
   ll_paid_driver: number;
   ll_employee_per_person: number;
   imt23_percent: number;
+  kit_internal_od_loading_percent: number;
+  kit_external_od_rate_percent: number;
+  kit_undeclared_od_loading_percent: number;
+  kit_tp_liability: number;
   imt23_basis: "base_od_after_discount" | "gross_od";
   imt23_basis_by_insurer: Record<string, "base_od_after_discount" | "gross_od">;
   pcv_large_zone_a_rtos: string[];

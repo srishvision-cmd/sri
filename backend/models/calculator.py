@@ -80,6 +80,7 @@ class OdRateRow(BaseModel):
     min_passengers: int = Field(default=0, ge=0)  # PCV passenger slab (excl. driver): min < passengers ≤ max; 0 / 9999 = any
     max_passengers: int = Field(default=9999, ge=1)
     gcv_3w: Optional[bool] = None  # GCV only: True = 3-Wheeler goods, False = other GCV, blank = any
+    electric: Optional[bool] = None  # True = electric only (e.g. E-Rickshaw), False = non-electric only, blank = any
 
 
 class TpRateRow(BaseModel):
@@ -255,6 +256,10 @@ class CalcSettings(BaseModel):
     ll_paid_driver: float = 50  # every product except GCV
     ll_employee_per_person: float = 50  # GCV legal liability to coolies / cleaners / employees, per person
     imt23_percent: float = 15  # IMT 23 rate
+    kit_internal_od_loading_percent: float = 5  # PCV 3W internal (factory-fitted) CNG/LPG kit: % of vehicle Basic OD
+    kit_external_od_rate_percent: float = 4  # PCV 3W external (retrofitted) kit: % of the declared kit IDV
+    kit_undeclared_od_loading_percent: float = 5  # PCV 3W external kit with no declared kit IDV: % of vehicle Basic OD
+    kit_tp_liability: float = 60  # PCV 3W CNG/LPG kit TP liability ₹ per year — compulsory, all insurers
     imt23_basis: Literal["base_od_after_discount", "gross_od"] = "base_od_after_discount"  # insurer calculator: base OD × 15% × (1 − OD discount %); gross_od = 15% of gross Basic OD
     imt23_basis_by_insurer: Dict[str, Literal["base_od_after_discount", "gross_od"]] = {}  # per-insurer override of imt23_basis
     tppd_restricted_discount: Dict[str, float] = {"Two Wheeler": 50, "Private Car": 100, "PCV": 150, "GCV": 200, "Misc D": 100}
@@ -337,6 +342,9 @@ class VehicleDetails(BaseModel):
     existing_tp_expiry: Optional[str] = None
     policy_start: Optional[str] = None
     previous_policy_expiry: Optional[str] = None  # YYYY-MM-DD; NCB 90-day renewal rule (gap to policy_start, blank start = today)
+    cng_kit: bool = False  # PCV 3W Auto (non-electric): CNG / LPG kit fitted
+    kit_type: Optional[Literal["Internal", "External"]] = None  # Internal = factory-fitted, External = retrofitted
+    kit_idv: Optional[float] = Field(default=None, ge=0)  # External kit only: separately declared kit IDV (added to the total IDV)
 
 
 class InsurerInputs(BaseModel):
@@ -376,6 +384,8 @@ class Breakdown(BaseModel):
     paid_driver: float = 0
     ll_employees: float = 0
     imt23: float = 0
+    kit_od: float = 0  # PCV 3W CNG/LPG kit OD: internal loading / external declared-kit 4% / undeclared 5% (one of them, part of Adjusted Basic OD)
+    kit_tp: float = 0  # PCV 3W CNG/LPG kit TP liability (common for every insurer)
     addons: float = 0
     addon_lines: Dict[str, float] = {}
     gst_od: float = 0
