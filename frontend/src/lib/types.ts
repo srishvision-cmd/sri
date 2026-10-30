@@ -2103,3 +2103,25 @@ export interface LoginActivityPage {
   failed_24h: number;
   success_24h: number;
 }
+export interface AiSession {
+  id: string;
+  user_id: string;
+  title: string;
+  updated_at: string;
+}
+export interface AiMessage {
+  id: string;
+  session_id: string;
+  role: "user" | "assistant";
+  text: string;
+  at: string;
+}
+export interface AiMismatchIn {
+  insurer: string;
+  od_basic?: number | null;
+  od_total?: number | null;
+  tp_total?: number | null;
+  gst?: number | null;
+  final_premium?: number | null;
+  notes?: string | null;
+}

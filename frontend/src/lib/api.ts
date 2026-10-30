@@ -116,3 +116,30 @@ export async function apiGetBlob(path: string, fallbackName: string): Promise<{ 
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;
   return { blob: await res.blob(), name };
 }
+
+/** POST and read a Server-Sent-Events text stream ({t} chunks, {error}, {done}); calls onText for every chunk. Returns response headers. */
+export async function apiStream(path: string, body: unknown, onText: (t: string) => void): Promise<Headers> {
+  const res = await fetch(`${BASE}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  if (!res.ok || !res.body) {
+    const errBody = await res.json().catch(() => null);
+    throw new ApiError(res.status, errBody);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const parts = buf.split("\n\n");
+    buf = parts.pop() ?? "";
+    for (const p of parts) {
+      const line = p.replace(/^data: /, "");
+      if (!line) continue;
+      const ev = JSON.parse(line) as { t?: string; error?: string; done?: boolean };
+      if (ev.error) throw new Error(ev.error);
+      if (ev.t) onText(ev.t);
+    }
+  }
+  return res.headers;
+}

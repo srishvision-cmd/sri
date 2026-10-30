@@ -529,3 +529,8 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
   - CORS: "*" now means no cross-origin access; only explicit CORS_ORIGINS entries are allowed (app is same-origin via /api).
   - Portal URLs must be https:// (PortalIn validator); UI renders only https links as clickable.
   - Seed order fix: _ensure_tariff_seed runs first in _ensure_seed (fresh DB gets Private Car / 2W base rates). Comparison PDF: after-discount kit loading shown on its own line, excluded from OD Loading / Adjusted Basic OD.
+- AI Assistant (ChatGPT, user's own OPENAI_API_KEY, model openai gpt-5.4 via emergentintegrations LlmChat stream_message; routers/ai.py, models/ai.py, page /ai, nav Quotations → AI Assistant; all roles):
+  - POST /api/ai/chat {session_id?, message} → SSE ({t}|{error}|{done}), header X-Session-Id; history in ai_sessions / ai_messages (per user). GET /api/ai/sessions, /api/ai/sessions/{id}.
+  - POST /api/ai/quotes/{id}/explain, POST /api/ai/quotes/{id}/mismatch {insurer, od_basic, od_total, tp_total, gst, final_premium, notes}, POST /api/ai/insights?days=.
+  - Context is scoped exactly like Quote List (_scope / _load) and Policy MIS (scope_filter); commission / broker / rule ids never sent. Conversion statuses labelled Converted / Pending Match / Not Matched. Friendly SSE errors for no credits / bad key / rate limit.
+  - Quote List More menu: "Explain with AI", "Portal mismatch (AI)" → /ai?mode=…&quote=id. Frontend stream helper apiStream in lib/api.ts.

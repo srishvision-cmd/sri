@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { ArrowUpDown, BadgeCheck, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Clock, FileText, MessageCircle, MoreVertical, Pencil, Phone, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,7 @@ const iconBtn = "inline-flex size-7 shrink-0 items-center justify-center rounded
 export default function CalcQuotes() {
   const me = useOutletContext<User>();
   const qc = useQueryClient();
+  const nav = useNavigate();
   const [draft, setDraft] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
   const [q, setQ] = useState("");
@@ -90,6 +91,8 @@ export default function CalcQuotes() {
           <DropdownMenuTrigger data-testid={`${pre}-more-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><MoreVertical className="size-4" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-52">
             <DropdownMenuItem data-testid={`${pre}-preview-${x.number}`} onClick={() => apiGetOpen(`/calculator/quotes/${x.id}/pdf?inline=true`, `Quotation_${x.number}.pdf`).catch(onError)}>Preview PDF</DropdownMenuItem>
+          <DropdownMenuItem data-testid={`${pre}-ai-explain-${x.number}`} onClick={() => nav(`/ai?mode=explain&quote=${x.id}`)}>Explain with AI</DropdownMenuItem>
+          <DropdownMenuItem data-testid={`${pre}-ai-mismatch-${x.number}`} onClick={() => nav(`/ai?mode=mismatch&quote=${x.id}`)}>Portal mismatch (AI)</DropdownMenuItem>
           <DropdownMenuItem data-testid={`${pre}-convert-${x.number}`} onClick={() => convert.mutate(x.id)}>Re-check Policy MIS match</DropdownMenuItem>
             {x.status === "draft" && ok.length > 0 && <><DropdownMenuSeparator /><DropdownMenuGroup><DropdownMenuLabel className="text-[11px] text-slate-500">Finalise with</DropdownMenuLabel>
               {ok.map((i) => <DropdownMenuItem key={i.insurer} data-testid={`${pre}-finalise-${x.number}-${i.insurer.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={() => finalise.mutate({ id: x.id, insurer: i.insurer })}>{i.insurer} · {inr(i.breakdown.final_premium)}</DropdownMenuItem>)}</DropdownMenuGroup></>}

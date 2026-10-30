@@ -1,6 +1,6 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
-import { ArrowLeft, BadgePercent, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
+import { ArrowLeft, BadgePercent, Bot, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
@@ -23,11 +23,11 @@ const GROUPS: { key: string; label: string; icon: typeof LayoutDashboard }[] = [
 ];
 const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
-  "nav-calculator": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes",
+  "nav-calculator": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
   "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-recon": "commission",
   "nav-onspot": "commission", "nav-statements": "commission", "nav-calc-masters": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
-const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-quotes", "nav-calc-analysis", "nav-commission", "nav-agent-rate-card",
+const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
   "nav-my-rates", "nav-outstanding", "nav-recon", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-users", "nav-login-activity", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
@@ -47,6 +47,7 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/my-rates", label: "Partner Rate Card", icon: BadgePercent, roles: ["admin"], testId: "nav-agent-rate-card" },
   { to: "/usage", label: "Storage & OCR Usage", icon: Gauge, roles: ["admin"], testId: "nav-usage" },
   { to: "/users", label: "Users & Access", icon: Users, roles: ["admin"], testId: "nav-users" },
+  { to: "/ai", label: "AI Assistant", icon: Bot, roles: ["admin", "agent", "backoffice"], testId: "nav-ai" },
   { to: "/login-activity", label: "Login Activity", icon: ShieldCheck, roles: ["admin"], testId: "nav-login-activity" },
   // "Reports" = the dashboard's Reports shortcut (commission statements); not highlighted so Commission Statements stays the active entry
   { to: "/statements", label: "Reports", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-reports", noActive: true },

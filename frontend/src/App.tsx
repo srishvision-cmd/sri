@@ -11,6 +11,7 @@ const Policies = lazy(() => import("@/pages/Policies"));
 const PolicyDetail = lazy(() => import("@/pages/PolicyDetail"));
 const Users = lazy(() => import("@/pages/Users"));
 const LoginActivity = lazy(() => import("@/pages/LoginActivity"));
+const AiAssistant = lazy(() => import("@/pages/AiAssistant"));
 const Outstanding = lazy(() => import("@/pages/Outstanding"));
 const UsagePage = lazy(() => import("@/pages/Usage"));
 const Commission = lazy(() => import("@/pages/Commission"));
@@ -50,6 +51,7 @@ export default function App() {
         <Route path="/policies/:id" element={<Page><PolicyDetail /></Page>} />
         <Route path="/outstanding" element={<Page><Outstanding /></Page>} />
         <Route path="/users" element={<AdminOnly><Page><Users /></Page></AdminOnly>} />
+        <Route path="/ai" element={<Page><AiAssistant /></Page>} />
         <Route path="/login-activity" element={<AdminOnly><Page><LoginActivity /></Page></AdminOnly>} />
         <Route path="/usage" element={<AdminOnly><Page><UsagePage /></Page></AdminOnly>} />
         <Route path="/portals" element={<Page><Portals /></Page>} />
