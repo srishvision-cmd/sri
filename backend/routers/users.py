@@ -128,5 +128,5 @@ async def reset_password(id: str, _: User = Depends(admin_only)):
     if not doc:
         raise HTTPException(status_code=404, detail="User not found")
     password = generate_password()
-    await db.users.update_one({"id": id}, {"$set": {"password_hash": hash_password(password), "must_change_password": True}})
+    await db.users.update_one({"id": id}, {"$set": {"password_hash": hash_password(password), "must_change_password": True}, "$inc": {"session_epoch": 1}})  # admin reset ends the user's open sessions
     return Credentials(user=User(**{**doc, "must_change_password": True}), username=doc["username"], temp_password=password)

@@ -25,10 +25,10 @@ const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
   "nav-calculator": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes",
   "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-recon": "commission",
-  "nav-onspot": "commission", "nav-statements": "commission", "nav-calc-masters": "admin", "nav-users": "admin", "nav-reports": "reports", "nav-usage": "reports",
+  "nav-onspot": "commission", "nav-statements": "commission", "nav-calc-masters": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
 const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-quotes", "nav-calc-analysis", "nav-commission", "nav-agent-rate-card",
-  "nav-my-rates", "nav-outstanding", "nav-recon", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-users", "nav-reports", "nav-usage"];
+  "nav-my-rates", "nav-outstanding", "nav-recon", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-users", "nav-login-activity", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
   { to: "/upload", label: "Upload & OCR", icon: UploadCloud, roles: ["admin", "agent", "backoffice"], testId: "nav-upload" },
@@ -47,6 +47,7 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/my-rates", label: "Partner Rate Card", icon: BadgePercent, roles: ["admin"], testId: "nav-agent-rate-card" },
   { to: "/usage", label: "Storage & OCR Usage", icon: Gauge, roles: ["admin"], testId: "nav-usage" },
   { to: "/users", label: "Users & Access", icon: Users, roles: ["admin"], testId: "nav-users" },
+  { to: "/login-activity", label: "Login Activity", icon: ShieldCheck, roles: ["admin"], testId: "nav-login-activity" },
   // "Reports" = the dashboard's Reports shortcut (commission statements); not highlighted so Commission Statements stays the active entry
   { to: "/statements", label: "Reports", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-reports", noActive: true },
 ];

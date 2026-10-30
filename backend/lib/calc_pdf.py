@@ -327,12 +327,15 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     hdr = [Paragraph("<b>Particulars</b>", P8)] + [_ins_head(logos.get(x.insurer), x.insurer, col, 8 * mm) for x in quotes]
     od, tp = v.policy_type != "SATP", v.policy_type != "SAOD"
     imt = any(x.breakdown.imt23 for x in quotes)
-    load = any(x.breakdown.gvw_loading or x.breakdown.capacity_loading or x.breakdown.kit_od for x in quotes)
+    kit_after = lambda x: (x.applied or {}).get("kit", {}).get("basis") == "after_discount"
+    kit_pre = lambda x: 0 if kit_after(x) else x.breakdown.kit_od  # after-discount kit is NOT part of Basic OD — shown on its own line
+    load = any(x.breakdown.gvw_loading or x.breakdown.capacity_loading or kit_pre(x) for x in quotes)
+    any_kit_after = any(kit_after(x) and x.breakdown.kit_od for x in quotes)
     kit_tp = any(x.breakdown.kit_tp for x in quotes)
     lines = []
     if od:
         lines += [*([("Basic OD Premium", "base_od"), ("OD Loading (GVW / Capacity / CNG-LPG Kit)", "_load"), ("Adjusted Basic OD Premium", "basic_od")] if load else [("Basic OD Premium", "basic_od")]),
-                  ("OD Discount (-)", "od_discount"), ("No Claim Bonus (-)", "ncb"), *([("IMT 23 (IMT Covers)", "imt23")] if imt else []), ("Selected Add-on Premiums", "addons"),
+                  ("OD Discount (-)", "od_discount"), *([("CNG/LPG Kit OD Loading (after OD discount)", "_kit_after")] if any_kit_after else []), ("No Claim Bonus (-)", "ncb"), *([("IMT 23 (IMT Covers)", "imt23")] if imt else []), ("Selected Add-on Premiums", "addons"),
                   ("Net OD Premium (incl. Add-ons" + (" & IMT" if imt else "") + ")", "net_od_incl")]
     if tp:
         lines += [("Third Party Premium", "tp"), *([("CNG/LPG Kit TP Liability", "kit_tp")] if kit_tp else []), ("PA / Legal Liability & TPPD", "_pa")]
@@ -345,7 +348,9 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
             if x.status in STATUS_TEXT:
                 cells.append(STATUS_TEXT[x.status])
             elif k == "_load":
-                cells.append(_rs(bb.gvw_loading + bb.capacity_loading + bb.kit_od))
+                cells.append(_rs(bb.gvw_loading + bb.capacity_loading + kit_pre(x)))
+            elif k == "_kit_after":
+                cells.append(_rs(bb.kit_od if kit_after(x) else 0))
             elif k == "_pa":
                 cells.append(_rs(bb.pa_owner + bb.unnamed_pa + bb.paid_driver + bb.ll_employees - bb.tppd_discount))
             else:

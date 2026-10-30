@@ -24,6 +24,9 @@ const ago = (iso: string) => {
 const left = (iso: string | null, now: number) => Math.max(0, Math.round(((iso ? new Date(iso).getTime() : now) - now) / 1000));
 const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 
+/** Only https:// portal links are rendered clickable (never javascript: / data: / http:). */
+const safeUrl = (u: string) => /^https:\/\/[^\s]+$/i.test(u.trim());
+
 function useNow(active: boolean) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -140,11 +143,13 @@ function PortalCard({ p, isAdmin, onEdit }: { p: Portal; isAdmin: boolean; onEdi
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="font-heading text-base font-semibold">{p.insurer}{!p.active && <span className="ml-2 text-xs text-muted-foreground">(hidden from partners)</span>}</div>
-          <a href={p.url} target="_blank" rel="noreferrer" className="break-all text-xs text-sky-300 hover:underline" data-testid={`portal-url-${p.id}`}>{p.url}</a>
+          {safeUrl(p.url) ? <a href={p.url} target="_blank" rel="noreferrer" className="break-all text-xs text-sky-300 hover:underline" data-testid={`portal-url-${p.id}`}>{p.url}</a>
+            : <span className="break-all text-xs text-amber-300" data-testid={`portal-url-${p.id}`} title="Only https:// links can be opened — edit the portal URL">{p.url} (not https)</span>}
         </div>
         <div className="flex shrink-0 gap-1.5">
           <Button size="sm" variant="outline" data-testid={`portal-get-otp-${p.id}`} disabled={getOtp.isPending} onClick={() => getOtp.mutate()}><Mail className="size-4" /> Get OTP</Button>
-          <a href={p.url} target="_blank" rel="noreferrer"><Button size="sm" data-testid={`portal-open-${p.id}`}><ExternalLink className="size-4" /> Open</Button></a>
+          {safeUrl(p.url) ? <a href={p.url} target="_blank" rel="noreferrer"><Button size="sm" data-testid={`portal-open-${p.id}`}><ExternalLink className="size-4" /> Open</Button></a>
+            : <Button size="sm" disabled data-testid={`portal-open-${p.id}`} title="Only https:// links can be opened"><ExternalLink className="size-4" /> Open</Button>}
         </div>
       </div>
       <div className="grid gap-2 text-sm">

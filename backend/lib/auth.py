@@ -47,9 +47,10 @@ def is_https(request: Request) -> bool:
     return (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip() == "https"
 
 
-def set_session(response: Response, user_id: str, secure: bool = False) -> None:
+def set_session(response: Response, user_id: str, secure: bool = False, ver: int = 0) -> None:
+    """ver = the user's session_epoch — bumping it (logout / password change / admin reset) ends every existing session at once."""
     token = jwt.encode(
-        {"sub": user_id, "iat": datetime.now(timezone.utc), "exp": datetime.now(timezone.utc) + timedelta(minutes=SESSION_MINUTES)},
+        {"sub": user_id, "ver": ver, "iat": datetime.now(timezone.utc), "exp": datetime.now(timezone.utc) + timedelta(minutes=SESSION_MINUTES)},
         SECRET,
         algorithm="HS256",
     )
@@ -69,7 +70,7 @@ def renew_session(request: Request, response: Response) -> None:
     except jwt.PyJWTError:
         return
     if datetime.now(timezone.utc).timestamp() - float(payload.get("iat") or 0) > 60:
-        set_session(response, payload["sub"], secure=is_https(request))
+        set_session(response, payload["sub"], secure=is_https(request), ver=int(payload.get("ver") or 0))
 
 
 def clear_session(response: Response, secure: bool = False) -> None:
@@ -91,6 +92,8 @@ async def current_user(request: Request) -> User:
     doc = await db.users.find_one({"id": payload.get("sub")}, {"_id": 0, "password_hash": 0})
     if not doc or not doc.get("active", True):
         raise HTTPException(status_code=401, detail="Account inactive")
+    if int(doc.get("session_epoch") or 0) != int(payload.get("ver") or 0):
+        raise HTTPException(status_code=401, detail="Session ended — please sign in again")
     user = User(**doc)
     VIEWER_ROLE.set(user.role)
     return user

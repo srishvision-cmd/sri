@@ -165,13 +165,15 @@ api_router.include_router(calculator_router.router)
 # Include the router in the main app
 app.include_router(api_router)
 
+# The UI calls /api on its own origin (same-origin needs no CORS). Only explicitly listed origins may call cross-origin;
+# a "*" setting is treated as "no cross-origin access" instead of "any website".
+_cors = [o.strip() for o in os.environ.get('CORS_ORIGINS', '').split(',') if o.strip() and o.strip() != '*']
 app.add_middleware(
     CORSMiddleware,
-    # The UI calls /api on its own origin, so CORS is only for listed origins; never pair "*" with credentials.
-    allow_credentials=os.environ.get('CORS_ORIGINS', '*').strip() != '*',
-    allow_origins=os.environ.get('CORS_ORIGINS', '*').split(','),
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=bool(_cors),
+    allow_origins=_cors,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type"],
 )
 
 logging.basicConfig(

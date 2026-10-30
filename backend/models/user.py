@@ -75,3 +75,25 @@ class AgentOption(BaseModel):
     branch: Optional[str] = None
     broker_id: Optional[str] = None  # default broker — pre-fills the upload broker
     agent_group: Optional[str] = None  # payable group (A / B / C …) — "copy to whole group"
+
+
+class LoginAttempt(BaseModel):
+    id: str
+    username: str
+    user_id: Optional[str] = None
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    ok: bool
+    reason: str  # success | wrong_password | unknown_user | deactivated | locked
+    ip: str = ""
+    user_agent: str = ""
+    at: UtcDatetime
+
+
+class LoginActivityPage(BaseModel):
+    items: List[LoginAttempt]
+    total: int
+    page: int
+    size: int
+    failed_24h: int
+    success_24h: int

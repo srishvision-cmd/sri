@@ -2082,3 +2082,24 @@ export interface RuleTestOut {
   policy_type: string | null;
   winning_rule: string | null;
 }
+
+export interface LoginAttempt {
+  id: string;
+  username: string;
+  user_id: string | null;
+  full_name: string | null;
+  role: string | null;
+  ok: boolean;
+  reason: "success" | "wrong_password" | "unknown_user" | "deactivated" | "locked" | string;
+  ip: string;
+  user_agent: string;
+  at: string;
+}
+export interface LoginActivityPage {
+  items: LoginAttempt[];
+  total: number;
+  page: number;
+  size: number;
+  failed_24h: number;
+  success_24h: number;
+}

@@ -43,6 +43,7 @@ async def _audit(user: User, entity: str, entity_id: str, action: str, note: Opt
 
 
 async def _ensure_seed() -> None:
+    await _ensure_tariff_seed()  # base Private Car / 2W / annual TP defaults FIRST — its guard is "no od/tp rows yet"; later matrices supersede it
     await _ensure_tppd_seed()
     await _ensure_gvw_loading_seed()
     await _ensure_pcv_matrix_seed()
@@ -50,7 +51,6 @@ async def _ensure_seed() -> None:
     await _ensure_rto_zone_defaults()
     await _ensure_misc_matrix_seed()
     await _ensure_3w_tariff_seed()
-    await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
 

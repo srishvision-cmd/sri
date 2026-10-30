@@ -1,7 +1,8 @@
+import re
 import uuid
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from models.common import UtcDatetime, now_utc
 
@@ -31,6 +32,14 @@ class PortalIn(BaseModel):
     url: str = Field(min_length=4, max_length=500)
     username: str = Field(min_length=1, max_length=200)
     password: Optional[str] = Field(default=None, max_length=200)  # omit on edit to keep the current one
+
+    @field_validator("url")
+    @classmethod
+    def _https_only(cls, v: str) -> str:
+        v = v.strip()
+        if not re.match(r"^https://[^\s/$.?#][^\s]*$", v, re.I):
+            raise ValueError("Portal URL must start with https://")
+        return v
     otp_filters: List[str] = []
     notes: Optional[str] = Field(default=None, max_length=500)
     active: bool = True
