@@ -355,7 +355,7 @@ class InsurerInputs(BaseModel):
     unnamed_pa_seats: Optional[int] = Field(default=None, ge=1, le=100)  # blank = vehicle seating
     tppd_restricted: bool = False
     ll_paid_driver: bool = True
-    imt23: bool = False  # IMT 23 (GCV / PCV above 7 seats / Misc D only) — premium from the add-on master (cover "IMT 23") or portal
+    imt23: bool = False  # IMT 23 (GCV / PCV 3W Auto / PCV above 7 seats / Misc D only) — premium from the add-on master (cover "IMT 23") or portal
     ll_employees: int = Field(default=0, ge=0, le=50)  # GCV: legal liability to coolies / cleaners / employees (persons)
     override_decline: bool = False
     override_reason: Optional[str] = None

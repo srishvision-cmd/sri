@@ -277,7 +277,7 @@ export default function Calculator() {
   const gvw3w = (v.product_code ?? "").includes("3W");
   const gvwBands = tpBands.filter((r) => r.product_type === "GCV" && r.electric === v.electric && (r.segment ?? "").startsWith("3W") === gvw3w && (r.min_gvw > 0 || r.max_gvw < 9999999)).sort((x, y) => x.min_gvw - y.min_gvw);
   const gvwBand = v.gvw == null ? undefined : gvwBands.find((r) => (r.min_gvw < v.gvw! || r.min_gvw === 0) && v.gvw! <= r.max_gvw);
-  const imt23Shown = v.policy_type !== "SATP" && (v.product_type === "GCV" || v.product_type === "Misc D" || (v.product_type === "PCV" && v.pcv_kind !== "Taxi" && (v.seating ?? 0) > 7));
+  const imt23Shown = v.policy_type !== "SATP" && (v.product_type === "GCV" || v.product_type === "Misc D" || (v.product_type === "PCV" && (v.pcv_kind === "3W" || (v.pcv_kind !== "Taxi" && (v.seating ?? 0) > 7))));
   const amt = (n: string, k: keyof InsurerQuote["breakdown"]) => { const x = qOf(n)?.breakdown[k] as number | undefined; return x ? <span className="font-mono text-[11px] text-[#0F172A]">₹{inr(x)}</span> : null; };
   const pcvFixed = v.product_type === "PCV" && !!v.product_code && v.product_code !== "PCV - Others";
   const st = meta.data?.settings;

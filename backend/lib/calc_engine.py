@@ -279,7 +279,7 @@ def imt23_block(v: VehicleDetails) -> Optional[str]:
         return f"not offered for {v.product_type}"
     if v.product_type == "PCV" and v.pcv_kind == "Taxi":
         return "not offered for PCV Taxi"
-    if v.product_type == "PCV" and (v.seating or 0) <= 7:
+    if v.product_type == "PCV" and v.pcv_kind != "3W" and (v.seating or 0) <= 7:  # 3W Auto is a commercial 3-wheeler — IMT 23 offered (insurer master may still mark it not available)
         return "PCV up to 7 seats (6+1)"
     return None
 
