@@ -248,7 +248,7 @@ def renewal_gap(v: VehicleDetails, today: Optional[date] = None) -> Optional[dic
 
 def ncb_check(v: VehicleDetails, s: CalcSettings, age: float, today: Optional[date] = None) -> tuple:
     """(eligible NCB %, note, needs_review). Claim in the previous year → 0% (overrides everything); renewal more than 90 days after
-    expiry → 0% (lapsed); expired but renewed within 90 days → previous NCB retained; renewed before expiry → next slab."""
+    expiry → 0% (lapsed); otherwise (on time, or within 90 days of expiry) → next slab."""
     slabs = sorted(s.ncb_slabs)
     if v.policy_type == "SATP":
         return 0, "NCB applies to OD only", False
@@ -263,10 +263,11 @@ def ncb_check(v: VehicleDetails, s: CalcSettings, age: float, today: Optional[da
     gap = renewal_gap(v, today)
     if gap and not gap["within_90"]:
         return 0, NCB_LAPSED, False
-    if gap and gap["expired"]:
-        return v.previous_ncb, NCB_RETAINED, False
     nxt = [x for x in slabs if x > v.previous_ncb]
-    return (nxt[0] if nxt else slabs[-1]), f"Previous {v.previous_ncb:g}% → next slab", False
+    nxt_pct = nxt[0] if nxt else slabs[-1]
+    if gap and gap["expired"]:  # renewed within 90 days of expiry → same progression as an on-time renewal
+        return nxt_pct, NCB_RETAINED, False
+    return nxt_pct, f"Previous {v.previous_ncb:g}% → next slab", False
 
 
 def applicable_ncb(v: VehicleDetails, s: CalcSettings, age: float) -> float:

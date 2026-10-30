@@ -287,7 +287,8 @@ export default function Calculator() {
   const canFixRto = me.role !== "agent";
   const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
   const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
-  const gap = quotes.find((q) => q.applied?.renewal_gap)?.applied.renewal_gap as { days: number; expired: boolean; within_90: boolean } | undefined;
+  const gap = quotes.find((q) => q.applied?.renewal_gap)?.applied.renewal_gap as { days: number; expired: boolean; within_90: boolean; previous_expiry: string } | undefined;
+  const lapseBy = gap ? new Date(new Date(`${gap.previous_expiry}T00:00:00`).getTime() + 90 * 864e5).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
   // fields the premium engine needs — highlighted once insurers are being compared
   const hasOD = v.policy_type !== "SATP";
   const chk = cols.length > 0;
@@ -436,6 +437,11 @@ export default function Calculator() {
             {hasOD && <Field label="Proposed Policy Start"><Input data-testid="calc-policy-start" type="date" className="h-9" value={v.policy_start ?? ""} onChange={(e) => set("policy_start", e.target.value || null)} title="Blank = today" /></Field>}
             {hasOD && <Field label="Name Transfer (12 months)"><YesNo testId="calc-name-transfer" value={!!v.name_transfer} onChange={(x) => set("name_transfer", x)} /></Field>}
           </div>
+          {hasOD && gap && gap.days > 75 && gap.within_90 && !v.claim_last_year && (
+            <div data-testid="calc-ncb-lapse-banner" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#F59E0B] bg-[#FFFBEB] px-3 py-2 text-[12px] text-[#92400E]">
+              <span className="font-bold">NCB about to lapse:</span>
+              <span>previous policy expired {gap.days} day(s) before the proposed start. The policy must start by <b>{lapseBy}</b> (day 90) or the NCB resets to 0%. {90 - gap.days === 0 ? "Today's start date is the last eligible day." : `${90 - gap.days} day(s) of grace left.`}</span>
+            </div>)}
           {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → eligible <b className="text-[#1D4ED8]">{q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</b>{ncbNote ? ` · ${ncbNote}` : ""}
             {gap?.expired && <span data-testid="calc-ncb-gap" className="ml-1 font-semibold text-[#B45309]">· Renewal {gap.days} day(s) after expiry ({gap.within_90 ? "within" : "beyond"} 90 days) — vehicle NOT insured during the gap; insurer may require inspection.</span>}</p>}
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-end gap-x-3 gap-y-2.5 border-t border-[#F1F5F9] pt-2.5">
