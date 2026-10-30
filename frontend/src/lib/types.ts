@@ -1956,6 +1956,8 @@ export interface CalcSettings {
   imt23_percent: number;
   imt23_basis: "base_od_after_discount" | "gross_od";
   imt23_basis_by_insurer: Record<string, "base_od_after_discount" | "gross_od">;
+  pcv_large_zone_a_rtos: string[];
+  pcv_large_zone_b_rtos: string[];
   tppd_restricted_discount: Record<string, number>;
   tppd_default_limit: string;
   zone_a_rtos: string[];

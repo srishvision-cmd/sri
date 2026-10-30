@@ -278,7 +278,10 @@ export default function Calculator() {
   const imt23Shown = v.policy_type !== "SATP" && (v.product_type === "GCV" || v.product_type === "Misc D" || (v.product_type === "PCV" && v.pcv_kind !== "Taxi" && (v.seating ?? 0) > 7));
   const amt = (n: string, k: keyof InsurerQuote["breakdown"]) => { const x = qOf(n)?.breakdown[k] as number | undefined; return x ? <span className="font-mono text-[11px] text-[#0F172A]">₹{inr(x)}</span> : null; };
   const pcvFixed = v.product_type === "PCV" && !!v.product_code && v.product_code !== "PCV - Others";
-  const zoneShown = v.zone ?? (v.rto_code && meta.data?.settings?.zone_a_rtos?.includes(v.rto_code) ? "A" : v.rto_code ? "B" : "—");
+  const st = meta.data?.settings;
+  const largePcv = v.product_type === "PCV" && (v.seating ?? 0) - 1 > 6;  // same rule as the engine's zone_of()
+  const inList = (l?: string[]) => !!v.rto_code && (l ?? []).some((z) => v.rto_code!.startsWith(z));
+  const zoneShown = v.zone ?? (!v.rto_code ? "—" : largePcv ? (inList(st?.pcv_large_zone_a_rtos) ? "A" : inList(st?.pcv_large_zone_b_rtos) ? "B" : "C") : inList(st?.zone_a_rtos) ? "A" : "B");
   const canFixRto = me.role !== "agent";
   const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
   const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
@@ -629,6 +632,15 @@ export default function Calculator() {
                       return <td key={n} data-testid={`calc-final-${slug(n)}`} className={cn(td, "py-2 text-[18px] font-bold text-[#0F172A]", q?.lowest_premium && "bg-[#BBF7D0]", showComm && q?.highest_commission && "ring-2 ring-inset ring-[#8B5CF6]")}>{cell(n, "final_premium")}</td>;
                     })}
                   </tr>
+                  {v.product_type === "PCV" && (
+                    <tr className="border-b border-[#F1F5F9] text-[11.5px]" data-testid="calc-rating-basis-row">
+                      <td className="px-2 py-1 text-[#1E3A8A]">PCV rating basis</td>
+                      {cols.map((n) => { const rb = qOf(n)?.applied?.rating_basis as Record<string, unknown> | undefined; return (
+                        <td key={n} className="border-l border-[#E2E8F0] px-2 py-1 text-center text-[#334155]" data-testid={`calc-rating-basis-${slug(n)}`}>
+                          {rb ? <>Zone <b>{String(rb.zone)}</b> · {String(rb.age_slab ?? "—")} · {String(rb.passengers)} pax ({String(rb.passenger_slab ?? "—")}) · OD <b>{rb.od_rate != null ? `${Number(rb.od_rate).toFixed(3)}%` : "—"}</b> · loading ₹{inr(Number(rb.loading ?? 0))}</> : "—"}
+                        </td>); })}
+                    </tr>
+                  )}
                   <tr className="border-b border-[#F1F5F9] text-[12px]" data-testid="calc-portal-check-row">
                     <td className="px-2 py-1 text-[#1E3A8A]">Portal Final Premium (₹) — match check</td>
                     {cols.map((n) => {

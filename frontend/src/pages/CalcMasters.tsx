@@ -44,7 +44,7 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
   od_rates: { title: "OD Tariff Rates", fields: [prod, { key: "zone", label: "Zone", type: "select", options: ["A", "B", "C"] }, { key: "segment", label: "Segment", type: "text" },
     { key: "min_cc", label: "CC >", type: "number" }, { key: "max_cc", label: "CC ≤", type: "number" }, { key: "min_age", label: "Age ≥", type: "number" }, { key: "max_age", label: "Age <", type: "number" },
     { key: "rate_percent", label: "Rate % of IDV", type: "number" }, { key: "term_years", label: "OD term (years)", type: "select", options: ["1", "3", "5"] },
-    { ...insF, label: "Insurer (long-term; blank = all)" }] },
+    { ...insF, label: "Insurer (long-term; blank = all)" }, { key: "min_passengers", label: "PCV passengers >", type: "number" }, { key: "max_passengers", label: "PCV passengers ≤", type: "number" }] },
   pcv_capacity_loadings: { title: "PCV Carrying Capacity Loading", fields: [{ ...insF, label: "Insurer (blank = all)" }, { key: "segments", label: "PCV kinds (comma; blank = all)", type: "list" },
     { key: "min_passengers", label: "Passengers above", type: "number" }, { key: "max_passengers", label: "Passengers up to", type: "number" },
     { key: "amount", label: "Loading ₹", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
@@ -337,7 +337,9 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
           })}
         </div>
       </div>
-      <label className="block">Zone A RTO prefixes (comma)<Input data-testid="settings-zone-a" value={s.zone_a_rtos.join(", ")} onChange={(e) => setS((p) => ({ ...p, zone_a_rtos: e.target.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) }))} /></label>
+      <label className="block">PCV above 6 passengers — Zone A RTO prefixes (Chennai, Delhi, Kolkata, Mumbai)<Input data-testid="settings-pcv-zone-a" value={(s.pcv_large_zone_a_rtos ?? []).join(", ")} onChange={(e) => setS((p) => ({ ...p, pcv_large_zone_a_rtos: e.target.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) }))} /></label>
+      <label className="block">PCV above 6 passengers — Zone B RTO prefixes (other State Capitals; everything else = Zone C)<Input data-testid="settings-pcv-zone-b" value={(s.pcv_large_zone_b_rtos ?? []).join(", ")} onChange={(e) => setS((p) => ({ ...p, pcv_large_zone_b_rtos: e.target.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) }))} /></label>
+      <label className="block">Zone A RTO prefixes (comma) — Private Car, Two Wheeler, PCV up to 6 passengers and others<Input data-testid="settings-zone-a" value={s.zone_a_rtos.join(", ")} onChange={(e) => setS((p) => ({ ...p, zone_a_rtos: e.target.value.split(",").map((x) => x.trim().toUpperCase()).filter(Boolean) }))} /></label>
       <label className="block">PDF footer text<Input data-testid="settings-pdf-footer" value={s.pdf_footer} onChange={(e) => setS((p) => ({ ...p, pdf_footer: e.target.value }))} /></label>
       <label className="flex items-center gap-2"><Checkbox data-testid="settings-tax-verified" checked={s.tax_verified} onCheckedChange={(c) => setS((p) => ({ ...p, tax_verified: !!c }))} /> I have verified the current applicable tax treatment</label>
       <Button data-testid="settings-save" onClick={() => save.mutate()} disabled={save.isPending}>Save rules (new version)</Button>
@@ -371,7 +373,7 @@ function BulkRates({ unmapped }: { unmapped: string[] }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="mr-auto min-w-0">
           <p className="text-sm font-semibold text-blue-900">Bulk Rate Upload</p>
-          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed), Add-on Bundles (included covers) and Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV). The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
+          <p className="text-xs text-slate-500">PA to Owner (company-wise ₹), Unnamed PA (global rule), OD Discount (Commission Grid conditions) , Add-on Rates (company + product wise, new add-on names allowed), Add-on Bundles (included covers), Make & Model (make, model, CC, fuel; GVW for GCV, seating for PCV), PCV OD Rates (zone × age × passenger slab) and PCV Capacity Loading. The whole workbook is checked and previewed first — nothing is saved until you confirm, and never if any row is rejected.</p>
         </div>
         <a href="/api/calculator/masters-bulk/template" data-testid="bulk-rates-template"><Button size="sm" variant="outline"><FileDown className="size-4" /> Download template</Button></a>
         <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-blue-700 px-3 py-1.5 text-sm font-medium text-white transition-colors duration-150 hover:bg-blue-800" data-testid="bulk-rates-upload">
@@ -466,6 +468,7 @@ export default function CalcMasters() {
         <TabsList className="!h-auto mb-3 flex w-full flex-wrap justify-start gap-1 p-1">
           <TabsTrigger value="insurers" className="flex-none" data-testid="masters-tab-insurers">Insurance Companies</TabsTrigger>
           {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsTrigger key={k} value={k} className="flex-none" data-testid={`masters-tab-${k}`}>{FIELDS[k].title}</TabsTrigger>)}
+          <TabsTrigger value="pcv-matrix" className="flex-none" data-testid="masters-tab-pcv-matrix">PCV Rate Matrix</TabsTrigger>
           <TabsTrigger value="settings" className="flex-none" data-testid="masters-tab-settings">GST / PA / TPPD Rules</TabsTrigger>
           <TabsTrigger value="coverage" className="flex-none" data-testid="masters-tab-coverage">Rate Coverage</TabsTrigger>
           <TabsTrigger value="audit" className="flex-none" data-testid="masters-tab-audit">Audit Log</TabsTrigger>
@@ -479,6 +482,7 @@ export default function CalcMasters() {
         </TabsContent>
         {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}><MasterTable kind={k} insurers={names} /></TabsContent>)}
         <TabsContent value="coverage"><RateCoverage /></TabsContent>
+        <TabsContent value="pcv-matrix"><PcvMatrix /></TabsContent>
         <TabsContent value="settings">{meta.data && <SettingsForm key={meta.data.settings.version} meta={meta.data} />}</TabsContent>
         <TabsContent value="audit">
           <div className="max-h-[560px] overflow-auto rounded-lg border border-blue-100 bg-white">
@@ -490,6 +494,53 @@ export default function CalcMasters() {
           </div>
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+const AGE_SLABS: [number, number, string][] = [[0, 5, "Less than 5 years"], [5, 7.001, "5–7 years"], [7.001, 99, "Above 7 years"]];
+const PAX_SLABS: [number, number, string][] = [[0, 18, "Up to 18"], [18, 36, "Above 18–36"], [36, 60, "Above 36–60"], [60, 9999, "Above 60"]];
+const near = (a: unknown, b: number) => Math.abs(Number(a ?? 0) - b) < 0.01;
+
+function PcvMatrix() {
+  const [kind, setKind] = useState("School Bus");
+  const od = useQuery({ queryKey: ["calc-master", "od_rates"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/od_rates") });
+  const ld = useQuery({ queryKey: ["calc-master", "pcv_capacity_loadings"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/pcv_capacity_loadings") });
+  const today = new Date().toISOString().slice(0, 10);
+  const live = (r: MasterRow) => r.active && r.effective_from <= today && (!r.effective_to || r.effective_to >= today);
+  const rows = (od.data ?? []).filter((r) => live(r) && r.data.product_type === "PCV" && r.data.segment === kind && !r.data.insurer && Number(r.data.max_passengers ?? 9999) < 9999 + 1 && r.data.min_passengers != null);
+  const cell = (z: string, a: [number, number, string], p: [number, number, string]) =>
+    rows.find((r) => r.data.zone === z && near(r.data.min_age, a[0]) && near(r.data.max_age, a[1]) && near(r.data.min_passengers, p[0]) && near(r.data.max_passengers, p[1]));
+  const loads = (ld.data ?? []).filter((r) => live(r));
+  return (
+    <div className="space-y-3" data-testid="pcv-matrix">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-100 bg-white p-3 text-sm">
+        <span className="font-semibold text-blue-900">PCV above 6 passengers · all insurers</span>
+        <SimpleSelect testId="pcv-matrix-kind" placeholder="PCV kind" className="w-40" value={kind} onChange={(x) => setKind(x || "School Bus")} options={["School Bus", "Bus"].map((k) => ({ value: k, label: k }))} />
+        <span className="text-xs text-slate-500">Rates in force today · edit a cell in OD Tariff Rates (new version + effective date) or export → edit → upload in Bulk Rate Upload</span>
+        <Button size="sm" variant="outline" className="ml-auto" data-testid="pcv-matrix-export" onClick={() => apiGetDownload("/calculator/pcv-matrix/export", "PCV_Rate_Matrix.xlsx").then(() => toast.success("PCV rate matrix downloaded — edit and upload it in Bulk Rate Upload")).catch(onError)}><FileDown className="size-4" /> Export matrix (Excel)</Button>
+      </div>
+      <div className="grid gap-3 xl:grid-cols-3">
+        {["A", "B", "C"].map((z) => (
+          <div key={z} className="overflow-x-auto rounded-lg border border-blue-100 bg-white" data-testid={`pcv-matrix-zone-${z}`}>
+            <p className="bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-900">Zone {z} — OD rate % of IDV</p>
+            <Table><TableHeader><TableRow><TableHead className="text-xs">Vehicle age</TableHead>{PAX_SLABS.map((p) => <TableHead key={p[2]} className="text-center text-[11px]">{p[2]}</TableHead>)}</TableRow></TableHeader>
+              <TableBody>{AGE_SLABS.map((a) => (
+                <TableRow key={a[2]}><TableCell className="text-xs font-medium">{a[2]}</TableCell>
+                  {PAX_SLABS.map((p) => { const r = cell(z, a, p); return <TableCell key={p[2]} className={cn("text-center text-xs tabular-nums", !r && "bg-red-50 text-red-700")} data-testid={`pcv-rate-${z}-${a[2].replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${p[2].replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`} title={r ? `v${r.version} · from ${r.effective_from}` : "No rate"}>{r ? `${Number(r.data.rate_percent).toFixed(3)}%` : "missing"}</TableCell>; })}
+                </TableRow>))}</TableBody></Table>
+          </div>
+        ))}
+      </div>
+      <div className="max-w-xl overflow-hidden rounded-lg border border-blue-100 bg-white" data-testid="pcv-matrix-loading">
+        <p className="bg-blue-50 px-3 py-1.5 text-sm font-semibold text-blue-900">Carrying Capacity Loading (all zones)</p>
+        <Table><TableHeader><TableRow><TableHead className="text-xs">Passengers (excl. driver)</TableHead><TableHead className="text-xs">Insurer</TableHead><TableHead className="text-xs">PCV kinds</TableHead><TableHead className="text-right text-xs">Loading</TableHead><TableHead className="text-xs">From</TableHead></TableRow></TableHeader>
+          <TableBody>{loads.sort((a, b) => Number(a.data.min_passengers) - Number(b.data.min_passengers)).map((r) => (
+            <TableRow key={r.id} data-testid={`pcv-loading-${r.data.min_passengers}-${r.data.max_passengers}`}><TableCell className="text-xs">{PAX_SLABS.find((p) => near(r.data.min_passengers, p[0]) && near(r.data.max_passengers, p[1]))?.[2] ?? `${r.data.min_passengers}–${r.data.max_passengers}`}</TableCell>
+              <TableCell className="text-xs">{String(r.data.insurer || "All")}</TableCell><TableCell className="text-xs">{((r.data.segments as string[]) ?? []).join(", ") || "All"}</TableCell>
+              <TableCell className="text-right text-xs tabular-nums">₹{Number(r.data.amount).toLocaleString("en-IN")}</TableCell><TableCell className="text-xs">{r.effective_from}</TableCell></TableRow>))}</TableBody></Table>
+      </div>
+      <p className="text-xs text-slate-500">Zones are picked from the RTO lists in GST / PA / TPPD Rules (PCV above 6 passengers: A / B State Capitals / C; up to 6: A metros / B). Exactly 5 and exactly 7 years fall in the 5–7 years slab. Every change is versioned and listed in the Audit Log.</p>
     </div>
   );
 }

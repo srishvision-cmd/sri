@@ -9,14 +9,14 @@ from fastapi.responses import Response, StreamingResponse
 
 from lib.auth import current_user, require_roles
 from lib.business_type import BUSINESS_TYPES
-from lib.calc_engine import OD_DEFAULTS, TP_DEFAULTS, TP_LONG_TERM_DEFAULTS, compute, rank
+from lib.calc_engine import OD_DEFAULTS, PCV_AGE_SLABS, PCV_PAX_SLABS, TP_DEFAULTS, TP_LONG_TERM_DEFAULTS, compute, rank, slab_label
 from lib.calc_pdf import quotation_pdf
 from lib.commission import commissions_for
 from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -66,28 +66,36 @@ async def _ensure_tariff_seed() -> None:
     await db.calc_masters.insert_many(rows)
 
 
-PCV_MATRIX_SRC = "Supplied PCV OD matrix (Oct 2026)"
+PCV_MATRIX_SRC = "Supplied PCV OD matrix (Oct 2026)"  # v1 marker (same rate in every zone) — superseded by v2
+PCV_MATRIX_V2 = "Supplied PCV 3-zone OD matrix (Oct 2026)"
+PCV_MATRIX_SEGMENTS = ("Bus", "School Bus")
+PCV_ZONE_RATES = {"A": (1.680, 1.722, 1.764), "B": (1.672, 1.714, 1.756), "C": (1.656, 1.697, 1.739)}  # <5 / 5–7 / >7 yrs, all passenger slabs
+
+
+async def _supersede_od(q: dict, frm: str, kind: str = "od_rates") -> None:
+    """New rate version from `frm`: older overlapping rows end the day before (kept for history); rows not yet started are switched off."""
+    y = (date.fromisoformat(frm) - timedelta(days=1)).isoformat()
+    base = {"kind": kind, "active": True, **q, "$or": [{"effective_to": None}, {"effective_to": {"$gte": frm}}]}
+    await db.calc_masters.update_many({**base, "effective_from": {"$gte": frm}}, {"$set": {"active": False, "effective_to": y}})
+    await db.calc_masters.update_many({**base, "effective_from": {"$lt": frm}}, {"$set": {"effective_to": y}})
 
 
 async def _ensure_pcv_matrix_seed() -> None:
-    """Supplied common PCV matrix for 4W PCV > 6 passengers (Bus / School Bus), all zones: <5 yrs 1.680%, 5–7 yrs 1.722%, >7 yrs 1.764%;
-    carrying-capacity loading ≤18 ₹350, 18–36 ₹450, 36–60 ₹550, >60 ₹680. Runs once: older Bus / School Bus OD rows are end-dated
-    (kept for history, never deleted); insurer-specific rows can be added on top in the masters."""
-    if await db.calc_masters.count_documents({"kind": "od_rates", "updated_by_name": PCV_MATRIX_SRC}, limit=1):
+    """Supplied 3-zone PCV OD matrix for PCV above 6 passengers (Bus / School Bus) × age slab × 4 passenger slabs, and the
+    carrying-capacity loading (≤18 ₹350, 18–36 ₹450, 36–60 ₹550, >60 ₹680). Runs once; older all-insurer rows are end-dated, never deleted."""
+    if await db.calc_masters.count_documents({"kind": "od_rates", "updated_by_name": PCV_MATRIX_V2}, limit=1):
+        for f in ("data.min_age", "data.max_age"):  # 7-year boundary tightened to the anniversary day (7.003 → 7.001)
+            await db.calc_masters.update_many({"kind": "od_rates", "data.product_type": "PCV", f: 7.003}, {"$set": {f: 7.001}})
         return
     t = today_iso()
-    y = (date.fromisoformat(t) - timedelta(days=1)).isoformat()
-    await db.calc_masters.update_many({"kind": "od_rates", "active": True, "data.product_type": "PCV", "data.segment": {"$in": ["Bus", "School Bus"]},
-                                       "data.insurer": {"$in": [None, ""]}, "$or": [{"effective_to": None}, {"effective_to": {"$gte": t}}]},
-                                      {"$set": {"effective_to": y}})
-    rows = [MasterRow(kind="od_rates", data={"product_type": "PCV", "zone": z, "segment": seg, "min_cc": 0, "max_cc": 999999, "min_age": a0, "max_age": a1,
-                                             "min_gvw": 0, "max_gvw": 9999999, "rate_percent": r, "term_years": 1, "insurer": None},
-                      effective_from=t, updated_by_name=PCV_MATRIX_SRC).model_dump()
-            for seg in ("Bus", "School Bus") for z in ("A", "B", "C") for a0, a1, r in ((0, 5, 1.680), (5, 7, 1.722), (7, 99, 1.764))]
+    await _supersede_od({"data.product_type": "PCV", "data.segment": {"$in": list(PCV_MATRIX_SEGMENTS)}, "data.insurer": {"$in": [None, ""]}}, t)
+    rows = [MasterRow(kind="od_rates", data=OdRateRow(product_type="PCV", zone=z, segment=seg, min_age=a0, max_age=a1, rate_percent=rates[i],
+                                                      min_passengers=p0, max_passengers=p1).model_dump(), effective_from=t, updated_by_name=PCV_MATRIX_V2).model_dump()
+            for seg in PCV_MATRIX_SEGMENTS for z, rates in PCV_ZONE_RATES.items() for i, (a0, a1, _) in enumerate(PCV_AGE_SLABS) for p0, p1, _ in PCV_PAX_SLABS]
     if not await db.calc_masters.count_documents({"kind": "pcv_capacity_loadings"}, limit=1):
-        rows += [MasterRow(kind="pcv_capacity_loadings", data={"insurer": None, "segments": ["Bus", "School Bus"], "min_passengers": lo, "max_passengers": hi,
-                                                                "amount": amt, "note": PCV_MATRIX_SRC}, effective_from=t, updated_by_name=PCV_MATRIX_SRC).model_dump()
-                 for lo, hi, amt in ((0, 18, 350), (18, 36, 450), (36, 60, 550), (60, 9999, 680))]
+        rows += [MasterRow(kind="pcv_capacity_loadings", data={"insurer": None, "segments": list(PCV_MATRIX_SEGMENTS), "min_passengers": lo, "max_passengers": hi,
+                                                                "amount": amt, "note": PCV_MATRIX_V2}, effective_from=t, updated_by_name=PCV_MATRIX_V2).model_dump()
+                 for (lo, hi, _), amt in zip(PCV_PAX_SLABS, (350, 450, 550, 680))]
     await db.calc_masters.insert_many(rows)
 
 
@@ -722,7 +730,11 @@ BULK_SHEETS = {
     "Add-on Rates": ["Insurer", "Product Category", "Add-on Name", "Availability", "% of IDV", "Flat Premium (Rs)", "Max Vehicle Age", "Effective From", "Effective To", "Status"],
     "Make & Model": ["Product Category", "Make", "Model", "Variant", "CC / kW", "Fuel Type", "GVW (kg)", "Seating Capacity", "Default IDV (Rs)", "Effective From", "Effective To", "Status"],
     "Add-on Bundles": ["Insurer", "Product Category", "Bundle Name", "Included Covers", "% of IDV", "Flat Premium (Rs)", "Effective From", "Effective To", "Status"],
+    "PCV OD Rates": ["PCV Kinds", "Zone", "Age Slab", "Passenger Slab", "OD Rate %", "Insurer", "Effective From", "Effective To", "Status"],
+    "PCV Capacity Loading": ["Insurer", "PCV Kinds", "Passenger Slab", "Loading (Rs)", "Effective From", "Effective To", "Status"],
 }
+PCVOD_REQUIRED = ["Zone", "Age Slab", "Passenger Slab", "OD Rate %", "Effective From"]
+PCVLOAD_REQUIRED = ["Passenger Slab", "Loading (Rs)", "Effective From"]
 BUNDLE_REQUIRED = ["Insurer", "Product Category", "Bundle Name", "Included Covers", "Effective From"]
 MM_REQUIRED = ["Product Category", "Make", "Model", "Fuel Type", "Effective From"]
 ADDON_REQUIRED = ["Insurer", "Product Category", "Add-on Name", "Effective From"]
@@ -744,7 +756,7 @@ INSTRUCTIONS = [
 
 
 REQUIRED_COLS = {"PA to Owner": ["Insurer", "Product Category", "PA to Owner Premium (Rs)", "Effective From"],
-                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED}
+                 "Unnamed PA": ["Premium per Rs 1 Lakh SI per Seat"], "OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED, "PCV OD Rates": PCVOD_REQUIRED, "PCV Capacity Loading": PCVLOAD_REQUIRED}
 HEADER_ALIAS = {"Premium (Rs)": "PA to Owner Premium (Rs)", "Premium": "PA to Owner Premium (Rs)", "NCB (any / with / without)": "NCB",
                 "Premium per 1 Lakh SI per Seat": "Premium per Rs 1 Lakh SI per Seat", "Premium per Rs 1,00,000 SI per Seat": "Premium per Rs 1 Lakh SI per Seat"}  # earlier template versions
 
@@ -843,6 +855,53 @@ def _category(r: dict, allow_all: bool) -> Optional[str]:
     return hit
 
 
+async def _pcv_matrix_rows() -> tuple:
+    """Current PCV OD matrix + capacity loading as rows of the "PCV OD Rates" / "PCV Capacity Loading" sheets (re-importable)."""
+    mt = await _masters_today()
+    od = []
+    for r in mt.get("od_rates", []):
+        d = r["data"]
+        if d["product_type"] != "PCV" or (d.get("max_passengers") or 9999) >= 9999 and not d.get("min_passengers"):
+            continue
+        pax = next((l for a, b, l in PCV_PAX_SLABS if a == (d.get("min_passengers") or 0) and b == (d.get("max_passengers") or 9999)), None)
+        if pax:
+            od.append([d.get("segment") or "", d["zone"], slab_label(d["min_age"], d["max_age"], PCV_AGE_SLABS), pax, d["rate_percent"], d.get("insurer") or "",
+                       r["effective_from"], r.get("effective_to") or "", "Active"])
+    order = {l: i for i, (*_, l) in enumerate(PCV_AGE_SLABS)}
+    od.sort(key=lambda x: (x[5], x[0], x[1], order.get(x[2], 9), [l for *_, l in PCV_PAX_SLABS].index(x[3])))
+    ld = [[r["data"].get("insurer") or "", ", ".join(r["data"].get("segments") or []),
+           next((l for a, b, l in PCV_PAX_SLABS if a == r["data"]["min_passengers"] and b == r["data"]["max_passengers"]), f"{r['data']['min_passengers']}-{r['data']['max_passengers']}"),
+           r["data"]["amount"], r["effective_from"], r.get("effective_to") or "", "Active"] for r in mt.get("pcv_capacity_loadings", [])]
+    return od, sorted(ld, key=lambda x: (x[0], x[3]))
+
+
+@router.get("/pcv-matrix/export")
+async def pcv_matrix_export(_: User = Depends(admin_only)):
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from lib.excel_safe import neutralise_formulas
+    od, ld = await _pcv_matrix_rows()
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Instructions"
+    ws.append(["Current PCV OD Rate Matrix and Carrying Capacity Loading. Edit the rates / Effective From and upload this file in Bulk Rate Upload — "
+               "older matching rows are end-dated the day before (history kept)."])
+    for sheet, rows in (("PCV OD Rates", od), ("PCV Capacity Loading", ld)):
+        s_ = wb.create_sheet(sheet)
+        s_.append(BULK_SHEETS[sheet])
+        for c in s_[1]:
+            c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1D4ED8")
+        for r in rows:
+            s_.append(r)
+        for i in range(len(BULK_SHEETS[sheet])):
+            s_.column_dimensions[chr(65 + i)].width = 20
+    neutralise_formulas(wb)
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(out.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="PCV_Rate_Matrix_{today_iso()}.xlsx"'})
+
+
 def _mm_fuels() -> List[str]:
     from models.masters import FUEL_BY_TYPE, FUEL_TYPES
     return list(dict.fromkeys([*FUEL_TYPES, *(f for v in FUEL_BY_TYPE.values() for f in v)]))
@@ -876,7 +935,9 @@ async def bulk_template(_: User = Depends(admin_only)):
     ins.append(["Example (do not paste as is)", "Add-on Rates: Go Digit | Private Car | Nil Depreciation | available | 0.35 | | 5 | 2026-11-01 | | Active"])
     eg = {"PA to Owner": [], "OD Discount": [], "Add-on Rates": [], "Make & Model": [], "Add-on Bundles": [],
           "Unnamed PA": [[s.unnamed_pa_per_lakh]]}
-    req_of = {"OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED}
+    eg["PCV OD Rates"], eg["PCV Capacity Loading"] = [], []  # filled copy: PCV Rate Matrix → Export matrix
+    req_of = {"OD Discount": OD_REQUIRED, "Add-on Rates": ADDON_REQUIRED, "Make & Model": MM_REQUIRED, "Add-on Bundles": BUNDLE_REQUIRED,
+              "PCV OD Rates": PCVOD_REQUIRED, "PCV Capacity Loading": PCVLOAD_REQUIRED}
     for sheet, cols in BULK_SHEETS.items():
         ws = wb.create_sheet(sheet)
         ws.append(cols)
@@ -896,7 +957,8 @@ async def bulk_template(_: User = Depends(admin_only)):
         "Insurers (Insurance Company Master)": await _insurer_names(),
         "Product Category": [ALL] + CALC_PRODUCTS,
         "Product Sub Categories (Product Master)": [ALL] + [p for c in CALC_PRODUCTS for p in sub[c]],
-        "NCB": ["any", "with", "without"], "Cover": ["any", "package", "saod", "satp"], "Status": ["Active", "Inactive"],
+        "NCB": ["any", "with", "without"], "Cover": ["any", "package", "saod", "satp"], "Status": ["Active", "Inactive"], "Zones": ["A", "B", "C"], "PCV Age Slabs": [l for *_, l in PCV_AGE_SLABS],
+        "PCV Passenger Slabs": [l for *_, l in PCV_PAX_SLABS], "PCV Kinds": ["Bus", "School Bus", "Taxi", "3W"],
         "RTOs": sorted({c for c in TN_RTO.values()} | {f"{st}{i:02d}" for st, _, n in RTO_STATES for i in range(1, n + 1)}),
         "Makes": sorted({m for ms in MAKES.values() for m in ms}), "Fuel Types": FUEL_TYPES, "Vehicle Ages": AGE_BANDS, "Business Types": BUSINESS_TYPES,
         "Add-on Names": await _addon_names(), "Availability": ["available", "not_available", "unknown"],
@@ -970,6 +1032,17 @@ async def bulk_template(_: User = Depends(admin_only)):
         ws.add_data_validation(pos)
         letter = get_column_letter([c.value for c in ws[1]].index(h) + 1)
         pos.add(f"{letter}2:{letter}1000")
+    for sheet, specs in [("PCV OD Rates", [("PCV Kinds", "PCV Kinds", False), ("Zone", "Zones", True), ("Age Slab", "PCV Age Slabs", True),
+                                           ("Passenger Slab", "PCV Passenger Slabs", True), ("Insurer", "Insurers (Insurance Company Master)", True), ("Status", "Status", True)]),
+                         ("PCV Capacity Loading", [("Insurer", "Insurers (Insurance Company Master)", True), ("PCV Kinds", "PCV Kinds", False),
+                                                   ("Passenger Slab", "PCV Passenger Slabs", True), ("Status", "Status", True)])]:
+        for h, lh, strict in specs:
+            dv(wb[sheet], h, lh, strict)
+        for h in ("Effective From", "Effective To"):
+            d = DataValidation(type="date", operator="greaterThan", formula1="36526", allow_blank=True, showErrorMessage=True, error="Enter a date (YYYY-MM-DD)")
+            wb[sheet].add_data_validation(d)
+            letter = get_column_letter(BULK_SHEETS[sheet].index(h) + 1)
+            d.add(f"{letter}2:{letter}1000")
     for ws, h in [(pa, "Effective From"), (pa, "Effective To"), (od, "Effective From"), (od, "Effective To"), (ad, "Effective From"), (ad, "Effective To"), (mmws, "Effective From"), (mmws, "Effective To"), (bw, "Effective From"), (bw, "Effective To")]:
         d = DataValidation(type="date", operator="greaterThan", formula1="36526", allow_blank=True, showErrorMessage=True, error="Enter a date (YYYY-MM-DD)")
         ws.add_data_validation(d)
@@ -999,6 +1072,7 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
     cur = await _settings()
     rows: List[MasterRow] = []
     unnamed: dict = {}
+    supers: list = []  # (kind, match, effective_from) rows superseded on commit
     accepted: List[BulkRateAccepted] = []
     errors: List[BulkRateError] = []
     for sheet, cols in BULK_SHEETS.items():
@@ -1037,6 +1111,59 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
                     unnamed["rate"] = rate
                     accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"Global · ₹{rate:g} per ₹1 lakh SI per seat",
                                                      note="unchanged" if cur.unnamed_pa_per_lakh == rate else f"changes the global rate from ₹{cur.unnamed_pa_per_lakh:g}"))
+                elif sheet in ("PCV OD Rates", "PCV Capacity Loading"):
+                    req = PCVOD_REQUIRED if sheet == "PCV OD Rates" else PCVLOAD_REQUIRED
+                    for col in req:
+                        if _blank(r.get(col)):
+                            raise _Cell(col, f"{col} is required")
+                    ins = None
+                    if not _blank(r.get("Insurer")) and str(r["Insurer"]).strip().lower() != "all":
+                        ins, _n = _canon_insurer(r.get("Insurer"), names)
+                    kinds = _list(r.get("PCV Kinds")) or ["Bus", "School Bus"]
+                    bad = [k for k in kinds if k not in ("Bus", "School Bus", "Taxi", "3W")]
+                    if bad:
+                        raise _Cell("PCV Kinds", f"Unknown PCV kind: {', '.join(bad)}")
+                    pax = next(((a, b) for a, b, l in PCV_PAX_SLABS if l == str(r["Passenger Slab"]).strip()), None)
+                    if not pax:
+                        raise _Cell("Passenger Slab", "Pick a Passenger Slab from the list: " + ", ".join(l for *_, l in PCV_PAX_SLABS))
+                    frm, to = _dates(r, True)
+                    who = ins or "All insurers"
+                    if sheet == "PCV OD Rates":
+                        zone = str(r["Zone"]).strip().upper()
+                        if zone not in ("A", "B", "C"):
+                            raise _Cell("Zone", "Zone must be A, B or C")
+                        age = next(((a, b) for a, b, l in PCV_AGE_SLABS if l == str(r["Age Slab"]).strip()), None)
+                        if not age:
+                            raise _Cell("Age Slab", "Pick an Age Slab from the list: " + ", ".join(l for *_, l in PCV_AGE_SLABS))
+                        rate = _num(r, "OD Rate %", True)
+                        if not 0 < rate <= 100:
+                            raise _Cell("OD Rate %", "OD Rate % must be above 0 and at most 100")
+                        for k in kinds:
+                            key = (sheet, k, zone, age, pax, ins)
+                            seen = unnamed.setdefault("_pcv_keys", {})
+                            if key in seen:
+                                raise _Cell("Zone", f"Duplicate of row {seen[key]} (same kind, zone, age and passenger slab)")
+                            seen[key] = n
+                            rows.append(MasterRow(kind="od_rates", data=OdRateRow(product_type="PCV", zone=zone, segment=k, min_age=age[0], max_age=age[1], rate_percent=rate,
+                                                  insurer=ins, min_passengers=pax[0], max_passengers=pax[1]).model_dump(),
+                                                  effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                            supers.append(("od_rates", {"data.product_type": "PCV", "data.zone": zone, "data.segment": k, "data.min_age": age[0], "data.max_age": age[1],
+                                                        "data.min_passengers": pax[0], "data.max_passengers": pax[1], "data.insurer": ins}, frm))
+                        accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"{who} · {', '.join(kinds)} · Zone {zone} · {r['Age Slab']} · {r['Passenger Slab']} · {rate:g}% · from {frm}"))
+                    else:
+                        amt = _num(r, "Loading (Rs)", True)
+                        if amt < 0:
+                            raise _Cell("Loading (Rs)", "Loading cannot be negative")
+                        key = (sheet, tuple(sorted(kinds)), pax, ins)
+                        seen = unnamed.setdefault("_pcv_keys", {})
+                        if key in seen:
+                            raise _Cell("Passenger Slab", f"Duplicate of row {seen[key]} (same insurer, kinds and passenger slab)")
+                        seen[key] = n
+                        rows.append(MasterRow(kind="pcv_capacity_loadings", data={"insurer": ins, "segments": kinds, "min_passengers": pax[0], "max_passengers": pax[1],
+                                                                                   "amount": amt, "note": "Bulk upload"},
+                                              effective_from=frm, effective_to=to, active=_status(r), updated_by_name=user.full_name))
+                        supers.append(("pcv_capacity_loadings", {"data.min_passengers": pax[0], "data.max_passengers": pax[1], "data.insurer": ins}, frm))
+                        accepted.append(BulkRateAccepted(sheet=sheet, row=n, summary=f"{who} · {', '.join(kinds)} · {r['Passenger Slab']} · ₹{amt:g} · from {frm}"))
                 elif sheet == "Add-on Bundles":
                     for col in BUNDLE_REQUIRED:
                         if _blank(r.get(col)):
@@ -1191,6 +1318,8 @@ async def bulk_upload(file: UploadFile = File(...), commit: bool = False, user: 
     res = BulkRateResult(accepted=accepted, errors=errors)
     if errors or not commit:
         return res
+    for kind, q, frm in supers:  # a new PCV rate / loading version ends the older matching row the day before
+        await _supersede_od({**q, "data.insurer": {"$in": [None, ""]} if q.get("data.insurer") is None else q["data.insurer"]}, frm, kind)
     if rows:
         await db.calc_masters.insert_many([r.model_dump() for r in rows])
     changed = {"rate": unnamed["rate"]} if "rate" in unnamed and unnamed["rate"] != cur.unnamed_pa_per_lakh else {}

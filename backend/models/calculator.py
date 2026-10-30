@@ -50,6 +50,8 @@ class OdRateRow(BaseModel):
     rate_percent: float = Field(ge=0, le=100)
     term_years: int = Field(default=1, ge=1, le=5)  # OD term; 3/5 = an approved long-term OD tariff (never derived from the 1-year rate)
     insurer: Optional[str] = None  # long-term rows: the insurer that approved it (blank = any insurer)
+    min_passengers: int = Field(default=0, ge=0)  # PCV passenger slab (excl. driver): min < passengers ≤ max; 0 / 9999 = any
+    max_passengers: int = Field(default=9999, ge=1)
 
 
 class TpRateRow(BaseModel):
@@ -232,6 +234,12 @@ class CalcSettings(BaseModel):
     zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",
                               "MH01", "MH02", "MH03", "MH04", "MH05", "MH12", "MH14", "DL", "KA01", "KA02", "KA03", "KA04", "KA05", "KA41", "KA50", "KA51", "KA53",
                               "TS07", "TS08", "TS09", "TS10", "TS11", "TS12", "TS13", "WB01", "WB02", "WB03", "WB04", "WB05", "WB06", "WB07", "WB08", "GJ01", "GJ27"]
+    # PCV carrying more than 6 passengers has its own geography: A = Chennai, Delhi, Kolkata, Mumbai; B = other State Capitals; C = rest of India
+    pcv_large_zone_a_rtos: List[str] = ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN12", "TN13", "TN14", "TN18", "TN22", "TN85",
+                                        "DL", "WB01", "WB02", "WB03", "WB04", "WB05", "WB06", "WB07", "WB08", "MH01", "MH02", "MH03", "MH47"]
+    pcv_large_zone_b_rtos: List[str] = ["KA01", "KA02", "KA03", "KA04", "KA05", "KA41", "KA50", "KA51", "KA53", "TS07", "TS08", "TS09", "TS10", "TS11", "TS12", "TS13",
+                                        "AP39", "AP16", "GJ18", "RJ14", "UP32", "MP04", "BR01", "OD02", "KL01", "CH01", "JH01", "CG04", "UK07", "HP03", "AS01",
+                                        "GA01", "PY01", "JK01", "JK02", "AR01", "MN01", "ML05", "MZ01", "NL01", "SK01", "TR01"]
     pdf_footer: str = "Premium is indicative, subject to insurer underwriting and final policy terms."
     tax_verified: bool = False  # admin confirms current tax treatment before production use
 

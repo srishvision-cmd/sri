@@ -101,7 +101,17 @@ def vehicle_age(v: VehicleDetails, today: date) -> float:
     if v.registration_date:
         try:
             rd = date.fromisoformat(v.registration_date[:10])
-            return max((today - rd).days / 365.25, 0)
+            if today <= rd:
+                return 0
+            # calendar age: the registration anniversary counts as a full year (exactly 5 yrs → 5.0, not 4.999)
+            y = today.year - rd.year - ((today.month, today.day) < (rd.month, rd.day))
+            def _ann(n: int) -> date:
+                try:
+                    return rd.replace(year=rd.year + n)
+                except ValueError:  # 29 Feb
+                    return rd.replace(year=rd.year + n, day=28)
+            last, nxt = _ann(y), _ann(y + 1)
+            return y + (today - last).days / max((nxt - last).days, 1)
         except ValueError:
             pass
     return max(today.year - v.manufacture_year, 0) if v.manufacture_year else 0
@@ -121,11 +131,32 @@ def rto_of(v: VehicleDetails) -> str:
     return raw[:4] if len(raw) >= 4 and raw[2:4].isdigit() else raw[:2]
 
 
+def pcv_large(v: VehicleDetails) -> bool:
+    return v.product_type == "PCV" and passengers_of(v) > 6
+
+
 def zone_of(v: VehicleDetails, s: CalcSettings) -> str:
+    """RTO-wise geographical zone from the zone lists in the rules master (no city names here).
+    PCV > 6 passengers: A / B (State Capitals) / C; everything else: A (metros) / B."""
     if v.zone:
         return v.zone
     r = rto_of(v)
+    if pcv_large(v):
+        return "A" if any(r.startswith(z) for z in s.pcv_large_zone_a_rtos) else "B" if any(r.startswith(z) for z in s.pcv_large_zone_b_rtos) else "C"
     return "A" if any(r.startswith(z) for z in s.zone_a_rtos) else "B"
+
+
+def _pax_ok(d: dict, v: VehicleDetails) -> bool:
+    lo, hi = d.get("min_passengers") or 0, d.get("max_passengers") or 9999
+    return (lo == 0 and hi >= 9999) or lo < passengers_of(v) <= hi
+
+
+PCV_AGE_SLABS = [(0, 5, "Less than 5 years"), (5, 7.001, "5–7 years"), (7.001, 99, "Above 7 years")]  # exactly 7 yrs (the anniversary day) stays in 5–7
+PCV_PAX_SLABS = [(0, 18, "Up to 18"), (18, 36, "Above 18–36"), (36, 60, "Above 36–60"), (60, 9999, "Above 60")]
+
+
+def slab_label(lo: float, hi: float, slabs: list) -> str:
+    return next((l for a, b, l in slabs if abs(a - lo) < 0.01 and abs(b - hi) < 0.01), f"{lo:g}–{hi:g}")
 
 
 def segment_of(v: VehicleDetails) -> Optional[str]:
@@ -156,10 +187,10 @@ def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float, year
             and (years == 1 or not r["data"].get("insurer") or (insurer and same_family(r["data"]["insurer"], insurer)))]
     cand.sort(key=lambda r: not r["data"].get("insurer"))  # insurer-specific long-term row beats an all-insurer one
     cc = _od_cc(v)
-    for z in ([zone, "B"] if zone == "C" else [zone]):
+    for z in ([zone, "B"] if zone == "C" and not pcv_large(v) else [zone]):  # large PCV has its own Zone C rates — never borrowed from B
         for r in cand:
             d = r["data"]
-            if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(cc, d["min_cc"], d["max_cc"]) \
+            if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(cc, d["min_cc"], d["max_cc"]) and _pax_ok(d, v) \
                     and d["min_age"] <= age < d["max_age"] and _within(v.gvw, d.get("min_gvw", 0), d.get("max_gvw", 9999999)):
                 return r
     return None
@@ -342,6 +373,13 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 basic += load
                 b.capacity_loading = _f(load)
                 applied["capacity_loading"] = {"id": cl[0]["id"], "passengers": pax, "amount": _f(load), "version": cl[0].get("version")}
+        if v.product_type == "PCV":  # shown in the breakdown: which zone / age / passenger slab / rate / loading was picked
+            od = row["data"] if row and applied.get("od_rate") else {}
+            applied["rating_basis"] = {
+                "zone": zone, "zone_rule": "PCV above 6 passengers (A / B State Capitals / C)" if pcv_large(v) else "PCV up to 6 passengers (A metros / B)",
+                "vehicle_age": round(age, 2), "age_slab": slab_label(od["min_age"], od["max_age"], PCV_AGE_SLABS) if od else None,
+                "passengers": passengers_of(v), "passenger_slab": next((l for a, b_, l in PCV_PAX_SLABS if a < passengers_of(v) <= b_), None),
+                "od_rate": od.get("rate_percent"), "loading": b.capacity_loading}
         disc_pct = inp.od_discount_percent
         ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age)
         applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
