@@ -47,6 +47,7 @@ async def _ensure_seed() -> None:
     await _ensure_pcv_matrix_seed()
     await _ensure_gcv_matrix_seed()
     await _ensure_rto_zone_defaults()
+    await _ensure_misc_matrix_seed()
     await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
@@ -130,6 +131,21 @@ async def _ensure_gcv_matrix_seed() -> None:
         rows += [MasterRow(kind="rto_zones", data=RtoZoneRow(products=["GCV", "GCV 3W"], state=state, rto_code=code, rto_name=place, city=place, zone=zone(code)).model_dump(),
                            effective_from=t, updated_by_name=GCV_MATRIX_SRC).model_dump() for state, code, place in _all_rto_codes()]
     await db.calc_masters.insert_many(rows)
+
+
+MISC_MATRIX_SRC = "Supplied MISC-D 3-zone OD matrix (Oct 2026)"
+MISC_ZONE_RATES = {"A": (1.208, 1.238, 1.268), "B": (1.202, 1.232, 1.262), "C": (1.190, 1.220, 1.250)}  # <5 / 5–7 / >7 yrs
+
+
+async def _ensure_misc_matrix_seed() -> None:
+    """One-time: MISC-D (incl. Tractor) 3-zone OD matrix for all insurers. Older all-insurer MISC-D rows are end-dated, never deleted."""
+    if await db.calc_masters.count_documents({"kind": "od_rates", "updated_by_name": MISC_MATRIX_SRC}, limit=1):
+        return
+    t = today_iso()
+    await _supersede_od({"data.product_type": "Misc D", "data.insurer": {"$in": [None, ""]}}, t)
+    await db.calc_masters.insert_many([MasterRow(kind="od_rates", data=OdRateRow(product_type="Misc D", zone=z, min_age=a0, max_age=a1, rate_percent=rates[i]).model_dump(),
+                                                 effective_from=t, updated_by_name=MISC_MATRIX_SRC).model_dump()
+                                       for z, rates in MISC_ZONE_RATES.items() for i, (a0, a1, _) in enumerate(PCV_AGE_SLABS)])
 
 
 RTO_DEFAULTS_SRC = "Product-wise RTO zones (Oct 2026)"

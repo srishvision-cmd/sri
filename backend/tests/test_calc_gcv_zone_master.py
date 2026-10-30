@@ -50,3 +50,17 @@ def test_zone_c_rejected_for_private_car_and_two_wheeler():
 def test_small_pcv_keeps_metro_rule():
     v = SimpleNamespace(product_type="PCV", product_code="PCV - Taxi", rto_code="TN73", reg_no=None, seating=5)
     assert master_zone(v, [{"id": "x", "data": {"products": ["PCV"], "rto_code": "TN73", "zone": "C"}}])[2] is False
+
+
+def test_misc_d_matrix_zone_c_own_rates():
+    from lib.calc_engine import od_rate_row
+    from routers.calculator import MISC_ZONE_RATES
+    assert MISC_ZONE_RATES == {"A": (1.208, 1.238, 1.268), "B": (1.202, 1.232, 1.262), "C": (1.190, 1.220, 1.250)}
+    rows = [{"data": {"product_type": "Misc D", "zone": z, "segment": None, "min_cc": 0, "max_cc": 999999, "min_age": a0, "max_age": a1, "rate_percent": r}}
+            for z, rs in MISC_ZONE_RATES.items() for (a0, a1), r in zip([(0, 5), (5, 7.001), (7.001, 99)], rs) if z != "C" or a0 != 7.001]
+    v = SimpleNamespace(product_type="Misc D", product_code="Misc D - Others", misc_class="Other Than Tractor", rto_code="TN73", reg_no=None,
+                        seating=1, cc=None, gvw=None, electric=False, gcv_carrier=None, pcv_kind=None)
+    assert od_rate_row(rows, v, "C", 2)["data"]["rate_percent"] == 1.19
+    assert od_rate_row(rows, v, "C", 6)["data"]["rate_percent"] == 1.22
+    assert od_rate_row(rows, v, "A", 9)["data"]["rate_percent"] == 1.268
+    assert od_rate_row(rows, v, "C", 9) is None  # Zone C never borrows Zone B

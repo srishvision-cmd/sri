@@ -42,7 +42,7 @@ OD_DEFAULTS = (
     + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[3.612, 3.703, 3.793], [3.447, 3.534, 3.519], [3.343, 3.510, 3.686]], "Bus")
     + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[3.612, 3.703, 3.793], [3.447, 3.534, 3.519], [3.343, 3.510, 3.686]], "School Bus")
     + _bands("PCV", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[1.785, 1.830, 1.874], [1.777, 1.821, 1.866], [1.759, 1.803, 1.847]], "3W")
-    + _bands("Misc D", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[1.708, 1.793, 1.836], [1.793, 1.883, 1.928], [1.676, 1.760, 1.844]])
+    + _bands("Misc D", ["A", "B", "C"], [(0, 999999)], AGE_CV, [[1.208, 1.238, 1.268], [1.202, 1.232, 1.262], [1.190, 1.220, 1.250]])
 )
 
 
@@ -209,7 +209,7 @@ def od_rate_row(rows: List[dict], v: VehicleDetails, zone: str, age: float, year
             and (years == 1 or not r["data"].get("insurer") or (insurer and same_family(r["data"]["insurer"], insurer)))]
     cand.sort(key=lambda r: not r["data"].get("insurer"))  # insurer-specific long-term row beats an all-insurer one
     cc = _od_cc(v)
-    for z in ([zone, "B"] if zone == "C" and not pcv_large(v) else [zone]):  # large PCV has its own Zone C rates — never borrowed from B
+    for z in ([zone, "B"] if zone == "C" and not pcv_large(v) and v.product_type != "Misc D" else [zone]):  # large PCV / MISC-D have their own Zone C rates — never borrowed from B
         for r in cand:
             d = r["data"]
             if d["product_type"] == v.product_type and d["zone"] == z and _seg_ok(d, v) and _within(cc, d["min_cc"], d["max_cc"]) and _pax_ok(d, v) \
