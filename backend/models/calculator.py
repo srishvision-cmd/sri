@@ -259,6 +259,8 @@ class CalcSettings(BaseModel):
     kit_internal_od_loading_percent: float = 5  # PCV 3W internal (factory-fitted) CNG/LPG kit: % of vehicle Basic OD
     kit_external_od_rate_percent: float = 4  # PCV 3W external (retrofitted) kit: % of the declared kit IDV
     kit_undeclared_od_loading_percent: float = 5  # PCV 3W external kit with no declared kit IDV: % of vehicle Basic OD
+    kit_loading_basis: Literal["before_discount", "after_discount"] = "before_discount"  # 5% internal / undeclared kit loading: on Basic OD before the OD discount (then discounted) or after it
+    kit_loading_basis_by_insurer: Dict[str, Literal["before_discount", "after_discount"]] = {}  # per-insurer override of kit_loading_basis
     kit_tp_liability: float = 60  # PCV 3W CNG/LPG kit TP liability ₹ per year — compulsory, all insurers
     imt23_basis: Literal["base_od_after_discount", "gross_od"] = "base_od_after_discount"  # insurer calculator: base OD × 15% × (1 − OD discount %); gross_od = 15% of gross Basic OD
     imt23_basis_by_insurer: Dict[str, Literal["base_od_after_discount", "gross_od"]] = {}  # per-insurer override of imt23_basis

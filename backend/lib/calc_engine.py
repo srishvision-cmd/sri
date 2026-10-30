@@ -463,6 +463,7 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 basic += load
                 b.capacity_loading = _f(load)
                 applied["capacity_loading"] = {"id": cl[0]["id"], "passengers": pax, "amount": _f(load), "version": cl[0].get("version")}
+        kit_after_pct = None  # 5% kit loading worked out AFTER the OD discount (insurer setting) — added after the discount, never discounted again
         if kit_applies(v) and v.kit_type and applied.get("od_rate"):  # tariff-rated only (a portal Basic OD already carries the kit); exactly ONE kit method
             veh_od = D(str(b.base_od))
             if v.kit_type == "External" and (v.kit_idv or 0) > 0:
@@ -472,8 +473,13 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 reasons.append(f"External kit IDV not declared — {s.kit_undeclared_od_loading_percent:g}% undeclared-kit OD loading applied; enter the kit IDV to use the {s.kit_external_od_rate_percent:g}% declared-kit rate")
             else:
                 k, how = _m(veh_od * D(str(s.kit_internal_od_loading_percent)) / 100), {"method": "internal", "percent": s.kit_internal_od_loading_percent, "on": _f(veh_od)}
-            basic += k
-            b.kit_od = _f(k)
+            kb = next((b_ for k_, b_ in s.kit_loading_basis_by_insurer.items() if same_family(k_, inp.insurer)), s.kit_loading_basis)
+            if how["method"] != "external_declared" and kb == "after_discount":
+                kit_after_pct, how = D(str(how["percent"])), {**how, "basis": "after_discount"}
+            else:
+                basic += k
+                b.kit_od = _f(k)
+                how = {**how, "basis": "before_discount" if how["method"] != "external_declared" else "kit_idv"}
             applied["kit"] = {**how, "kit_type": v.kit_type, "fuel": v.fuel, "amount": _f(k), "settings_version": ctx.get("settings_version")}
         elif kit_applies(v) and v.kit_type and inp.basic_od_override is not None:
             reasons.append("Portal Basic OD used — the CNG/LPG kit OD is taken as included in it (not added again)")
@@ -508,6 +514,12 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                                   + (f" ({miss})" if miss else ""))
         b.basic_od = _f(basic)
         disc = _m(basic * D(str(disc_pct or 0)) / 100)
+        post = D(0)
+        if kit_after_pct is not None:  # vehicle Basic OD after the OD discount × kit %
+            veh_net = D(str(b.base_od)) - _m(D(str(b.base_od)) * D(str(disc_pct or 0)) / 100)
+            post = _m(veh_net * kit_after_pct / 100)
+            b.kit_od = _f(post)
+            applied["kit"].update({"on": _f(veh_net), "amount": _f(post)})
         applied["ncb_percent"] = ncb_pct
         b.od_discount = _f(disc)  # NCB / net OD are set after IMT 23 (NCB base = OD after discount + IMT 23)
 
@@ -557,15 +569,15 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 base_od = basic - D(str(b.gvw_loading))  # IMT 23 base: Basic OD incl. carrying-capacity loading, excl. GVW loading
                 basis = next((b_ for k_, b_ in s.imt23_basis_by_insurer.items() if same_family(k_, inp.insurer)), s.imt23_basis)
                 if basis == "gross_od":  # 15% of the gross Basic OD before any discount
-                    b.imt23 = _f(_m(basic * D(str(s.imt23_percent)) / 100))
+                    b.imt23 = _f(_m((basic + post) * D(str(s.imt23_percent)) / 100))
                     applied["imt23"] = {"source": "rule", "basis": "gross_od", "percent": s.imt23_percent, "on": _f(basic)}
                 else:  # insurer calculator: base OD (excl. GVW loading) × 15% × (1 − OD discount %)
-                    b.imt23 = _f(_m(base_od * D(str(s.imt23_percent)) / 100 * (1 - D(str(disc_pct or 0)) / 100)))
+                    b.imt23 = _f(_m(base_od * D(str(s.imt23_percent)) / 100 * (1 - D(str(disc_pct or 0)) / 100) + post * D(str(s.imt23_percent)) / 100))
                     applied["imt23"] = {"source": "rule", "basis": "base_od_after_discount", "percent": s.imt23_percent, "on": _f(base_od), "od_discount_percent": disc_pct or 0}
             else:
                 incomplete.append("IMT 23 selected but there is no Basic OD to apply 15% on — enter the Basic OD or turn IMT 23 off")
-        ncb = _m((basic - disc + D(str(b.imt23))) * D(str(ncb_pct)) / 100)  # NCB on net OD before NCB (incl. IMT 23)
-        b.ncb, b.net_od = _f(ncb), _f(basic - disc + D(str(b.imt23)) - ncb)  # IMT 23 is part of OD (Net OD includes it)
+        ncb = _m((basic - disc + post + D(str(b.imt23))) * D(str(ncb_pct)) / 100)  # NCB on net OD before NCB (incl. IMT 23 / after-discount kit loading)
+        b.ncb, b.net_od = _f(ncb), _f(basic - disc + post + D(str(b.imt23)) - ncb)  # IMT 23 is part of OD (Net OD includes it)
         b.addons = float(sum(D(str(x)) for x in b.addon_lines.values()))  # add-on covers only — IMT 23 is not counted here
 
     if has_tp:

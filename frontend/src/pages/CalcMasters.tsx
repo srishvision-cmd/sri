@@ -305,6 +305,8 @@ function InsurerRow({ i }: { i: CalcInsurer }) {
 
 const IMT_OPTS: [CalcSettings["imt23_basis"], string][] = [["base_od_after_discount", "Base OD × % × (1 − OD discount)"], ["gross_od", "% of gross Basic OD (before discount)"]];
 
+const KIT_OPTS: [CalcSettings["kit_loading_basis"], string][] = [["before_discount", "Before OD discount (then discounted)"], ["after_discount", "After OD discount"]];
+
 function SettingsForm({ meta }: { meta: CalcMeta }) {
   const qc = useQueryClient();
   const [s, setS] = useState<CalcSettings>(meta.settings);
@@ -327,6 +329,25 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
         <label>External declared kit OD % (of kit IDV){n("kit_external_od_rate_percent")}</label>
         <label>Undeclared kit OD loading % (of vehicle Basic OD){n("kit_undeclared_od_loading_percent")}</label>
         <label>CNG/LPG kit TP liability ₹ / year (compulsory){n("kit_tp_liability")}</label>
+        <div className="space-y-2 md:col-span-4" data-testid="settings-kit-basis-section">
+          <label className="flex max-w-xl items-center gap-2 font-medium">5% kit loading (internal / undeclared) — default for all insurers
+            <select data-testid="settings-kit-basis" className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2 font-normal transition-colors focus:border-blue-400" value={s.kit_loading_basis ?? "before_discount"} onChange={(e) => setS((p) => ({ ...p, kit_loading_basis: e.target.value as CalcSettings["kit_loading_basis"] }))}>
+              {KIT_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select></label>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-x-4 gap-y-1">
+            {meta.insurers.map((ins) => {
+              const cur = s.kit_loading_basis_by_insurer?.[ins.name] ?? "";
+              return (
+                <label key={ins.name} className="flex items-center justify-between gap-2 text-[11px] text-slate-600">{ins.name}
+                  <select data-testid={`settings-kit-basis-${ins.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} className={cn("h-7 w-40 rounded-md border bg-white px-1 transition-colors", cur ? "border-blue-400 text-blue-900" : "border-slate-200 text-slate-500")} value={cur}
+                    onChange={(e) => setS((p) => { const m = { ...(p.kit_loading_basis_by_insurer ?? {}) }; if (e.target.value) m[ins.name] = e.target.value as CalcSettings["kit_loading_basis"]; else delete m[ins.name]; return { ...p, kit_loading_basis_by_insurer: m }; })}>
+                    <option value="">Use default</option>
+                    {KIT_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select></label>
+              );
+            })}
+          </div>
+        </div>
       </div>
       <div className="space-y-2 rounded-md border border-blue-100 bg-blue-50/30 p-3" data-testid="settings-imt23-section">
         <p className="font-medium">IMT 23 calculation method <span className="font-normal text-slate-500">({s.imt23_percent}% · counted in OD)</span></p>

@@ -1962,6 +1962,8 @@ export interface CalcSettings {
   kit_external_od_rate_percent: number;
   kit_undeclared_od_loading_percent: number;
   kit_tp_liability: number;
+  kit_loading_basis: "before_discount" | "after_discount";
+  kit_loading_basis_by_insurer: Record<string, "before_discount" | "after_discount">;
   imt23_basis: "base_od_after_discount" | "gross_od";
   imt23_basis_by_insurer: Record<string, "base_od_after_discount" | "gross_od">;
   pcv_large_zone_a_rtos: string[];

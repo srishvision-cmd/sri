@@ -272,13 +272,14 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     half = (W - 4 * mm) / 2
     cust, veh, pol = _vehicle_boxes(q, x, half)
-    load = b.gvw_loading or b.capacity_loading or b.kit_od
+    kit_after = (x.applied or {}).get("kit", {}).get("basis") == "after_discount"
+    load = b.gvw_loading or b.capacity_loading or (b.kit_od and not kit_after)
     kit_lbl = ("External CNG/LPG Kit OD Premium" if v.kit_idv else "Undeclared CNG/LPG Kit OD Loading") if v.kit_type == "External" else "Internal CNG/LPG Kit OD Loading"
     lines = []
     if v.policy_type != "SATP":
         lines += [("Basic OD Premium", b.base_od if load else b.basic_od),
-                  *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []), *([(kit_lbl, b.kit_od)] if b.kit_od else []),
-                  *([("Adjusted Basic OD Premium", b.basic_od)] if load else []), ("OD Discount (-)", b.od_discount),
+                  *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []), *([(kit_lbl, b.kit_od)] if b.kit_od and not kit_after else []),
+                  *([("Adjusted Basic OD Premium", b.basic_od)] if load else []), ("OD Discount (-)", b.od_discount), *([(kit_lbl + " (after OD discount)", b.kit_od)] if b.kit_od and kit_after else []),
                   (f"No Claim Bonus (-) @ {x.applied.get('ncb_percent', 0):g}%", b.ncb),
                   *([("IMT 23 (IMT Covers)", b.imt23)] if b.imt23 else []), (_addon_label(b), b.addons),
                   ("<b>Net OD Premium (incl. Add-ons" + (" &amp; IMT Covers" if b.imt23 else "") + ")</b>", b.net_od + b.addons)]

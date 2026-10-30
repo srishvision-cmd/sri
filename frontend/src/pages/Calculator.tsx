@@ -325,7 +325,9 @@ export default function Calculator() {
   const q0 = quotes.find((q) => q.applied?.ncb_percent !== undefined);
   const ncbLabel = q0 ? `No Claim Bonus (₹) — prev ${v.previous_ncb}% → ${q0.applied.ncb_percent}%` : "No Claim Bonus (₹)";
   const hasImt = quotes.some((q) => q.breakdown.imt23 > 0);
-  const anyLoad = quotes.some((q) => q.breakdown.gvw_loading > 0 || q.breakdown.capacity_loading > 0 || (q.breakdown.kit_od ?? 0) > 0);
+  const kitAfter = quotes.some((q) => (q.applied?.kit as { basis?: string } | undefined)?.basis === "after_discount");
+  const kitBefore = quotes.some((q) => (q.breakdown.kit_od ?? 0) > 0 && (q.applied?.kit as { basis?: string } | undefined)?.basis !== "after_discount");
+  const anyLoad = quotes.some((q) => q.breakdown.gvw_loading > 0 || q.breakdown.capacity_loading > 0) || kitBefore;
   const kitLabel = v.kit_type === "External" ? (v.kit_idv ? "External CNG/LPG Kit OD Premium (₹)" : "Undeclared CNG/LPG Kit OD Loading (₹)") : "Internal CNG/LPG Kit OD Loading (₹)";
   type RowKey = keyof InsurerQuote["breakdown"] | "net_od_incl";
   const hasOdSide = v.policy_type !== "SATP";
@@ -334,8 +336,9 @@ export default function Calculator() {
       ...(anyLoad ? [["Basic OD Premium (₹)", "base_od"],
         ...(quotes.some((q) => q.breakdown.gvw_loading > 0) ? [["GVW Loading (₹)", "gvw_loading"]] : []),
         ...(quotes.some((q) => q.breakdown.capacity_loading > 0) ? [["Carrying Capacity Loading (₹)", "capacity_loading"]] : []),
-        ...(quotes.some((q) => (q.breakdown.kit_od ?? 0) > 0) ? [[kitLabel, "kit_od"]] : [])] as [string, RowKey][] : []),
-      [anyLoad ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"], [ncbLabel, "ncb"],
+        ...(kitBefore && !kitAfter ? [[kitLabel, "kit_od"]] : [])] as [string, RowKey][] : []),
+      [anyLoad ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"],
+      ...(kitAfter ? [[kitBefore ? `${kitLabel.replace(" (₹)", "")} — basis per insurer (₹)` : `${kitLabel.replace(" (₹)", "")} — after OD discount (₹)`, "kit_od"]] as [string, RowKey][] : []), [ncbLabel, "ncb"],
       ...(hasImt ? [["IMT 23 (₹) — IMT Covers", "imt23"]] as [string, RowKey][] : []), ["Selected Add-on Premiums (₹)", "addons"],
       [hasImt ? "Net OD Premium (₹) — incl. Add-ons & IMT" : "Net OD Premium (₹) — incl. Add-ons", "net_od_incl", true]] as [string, RowKey, boolean?][] : []),
     [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], [gstLabel, "gst"]];
