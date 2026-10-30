@@ -32,6 +32,16 @@ class RtoZoneRow(BaseModel):
     def _code(cls, v):
         return v.strip().upper().replace(" ", "").replace("-", "")
 
+    @model_validator(mode="after")
+    def _zone_allowed(self):
+        two_zone = [p for p in self.products if p in TWO_ZONE_PRODUCTS]
+        if self.zone == "C" and two_zone:
+            raise ValueError(f"Zone C is not applicable to {', '.join(two_zone)} — only Zone A or B")
+        return self
+
+
+TWO_ZONE_PRODUCTS = ("Private Car", "Two Wheeler")  # Zone A / B only; every other product uses A / B / C
+
 
 class PcvCapacityLoadingRow(BaseModel):
     """PCV OD loading by carrying capacity (passengers excl. driver): min_passengers < pax ≤ max_passengers → amount ₹, added to Basic OD before discount."""

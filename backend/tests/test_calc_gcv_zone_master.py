@@ -5,7 +5,7 @@ from lib.calc_engine import master_zone, rto_product
 
 
 def veh(pt, code, rto):
-    return SimpleNamespace(product_type=pt, product_code=code, rto_code=rto, reg_no=None)
+    return SimpleNamespace(product_type=pt, product_code=code, rto_code=rto, reg_no=None, seating=22)
 
 
 ROWS = [{"id": "1", "data": {"products": ["GCV", "GCV 3W"], "rto_code": "TN01", "zone": "A"}},
@@ -35,3 +35,18 @@ def test_gcv_matrix_values():
     from routers.calculator import GCV_ZONE_RATES
     assert GCV_ZONE_RATES[False]["A"] == (1.751, 1.795, 1.839) and GCV_ZONE_RATES[False]["C"] == (1.730, 1.770, 1.812)
     assert GCV_ZONE_RATES[True]["B"] == (1.656, 1.697, 1.739) and GCV_ZONE_RATES[True]["C"][2] == 1.722
+
+
+def test_zone_c_rejected_for_private_car_and_two_wheeler():
+    import pytest
+    from models.calculator import RtoZoneRow
+    for p in ("Private Car", "Two Wheeler"):
+        with pytest.raises(ValueError):
+            RtoZoneRow(products=[p], state="TN", rto_code="TN73", zone="C")
+    for p in ("GCV", "GCV 3W", "PCV", "Misc D", "Tractor"):
+        assert RtoZoneRow(products=[p], state="TN", rto_code="TN73", zone="C").zone == "C"
+
+
+def test_small_pcv_keeps_metro_rule():
+    v = SimpleNamespace(product_type="PCV", product_code="PCV - Taxi", rto_code="TN73", reg_no=None, seating=5)
+    assert master_zone(v, [{"id": "x", "data": {"products": ["PCV"], "rto_code": "TN73", "zone": "C"}}])[2] is False

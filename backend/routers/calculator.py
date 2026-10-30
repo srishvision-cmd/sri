@@ -46,6 +46,7 @@ async def _ensure_seed() -> None:
     await _ensure_gvw_loading_seed()
     await _ensure_pcv_matrix_seed()
     await _ensure_gcv_matrix_seed()
+    await _ensure_rto_zone_defaults()
     await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
@@ -129,6 +130,28 @@ async def _ensure_gcv_matrix_seed() -> None:
         rows += [MasterRow(kind="rto_zones", data=RtoZoneRow(products=["GCV", "GCV 3W"], state=state, rto_code=code, rto_name=place, city=place, zone=zone(code)).model_dump(),
                            effective_from=t, updated_by_name=GCV_MATRIX_SRC).model_dump() for state, code, place in _all_rto_codes()]
     await db.calc_masters.insert_many(rows)
+
+
+RTO_DEFAULTS_SRC = "Product-wise RTO zones (Oct 2026)"
+
+
+async def _ensure_rto_zone_defaults() -> None:
+    """One-time default RTO Zone Master for every product: Private Car + Two Wheeler → A (metro RTO list) / B;
+    PCV, MISC-D and Tractor join the GCV geography rows (A metros / B State Capitals / C rest). Existing zones keep their rates."""
+    if await db.calc_masters.count_documents({"kind": "rto_zones", "updated_by_name": RTO_DEFAULTS_SRC}, limit=1):
+        return
+    t = today_iso()
+    st = SettingsDoc(effective_from=t)
+    rows = [MasterRow(kind="rto_zones", data=RtoZoneRow(products=["Private Car", "Two Wheeler"], state=state, rto_code=code, rto_name=place, city=place,
+                                                        zone="A" if any(code.startswith(z) for z in st.zone_a_rtos) else "B").model_dump(),
+                      effective_from=t, updated_by_name=RTO_DEFAULTS_SRC).model_dump() for state, code, place in _all_rto_codes()]
+    if not await db.calc_masters.count_documents({"kind": "rto_zones", "active": True, "data.products": {"$in": ["Private Car", "Two Wheeler"]}}, limit=1):
+        await db.calc_masters.insert_many(rows)
+    await db.calc_masters.update_many({"kind": "rto_zones", "updated_by_name": GCV_MATRIX_SRC, "active": True},
+                                      {"$addToSet": {"data.products": {"$each": ["PCV", "Misc D", "Tractor"]}}})
+    if not rows or await db.calc_masters.count_documents({"kind": "rto_zones", "updated_by_name": RTO_DEFAULTS_SRC}, limit=1) == 0:
+        await db.calc_masters.insert_one(MasterRow(kind="rto_zones", active=False, data=RtoZoneRow(products=["Private Car"], state="-", rto_code="SEEDMARK", zone="A").model_dump(),
+                                                   effective_from=t, updated_by_name=RTO_DEFAULTS_SRC).model_dump())  # marker when an admin list already existed
 
 
 async def _rto_zone_clash(data: dict, frm: str, to: Optional[str], skip_id: Optional[str] = None) -> Optional[str]:

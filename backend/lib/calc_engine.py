@@ -143,6 +143,8 @@ def rto_product(v: VehicleDetails) -> str:
 def master_zone(v: VehicleDetails, rows: List[dict]) -> tuple:
     """(zone, row, uses_master). uses_master=False when the product has no RTO Zone Master rows yet (older zone rules apply)."""
     pk = rto_product(v)
+    if v.product_type == "PCV" and passengers_of(v) <= 6:  # PCV up to 6 passengers keeps its own metro A / B rule
+        return None, None, False
     mine = [r for r in rows if pk in (r["data"].get("products") or [])]
     if not mine:
         return None, None, False
@@ -349,6 +351,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     incomplete: List[str] = []
     if zone == "REVIEW_REQUIRED":
         incomplete.append(f"REVIEW_REQUIRED — RTO {rto_of(v) or '?'} has no {rto_product(v)} zone in the RTO Zone Master; add the mapping (or pick the zone) — the zone is never guessed")
+    if zone == "C" and v.product_type in ("Private Car", "Two Wheeler"):
+        incomplete.append(f"Zone C is not applicable to {v.product_type} — only Zone A or B (check the zone selected / RTO Zone Master)")
     has_od = v.policy_type != "SATP"
     has_tp = v.policy_type != "SAOD"
     od_years, tp_years = terms_of(v)

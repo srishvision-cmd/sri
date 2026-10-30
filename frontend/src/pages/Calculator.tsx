@@ -393,7 +393,7 @@ export default function Calculator() {
                 <div className="flex gap-1">
                   <Input data-testid="calc-rto-edit" className="h-9 w-[68px] shrink-0 px-2 uppercase" placeholder="TN09" value={v.rto_code ?? ""} title="Correct the RTO if the lookup is wrong"
                     onChange={(e) => { const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); setV((p) => ({ ...p, rto_code: c || null, rto_location: c.length === 4 ? meta.data?.rto_locations?.[c] ?? meta.data?.rto_states?.[c.slice(0, 2)] ?? null : null })); }} />
-                  <SimpleSelect testId="calc-zone" className="min-w-0 flex-1" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto ${zoneShown}`} placeholder="Zone" options={["A", "B", "C"].map((z) => ({ value: z, label: z }))} />
+                  <SimpleSelect testId="calc-zone" className="min-w-0 flex-1" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto ${zoneShown}`} placeholder="Zone" options={(v.product_type === "Private Car" || v.product_type === "Two Wheeler" ? ["A", "B"] : ["A", "B", "C"]).map((z) => ({ value: z, label: z }))} />
                 </div>
               ) : <Input data-testid="calc-rto-readonly" readOnly className="h-9 bg-[#F1F5F9]" value={v.rto_code ? `${v.rto_code} · Zone ${zoneShown}` : "From registration no."} />}
               <span data-testid="calc-rto-location" className="block truncate text-[10px] text-[#64748B]">{v.rto_code ? v.rto_location ?? "Location not in RTO master" : (v.reg_no ?? "").length > 3 ? "Enter the full registration no. to detect the RTO" : "\u00a0"}</span>
