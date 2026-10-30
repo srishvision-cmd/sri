@@ -336,6 +336,7 @@ class VehicleDetails(BaseModel):
     existing_tp_insurer: Optional[str] = None
     existing_tp_expiry: Optional[str] = None
     policy_start: Optional[str] = None
+    previous_policy_expiry: Optional[str] = None  # YYYY-MM-DD; NCB 90-day renewal rule (gap to policy_start, blank start = today)
 
 
 class InsurerInputs(BaseModel):

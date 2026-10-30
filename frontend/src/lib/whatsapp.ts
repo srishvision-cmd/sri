@@ -14,10 +14,13 @@ export function quoteMessage(number: string, v: VehicleDetails, quotes: InsurerQ
   const lines = quotes.filter((q) => q.status === "ok").map((q) => `• ${q.insurer}: ${inr(q.breakdown.final_premium)}`);
   return [
     `Dear ${v.customer_name || "Customer"},`,
-    `Please find your motor insurance quotation ${number} for ${[v.reg_no, v.make, v.model].filter(Boolean).join(" ")} (${v.product_code || v.product_type}).`,
+    `Please find your motor insurance quotation ${number} for ${[v.make, v.model].filter(Boolean).join(" ") || v.product_type} (${v.product_code || v.product_type}).`,
+    `Customer: ${v.customer_name || "-"}`,
+    `Vehicle Reg. No.: ${v.reg_no || "-"}`,
+    `Quotation No.: ${number}`,
     ...(lines.length ? ["", "Final premium (incl. GST):", ...lines] : []),
     "",
-    "The quotation PDF is attached. Premiums are indicative and subject to insurer approval.",
+    "Please find the quotation PDF attached. Premiums are indicative and subject to insurer approval.",
   ].join("\n");
 }
 
@@ -37,7 +40,7 @@ const canShareFiles = () => {
  * Computer: the PDF downloads and WhatsApp opens on the customer's chat with the message — attach the downloaded PDF.
  * Returns which path was used.
  */
-export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobile: string | null | undefined, text: string): Promise<"shared" | "opened"> {
+export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobile: string | null | undefined, text: string): Promise<"shared" | "cancelled" | "opened"> {
   const phone = waNumber(mobile);
   if (canShareFiles()) {
     const { blob, name } = await apiGetBlob(pdfPath, `${number}.pdf`);
@@ -46,7 +49,7 @@ export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobi
       await navigator.share({ files: [file], text, title: number });
       return "shared";
     } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return "shared"; // user closed the share sheet
+      if (e instanceof DOMException && e.name === "AbortError") return "cancelled"; // user closed the share sheet — nothing was sent
       // share gesture expired / not allowed → fall through to the WhatsApp link
     }
   }

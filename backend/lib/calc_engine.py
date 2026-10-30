@@ -226,8 +226,29 @@ def tp_rate_row(rows: List[dict], v: VehicleDetails, years: int = 1) -> Optional
     return max(hits, key=lambda r: bool(r["data"].get("segment"))) if hits else None  # a segment-specific row beats a generic one
 
 
-def ncb_check(v: VehicleDetails, s: CalcSettings, age: float) -> tuple:
-    """(eligible NCB %, note, needs_review). Next slab only when the previous policy had no claim and the owner is unchanged."""
+NCB_RETAINED = "Previous NCB retained, subject to insurer eligibility."
+NCB_LAPSED = "Previous NCB has lapsed because renewal is beyond 90 days. Eligible NCB: 0%."
+NCB_CLAIM = "NCB is not applicable because a claim was made during the previous policy year."
+
+
+def renewal_gap(v: VehicleDetails, today: Optional[date] = None) -> Optional[dict]:
+    """Calendar days from the previous policy expiry to the proposed policy start (blank start = today). None when no expiry is entered.
+    Day 1–90 after expiry = within the grace period; day 91+ = lapsed. The gap days are NOT insured."""
+    if not v.previous_policy_expiry:
+        return None
+    try:
+        exp = date.fromisoformat(v.previous_policy_expiry[:10])
+        start = date.fromisoformat(v.policy_start[:10]) if v.policy_start else (today or date.today())
+    except ValueError:
+        return None
+    days = (start - exp).days
+    return {"previous_expiry": exp.isoformat(), "policy_start": start.isoformat(), "days": days, "expired": days > 0, "within_90": days <= 90,
+            "uninsured_days": max(days - 1, 0)}  # expiry day is covered; the days between expiry and the new start are not
+
+
+def ncb_check(v: VehicleDetails, s: CalcSettings, age: float, today: Optional[date] = None) -> tuple:
+    """(eligible NCB %, note, needs_review). Claim in the previous year → 0% (overrides everything); renewal more than 90 days after
+    expiry → 0% (lapsed); expired but renewed within 90 days → previous NCB retained; renewed before expiry → next slab."""
     slabs = sorted(s.ncb_slabs)
     if v.policy_type == "SATP":
         return 0, "NCB applies to OD only", False
@@ -236,9 +257,14 @@ def ncb_check(v: VehicleDetails, s: CalcSettings, age: float) -> tuple:
     if age < 1:
         return (0, "New vehicle — no NCB", False) if not v.previous_ncb else (0, "Previous NCB entered for a vehicle under 1 year old — review", True)
     if v.claim_last_year:
-        return 0, "Claim in the previous policy year — NCB not eligible", False
+        return 0, NCB_CLAIM, False
     if v.name_transfer:
         return 0, "Name transferred within 12 months — previous owner's NCB is not carried", False
+    gap = renewal_gap(v, today)
+    if gap and not gap["within_90"]:
+        return 0, NCB_LAPSED, False
+    if gap and gap["expired"]:
+        return v.previous_ncb, NCB_RETAINED, False
     nxt = [x for x in slabs if x > v.previous_ncb]
     return (nxt[0] if nxt else slabs[-1]), f"Previous {v.previous_ncb:g}% → next slab", False
 
@@ -423,8 +449,11 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 "passenger_slab": next((l for a, b_, l in PCV_PAX_SLABS if a < passengers_of(v) <= b_), None) if v.product_type == "PCV" else None,
                 "product": rto_product(v), "od_rate": od.get("rate_percent"), "base_od": b.base_od, "loading": b.capacity_loading + b.gvw_loading}
         disc_pct = inp.od_discount_percent
-        ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age)
+        ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age, today)
         applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
+        gap = renewal_gap(v, today)
+        if gap:
+            applied["renewal_gap"] = gap
         if ncb_review:
             incomplete.append(f"NCB needs review: {ncb_note}")
         if disc_pct is not None:

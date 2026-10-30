@@ -1839,6 +1839,7 @@ export interface VehicleDetails {
   existing_tp_insurer?: string | null;
   existing_tp_expiry?: string | null;
   policy_start?: string | null;
+  previous_policy_expiry?: string | null;
 }
 export interface InsurerInputs {
   insurer: string;

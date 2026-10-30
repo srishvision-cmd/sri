@@ -130,9 +130,9 @@ export default function Calculator() {
   const switchProduct = (pt: VehicleDetails["product_type"]) => {
     if (pt === v.product_type) return;
     const { customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
-      previous_ncb, claim_last_year, name_transfer, policy_start, engine_no, chassis_no } = v;
+      previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no } = v;
     setV({ ...BLANK, product_type: pt, product_code: null, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
-      registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, engine_no, chassis_no });
+      registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no });
     setIns((p) => p.map((i) => newInputs(i.insurer)));
     setPdfPick([]);
     setPortalEdit(false);
@@ -244,7 +244,9 @@ export default function Calculator() {
     setPdfBusy(true);
     try {
       const how = await shareQuoteOnWhatsApp(`${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs));
-      if (how === "opened") toast.success("PDF downloaded — attach it in the WhatsApp chat that just opened");
+      if (how === "shared") toast.success("Quotation PDF passed to the share sheet — pick WhatsApp and the contact / group");
+      else if (how === "cancelled") toast.info("Sharing cancelled — the PDF was not sent");
+      else toast.warning("This browser cannot attach files to WhatsApp. The PDF has been downloaded — in the WhatsApp chat that just opened, tap the attach (paperclip) icon and attach the downloaded PDF manually.", { duration: 10000 });
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -285,6 +287,7 @@ export default function Calculator() {
   const canFixRto = me.role !== "agent";
   const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
   const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
+  const gap = quotes.find((q) => q.applied?.renewal_gap)?.applied.renewal_gap as { days: number; expired: boolean; within_90: boolean } | undefined;
   // fields the premium engine needs — highlighted once insurers are being compared
   const hasOD = v.policy_type !== "SATP";
   const chk = cols.length > 0;
@@ -305,29 +308,33 @@ export default function Calculator() {
   const anyBundles = cols.some((n) => bundleOpts(n).length > 0);
   const inp = (n: string) => ins.find((x) => x.insurer === n)!;
 
-  const cell = (n: string, k: keyof InsurerQuote["breakdown"]) => {
+  const cell = (n: string, k: keyof InsurerQuote["breakdown"] | "net_od_incl") => {
     const q = qOf(n);
     if (!q) return "—";
     if (q.status !== "ok" && q.status !== "incomplete") return <span className="text-[11px] font-semibold text-[#DC2626]">{STATUS_LABEL[q.status]}</span>;
     if (k === "final_premium" && q.status === "incomplete") return <span data-testid={`calc-final-incomplete-${slug(n)}`} title={q.reasons.join("\n")} className="text-[12px] font-semibold text-[#B45309]">INCOMPLETE</span>;
-    return inr(q.breakdown[k] as number);
+    return inr(k === "net_od_incl" ? q.breakdown.net_od + q.breakdown.addons : (q.breakdown[k] as number));  // add-ons sit under OD (counted once in the final premium)
   };
   const gstLabel = isGCV ? `GST (${settings?.gst_tp_gcv_percent ?? 5}% TP · ${settings?.gst_od_percent ?? 18}% OD + Add-ons) (₹)` : `GST @ ${settings?.gst_od_percent ?? 18}% (on OD + Add-ons) (₹)`;
   const q0 = quotes.find((q) => q.applied?.ncb_percent !== undefined);
   const ncbLabel = q0 ? `No Claim Bonus (₹) — prev ${v.previous_ncb}% → ${q0.applied.ncb_percent}%` : "No Claim Bonus (₹)";
   const hasImt = quotes.some((q) => q.breakdown.imt23 > 0);
   const anyLoad = quotes.some((q) => q.breakdown.gvw_loading > 0 || q.breakdown.capacity_loading > 0);
-  const ROWS: [string, keyof InsurerQuote["breakdown"], boolean?][] = [
-    ...(anyLoad ? [["Base OD Premium (₹)", "base_od"],
-      ...(quotes.some((q) => q.breakdown.gvw_loading > 0) ? [["GVW Loading (₹)", "gvw_loading"]] : []),
-      ...(quotes.some((q) => q.breakdown.capacity_loading > 0) ? [["Carrying Capacity Loading (₹)", "capacity_loading"]] : [])] as [string, keyof InsurerQuote["breakdown"]][] : []),
-    [anyLoad ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"],
-    ...(hasImt ? [["IMT 23 (₹) — part of OD", "imt23"]] as [string, keyof InsurerQuote["breakdown"]][] : []), [ncbLabel, "ncb"],
-    [hasImt ? "Net OD Premium (₹) — incl. IMT 23" : "Net OD Premium (₹)", "net_od", true], [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Add-on Premium (₹)", "addons"], [gstLabel, "gst"]];
-  const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"]] as [string, keyof InsurerQuote["breakdown"]][])
-    .filter(([, k]) => quotes.some((q) => (q.breakdown[k] as number) > 0));
+  type RowKey = keyof InsurerQuote["breakdown"] | "net_od_incl";
+  const hasOdSide = v.policy_type !== "SATP";
+  const ROWS: [string, RowKey, boolean?][] = [
+    ...(hasOdSide ? [
+      ...(anyLoad ? [["Basic OD Premium (₹)", "base_od"],
+        ...(quotes.some((q) => q.breakdown.gvw_loading > 0) ? [["GVW Loading (₹)", "gvw_loading"]] : []),
+        ...(quotes.some((q) => q.breakdown.capacity_loading > 0) ? [["Carrying Capacity Loading (₹)", "capacity_loading"]] : [])] as [string, RowKey][] : []),
+      [anyLoad ? "Adjusted Basic OD Premium (₹)" : "Basic OD Premium (₹)", "basic_od"], ["OD Discount (₹)", "od_discount"], [ncbLabel, "ncb"],
+      ...(hasImt ? [["IMT 23 (₹) — IMT Covers", "imt23"]] as [string, RowKey][] : []), ["Selected Add-on Premiums (₹)", "addons"],
+      [hasImt ? "Net OD Premium (₹) — incl. Add-ons & IMT" : "Net OD Premium (₹) — incl. Add-ons", "net_od_incl", true]] as [string, RowKey, boolean?][] : []),
+    [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], [gstLabel, "gst"]];
+  const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"]] as [string, RowKey][])
+    .filter(([, k]) => quotes.some((q) => (q.breakdown[k as keyof InsurerQuote["breakdown"]] as number) > 0));
   const tpAt = ROWS.findIndex(([, k]) => k === "tp") + 1;
-  const allRows: [string, keyof InsurerQuote["breakdown"], boolean?][] = [...ROWS.slice(0, tpAt), ...extraRows, ...ROWS.slice(tpAt)];
+  const allRows: [string, RowKey, boolean?][] = [...ROWS.slice(0, tpAt), ...extraRows, ...ROWS.slice(tpAt)];
   const td = "border-l border-[#E2E8F0] px-2 text-center font-mono text-[13px] tabular-nums";
 
   return (
@@ -425,9 +432,12 @@ export default function Calculator() {
             {hasOD && <Field label="IDV (₹)" req err={miss.idv}><Input data-testid="calc-idv" type="number" className="h-9" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>}
             {hasOD && <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" className="w-full" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>}
             {hasOD && <Field label="Claim in Previous Year"><YesNo testId="calc-claim" value={v.claim_last_year} onChange={(x) => set("claim_last_year", x)} /></Field>}
+            {hasOD && <Field label="Previous Policy Expiry"><Input data-testid="calc-prev-expiry" type="date" className="h-9" value={v.previous_policy_expiry ?? ""} onChange={(e) => set("previous_policy_expiry", e.target.value || null)} /></Field>}
+            {hasOD && <Field label="Proposed Policy Start"><Input data-testid="calc-policy-start" type="date" className="h-9" value={v.policy_start ?? ""} onChange={(e) => set("policy_start", e.target.value || null)} title="Blank = today" /></Field>}
             {hasOD && <Field label="Name Transfer (12 months)"><YesNo testId="calc-name-transfer" value={!!v.name_transfer} onChange={(x) => set("name_transfer", x)} /></Field>}
           </div>
-          {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → eligible <b className="text-[#1D4ED8]">{q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</b>{ncbNote ? ` · ${ncbNote}` : ""}</p>}
+          {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → eligible <b className="text-[#1D4ED8]">{q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</b>{ncbNote ? ` · ${ncbNote}` : ""}
+            {gap?.expired && <span data-testid="calc-ncb-gap" className="ml-1 font-semibold text-[#B45309]">· Renewal {gap.days} day(s) after expiry ({gap.within_90 ? "within" : "beyond"} 90 days) — vehicle NOT insured during the gap; insurer may require inspection.</span>}</p>}
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-end gap-x-3 gap-y-2.5 border-t border-[#F1F5F9] pt-2.5">
             <div className="col-span-1">
               <p className="mb-1.5 text-[12px] text-[#334155]">Customer Type <span className="text-[#DC2626]">*</span></p>

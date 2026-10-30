@@ -1,15 +1,16 @@
-"""Quotation A4 PDF — insurer branding only (no Srishvision logo / name), no commission or internal ranking colours.
-Single insurer → one detailed page. Several insurers → comparison page + one detailed page per insurer. Streamed, never stored."""
+"""Quotation A4 PDF — insurer branding only (no Srishvision logo / name), no commission, internal rules or remarks.
+Always one page: single insurer → detailed quotation; several insurers → complete comparison quotation. Streamed, never stored."""
 import io
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Dict, List, Optional
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import Flowable, Image, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Flowable, Image, KeepInFrame, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from lib.calc_engine import NCB_CLAIM, NCB_LAPSED, NCB_RETAINED, imt23_block
 from models.calculator import ADDON_COVERS, InsurerQuote, Quotation
 
 NAVY = colors.HexColor("#1F4E8C")
@@ -18,6 +19,7 @@ LINE = colors.HexColor("#D6DEEB")
 SOFT = colors.HexColor("#F5F8FD")
 GOLD = colors.HexColor("#FDF3D6")
 STATUS_TEXT = {"declined": "DECLINED", "restricted": "RESTRICTED", "ineligible": "NOT ELIGIBLE", "incomplete": "INCOMPLETE"}
+FRAME_H = 297 * mm - 8 * mm - 11 * mm - 12  # A4 − top / bottom margins − frame padding
 W = 181 * mm  # frame width (A4 − 2×12 mm margins − frame padding)
 COVER = {"Package": "Comprehensive (OD + TP)", "SAOD": "Standalone Own Damage", "SATP": "Liability Only (TP)"}
 POLICY = {"Package": "Package Policy", "SAOD": "Standalone OD Policy", "SATP": "Liability Only Policy"}
@@ -27,6 +29,11 @@ TERMS = ["Premium is indicative and subject to final insurer acceptance.", "Cove
          "Add-on covers are subject to insurer availability and eligibility.", "This is a quotation and not a confirmation of cover or policy issuance.",
          "Applicable taxes, rates and benefits are as per current insurer guidelines and may change.",
          "Please refer to the insurer's policy document for complete terms, conditions and exclusions."]
+NCB_TERMS = ["NCB is not applicable if any claim has been made during the previous policy year.",
+             "Previously accumulated NCB may be retained if the policy is renewed within 90 days of expiry, subject to applicable insurer eligibility conditions.",
+             "If renewal is not completed within 90 days from expiry, accumulated NCB will lapse and reset to 0%.",
+             "The vehicle remains without insurance protection during any gap in coverage.",
+             "The insurer may require physical vehicle inspection before accepting renewal after policy expiry."]
 
 
 def _s(name, **kw) -> ParagraphStyle:
@@ -37,6 +44,7 @@ def _s(name, **kw) -> ParagraphStyle:
 
 P8, P8B, P7G = _s("p8"), _s("p8b", fontName="Helvetica-Bold"), _s("p7g", fontSize=7, leading=9, textColor=colors.HexColor("#64748B"))
 WHITE = _s("w", fontName="Helvetica-Bold", fontSize=9, textColor=colors.white)
+P7 = _s("p7", fontSize=7, leading=8.6)
 CEN = _s("c", alignment=1)
 CENB = _s("cb", alignment=1, fontName="Helvetica-Bold")
 
@@ -150,128 +158,229 @@ def _assist(contact: dict, width: float) -> Table:
 
 
 def _value(x: InsurerQuote, key: str) -> str:
-    return STATUS_TEXT[x.status] if x.status in STATUS_TEXT else _rs(getattr(x.breakdown, key))
+    if x.status in STATUS_TEXT:
+        return STATUS_TEXT[x.status]
+    return _rs(x.breakdown.net_od + x.breakdown.addons) if key == "net_od_incl" else _rs(getattr(x.breakdown, key))
+
+
+def _d(iso: Optional[str]) -> Optional[str]:
+    try:
+        return date.fromisoformat(iso[:10]).strftime("%d %b %Y") if iso else None
+    except ValueError:
+        return iso
+
+
+def _ncb_rows(q: Quotation, x: Optional[InsurerQuote]) -> list:
+    """Customer-facing NCB / renewal-gap facts (no internal rule text)."""
+    v, a = q.vehicle, (x.applied if x else {}) or {}
+    rows = [("Previous NCB", f"{v.previous_ncb:g}%"), ("Claim in Previous Year", "Yes" if v.claim_last_year else "No")]
+    if "ncb_percent" in a:
+        rows.append(("Eligible NCB", f"{a['ncb_percent']:g}%"))
+    g = a.get("renewal_gap")
+    if v.previous_policy_expiry:
+        rows.append(("Previous Policy Expiry", _d(v.previous_policy_expiry)))
+    if g:
+        rows.append(("Proposed Policy Start", _d(g["policy_start"])))
+        if g["expired"]:
+            rows.append(("Coverage Gap", f"{g['days']} day(s) after expiry — vehicle NOT insured until the new policy starts"))
+    note = a.get("ncb_note")
+    if note in (NCB_RETAINED, NCB_LAPSED, NCB_CLAIM):
+        rows.append(("NCB Status", note))
+    return rows
+
+
+def _addon_label(b) -> str:
+    names = ", ".join(b.addon_lines)
+    return "Selected Add-on Premiums" + (f"<br/><font size=6.5 color='#64748B'>{names}</font>" if names else "")
+
+
+def _extra_rows(q: Quotation, x: InsurerQuote) -> list:
+    """Section 7 — customer-relevant rows only, applicable to this product (no rules / remarks)."""
+    v, b, i = q.vehicle, x.breakdown, x.inputs
+    rows = []
+    if v.policy_type != "SAOD":
+        corp = v.customer_type == "Corporate"
+        rows.append(["PA to Owner Cover", "Not applicable (Corporate)" if corp else ("Selected" if i.pa_owner else "Not Selected"), _rs(b.pa_owner)])
+        if v.product_type != "GCV":
+            rows.append(["Unnamed PA Cover", f"Selected (Rs {i.unnamed_pa_si:,.0f})" if i.unnamed_pa else "Not Selected", _rs(b.unnamed_pa)])
+        if v.product_type != "Two Wheeler":
+            rows.append([Paragraph("PA to Paid Driver / Legal Liability", P8), "Selected" if i.ll_paid_driver else "Not Selected", _rs(b.paid_driver)])
+        if v.product_type == "GCV":
+            rows.append([Paragraph("LL to Coolies / Cleaners", P8), f"{i.ll_employees} person(s)" if i.ll_employees else "Not Selected", _rs(b.ll_employees)])
+    if v.policy_type != "SATP" and imt23_block(v) is None:
+        rows.append(["IMT Covers (IMT 23)", "Selected" if b.imt23 else "Not Selected", _rs(b.imt23)])
+    if v.policy_type != "SAOD":
+        rows.append(["TPPD Limit", "Rs 6,000 (restricted)" if i.tppd_restricted else "Rs 7.5 Lakh", f"-{_rs(b.tppd_discount)}" if b.tppd_discount else "Included"])
+    if v.policy_type != "SATP":
+        rows.append(["Other Covers (Add-ons)", ", ".join(b.addon_lines) or "Not Selected", _rs(b.addons) if b.addons else "-"])
+    return rows
+
+
+def _terms(width: float) -> Table:
+    allt = TERMS + NCB_TERMS
+    half = (len(allt) + 1) // 2
+    pad = [("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]
+    colt = lambda a, b: Table([[Paragraph(f"{n + 1}.&nbsp; {allt[n]}", P7)] for n in range(a, b)], colWidths=[width / 2 - 1], style=pad)
+    t = Table([[colt(0, half), colt(half, len(allt))]], colWidths=[width / 2] * 2)
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    return t
+
+
+def _vehicle_boxes(q: Quotation, x: Optional[InsurerQuote], half: float) -> tuple:
+    v = q.vehicle
+    cust = _box("1.  Customer Details", _kv([("Customer Type", v.customer_type), ("Customer Name", v.customer_name), ("Mobile No.", v.mobile), ("Email ID", v.email),
+                                           ("Address", v.address)], [27 * mm, 3 * mm, half - 32 * mm]), half)
+    left = [("Reg. No.", v.reg_no), ("Make", v.make), ("Model", v.model), ("Variant", v.variant), ("Mfg. Year", v.manufacture_year)]
+    right = [("Fuel Type", v.fuel), ("kW" if v.electric else "CC", _n(v.cc)), ("Seating", v.seating), ("IDV (Rs)", _rs(v.idv)),
+             ("RTO", f"{v.rto_code or (v.reg_no or '')[:4]} {v.rto_location or ''}".strip())]
+    vrows = [[Paragraph(a[0], P8), ":", Paragraph(str(a[1] if a[1] not in (None, "") else "-"), P8), Paragraph(b_[0], P8), ":", Paragraph(str(b_[1] if b_[1] not in (None, "") else "-"), P8)]
+             for a, b_ in zip(left, right)]
+    vt = Table(vrows, colWidths=[17 * mm, 2.5 * mm, 27 * mm, 17 * mm, 2.5 * mm, half - 66 * mm])
+    vt.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
+    veh = _box("2.  Vehicle Details", vt, half)
+    pl = [("Product Category", v.product_type), ("Product", v.product_code or POLICY[v.policy_type]), ("Policy Tenure", "1 Year"), ("Cover Type", COVER[v.policy_type])]
+    nr = _ncb_rows(q, x) if v.policy_type != "SATP" else []
+    pol = _box("3.  Policy Details", _side(_kv(pl, [27 * mm, 3 * mm, half - 30 * mm]), _kv(nr, [32 * mm, 3 * mm, half - 35 * mm]) if nr else "", half, half), W)
+    return cust, veh, pol
+
+
+def _ins_head(logo: Optional[bytes], name: str, col: float, h: float, font: float = 8) -> Table:
+    """Insurer column header: logo (aspect kept, centred, fixed box height) above the centred name — same height for every insurer."""
+    lg = _logo(logo, h, col - 6 * mm) or Spacer(1, h)
+    t = Table([[lg], [Paragraph(f"<b>{name}</b>", _s(f"ih{font}", fontSize=font, leading=font + 1.5, alignment=1, fontName="Helvetica-Bold"))]],
+              colWidths=[col - 2], rowHeights=[h + 1.5 * mm, None])
+    t.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, 0), "MIDDLE"), ("VALIGN", (0, 1), (-1, 1), "TOP"),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
+    return t
+
+
+def _legend(narrow: bool = False) -> Table:
+    a, n, u = [Mark("available", center=False), "Available (Yes)"], [Mark("not_available", center=False), "Not Available (No)"], [Mark("unknown", center=False), "Not Confirmed / Not Applicable"]
+    rows, w = ([a + n, u + ["", ""]], [4 * mm, 24 * mm, 4 * mm, 26 * mm]) if narrow else ([a + n + u], [4 * mm, 22 * mm, 4 * mm, 26 * mm, 4 * mm, 40 * mm])
+    return Table(rows, colWidths=w, hAlign="LEFT", style=[("FONTSIZE", (0, 0), (-1, -1), 7), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("SPAN", (1, 1), (3, 1)) if narrow else ("FONTSIZE", (0, 0), (-1, -1), 7),
+                                                           ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)])
 
 
 def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: dict, gst: dict) -> list:
-    v, b, i = q.vehicle, x.breakdown, x.inputs
+    v, b = q.vehicle, x.breakdown
     lg = _logo(logo, 14 * mm, 32 * mm) or Paragraph(f"<b>{x.insurer}</b>", P8B)
     title = [Paragraph(f"<b>{x.insurer}</b>", _s("t", fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=colors.HexColor("#0F2D63"))),
              Paragraph("Motor Insurance Quotation", _s("t2", fontSize=10, leading=13)), Paragraph(f"{v.product_code or v.product_type} – {POLICY[v.policy_type]}", _s("t3", fontSize=9, leading=12))]
     head = Table([[lg, title, _meta(q, True)]], colWidths=[34 * mm, 83 * mm, 64 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     half = (W - 4 * mm) / 2
-    cust = _box("1.  Customer Details", _kv([("Customer Type", v.customer_type), ("Customer Name", v.customer_name), ("Mobile No.", v.mobile), ("Email ID", v.email),
-                                           ("Address", v.address)], [27 * mm, 3 * mm, half - 32 * mm]), half)
-    left = [("Reg. No.", v.reg_no), ("Make", v.make), ("Model", v.model), ("Variant", v.variant), ("Mfg. Year", v.manufacture_year)]
-    right = [("Fuel Type", v.fuel), ("kW" if v.electric else "CC", _n(v.cc)), ("Seating", v.seating), ("IDV (Rs)", _rs(v.idv)),
-             ("RTO", f"{v.rto_code or (v.reg_no or '')[:4]} {v.rto_location or ''}".strip()), ("Prev. NCB", f"{v.previous_ncb:g}%")]
-    vrows = [[Paragraph(a[0], P8), ":" if a[0] else "", Paragraph(str(a[1] if a[1] not in (None, "") else "-") if a[0] else "", P8), Paragraph(b_[0], P8), ":", Paragraph(str(b_[1] if b_[1] not in (None, "") else "-"), P8)]
-             for a, b_ in zip(left + [("", "")], right)]
-    vt = Table(vrows, colWidths=[17 * mm, 2.5 * mm, 27 * mm, 17 * mm, 2.5 * mm, half - 66 * mm])
-    vt.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
-    veh = _box("2.  Vehicle Details", vt, half)
-    pol = _box("3.  Policy Details", _side(_kv([("Product Category", v.product_type), ("Product", v.product_code or POLICY[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]),
-                                           _kv([("Policy Tenure", "1 Year"), ("Cover Type", COVER[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]), half, half), W)
-    lines = [*([("Base OD Premium", b.base_od)] if (b.gvw_loading or b.capacity_loading) else []),
-             *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []),
-             ("Adjusted Basic OD Premium" if (b.gvw_loading or b.capacity_loading) else "Basic Own Damage (OD) Premium", b.basic_od), ("OD Discount (-)", b.od_discount),
-             *([("IMT 23 (part of OD)", b.imt23)] if b.imt23 else []),
-             (f"No Claim Bonus (-) — previous {x.applied.get('previous_ncb', 0):g}% → applied {x.applied.get('ncb_percent', 0):g}%", b.ncb),
-             ("Net OD Premium" + (" (incl. IMT 23)" if b.imt23 else ""), b.net_od),
-             ("Third Party (TP) Premium", b.tp)]
-    lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner (1 year)", b.pa_owner), ("Unnamed PA", b.unnamed_pa), ("PA to Paid Driver / LL", b.paid_driver), ("LL to Coolies / Cleaners / Employees", b.ll_employees)) if val]
-    lines += [("Add-on Premium", b.addons), (f"GST @ {gst['od']:g}% (on OD + Add-ons)", b.gst_od), (f"GST @ {gst['tp']:g}% (on TP)", b.gst_tp)]
+    cust, veh, pol = _vehicle_boxes(q, x, half)
+    load = b.gvw_loading or b.capacity_loading
+    lines = []
+    if v.policy_type != "SATP":
+        lines += [("Basic OD Premium", b.base_od if load else b.basic_od),
+                  *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []),
+                  *([("Adjusted Basic OD Premium", b.basic_od)] if load else []), ("OD Discount (-)", b.od_discount),
+                  (f"No Claim Bonus (-) @ {x.applied.get('ncb_percent', 0):g}%", b.ncb),
+                  *([("IMT 23 (IMT Covers)", b.imt23)] if b.imt23 else []), (_addon_label(b), b.addons),
+                  ("<b>Net OD Premium (incl. Add-ons" + (" &amp; IMT Covers" if b.imt23 else "") + ")</b>", b.net_od + b.addons)]
+    if v.policy_type != "SAOD":
+        lines += [("Third Party (TP) Premium", b.tp)]
+        lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner", b.pa_owner), ("Unnamed PA", b.unnamed_pa),
+                                          ("PA to Paid Driver / Legal Liability", b.paid_driver), ("LL to Coolies / Cleaners", b.ll_employees)) if val]
+    lines += [(f"GST @ {gst['od']:g}% (on Net OD incl. Add-ons)", b.gst_od)] if v.policy_type != "SATP" else []
+    lines += [(f"GST @ {gst['tp']:g}% (on TP)", b.gst_tp)] if v.policy_type != "SAOD" else []
     ok = x.status not in STATUS_TEXT
     rows = [["S.No.", "Particulars", "Amount (Rs)"]] + [[str(n), Paragraph(l, P8), _rs(val) if ok else ""] for n, (l, val) in enumerate(lines, 1)]
     rows.append(["", Paragraph("<b>Final Premium (Rs)</b>", _s("fp", fontName="Helvetica-Bold", fontSize=11, leading=13)), _rs(b.final_premium) if ok else STATUS_TEXT[x.status]])
-    lw = 108 * mm
-    prem = _grid(rows, [11 * mm, 67 * mm, 30 * mm], final_row=len(rows) - 1)
-    prem.setStyle(TableStyle([("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (2, -1), "RIGHT")]))
-    ben = Table([[Paragraph(f"<font color='#1D4ED8'>&#9679;</font>&nbsp; <b>{t}</b>" + (f"<br/><font size=7 color='#64748B'>{s}</font>" if s else ""), P8)] for t, s in BENEFITS], colWidths=[W - lw - 4 * mm])
-    ben.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 1.6), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6)]))
+    lw = 106 * mm
     rw = W - lw - 4 * mm
-    covers = ADDON_COVERS + [c for c in b.addon_lines if c not in ADDON_COVERS]  # custom add-ons charged on this quote too
-    addon = _grid([["Add-on Cover", x.insurer], *[[c, Mark(x.availability.get(c, "unknown"))] for c in covers]], [52 * mm, 38 * mm])
-    corp = v.customer_type == "Corporate"
-    extra = [["Particulars", "Selected Option", "Premium (Rs)"],
-             ["PA to Owner Cover", "Not allowed (Corporate)" if corp else (f"Rs {(i.pa_owner_si or 1500000):,.0f}" if i.pa_owner else "Not Selected"), _rs(b.pa_owner)],
-             ["Unnamed PA Cover", f"Rs {i.unnamed_pa_si:,.0f} / person" if i.unnamed_pa else "Not Selected", _rs(b.unnamed_pa)],
-             [Paragraph("PA to Paid Driver / Legal Liability", P8), "Not applicable" if v.product_type in ("GCV", "Two Wheeler") else ("Selected" if i.ll_paid_driver else "Not Selected"), _rs(b.paid_driver)],
-             *([[Paragraph("LL to Coolies / Cleaners", P8), f"{i.ll_employees} person(s)", _rs(b.ll_employees)]] if v.product_type == "GCV" and i.ll_employees else []),
-             *([["IMT 23", "Selected — in Net OD", _rs(b.imt23)]] if b.imt23 else []),
-             ["TPPD Limit", "Rs 6,000 (restricted)" if i.tppd_restricted else "Rs 7.5 Lakh", f"-{_rs(b.tppd_discount)}" if b.tppd_discount else "Included"],
-             ["Other Covers", Paragraph(", ".join(k for k in b.addon_lines) or "Nil", P8), _rs(b.addons) if b.addons else "-"]]
-    ew = W - 94 * mm
-    ext = _grid(extra, [ew * 0.38, ew * 0.37, ew * 0.25])
+    prem = _grid(rows, [10 * mm, 66 * mm, 30 * mm], final_row=len(rows) - 1)
+    net_at = next((n for n, (l, _) in enumerate(lines, 1) if l.startswith("<b>Net OD")), None)
+    prem.setStyle(TableStyle([("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (2, -1), "RIGHT")]
+                             + ([("BACKGROUND", (0, net_at), (-1, net_at), SOFT), ("FONTNAME", (2, net_at), (2, net_at), "Helvetica-Bold")] if net_at else [])))
+    ben = Table([[Paragraph(f"<font color='#1D4ED8'>&#9679;</font>&nbsp; <b>{t}</b>" + (f" <font size=7 color='#64748B'>– {s}</font>" if s else ""), P8)] for t, s in BENEFITS], colWidths=[rw])
+    ben.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8)]))
+    covers = ADDON_COVERS + [c for c in b.addon_lines if c not in ADDON_COVERS]
+    addon = _grid([["Add-on Cover", "Availability"], *[[Paragraph(c, P8), Mark(x.availability.get(c, "unknown"))] for c in covers]], [rw - 24 * mm, 24 * mm])
+    ext = _grid([["Particulars", "Selected Option", "Premium (Rs)"], *[[r[0], Paragraph(r[1], CEN) if isinstance(r[1], str) else r[1], r[2]] for r in _extra_rows(q, x)]],
+                [lw * 0.42, lw * 0.36, lw * 0.22])
     ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER")]))
-    legend = Table([[Mark("available", center=False), "Available (Yes)", Mark("not_available", center=False), "Not Available (No)", Mark("unknown", center=False), "Not Confirmed / Not Applicable"]],
-                   colWidths=[4 * mm, 22 * mm, 4 * mm, 26 * mm, 4 * mm, 36 * mm], hAlign="LEFT", style=[("FONTSIZE", (0, 0), (-1, -1), 7), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")])
-    terms = Table([[Paragraph(f"{n}.&nbsp; {t}", P8)] for n, t in enumerate(TERMS, 1)], colWidths=[118 * mm], style=[("TOPPADDING", (0, 0), (-1, -1), 0.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8)])
-    notes = [r for r in x.reasons if "commission" not in r.lower()]
-    out = [head, Spacer(1, 2 * mm), _side(cust, veh, half, half), Spacer(1, 1.8 * mm), pol, Spacer(1, 1.8 * mm),
-           _side(_box("4.  Premium Breakup", prem, lw), _box(f"5.  Key Benefits ({x.insurer})", ben, rw), lw, rw), Spacer(1, 1.8 * mm),
-           _side(_box("6.  Add-on Coverage Availability", Table([[addon], [legend]]), 90 * mm), _box("7.  Additional Details", ext, ew), 90 * mm, ew), Spacer(1, 1.8 * mm),
-           _side(_box("8.  Important Terms &amp; Conditions (Summary)", terms, 120 * mm), _assist(contact, W - 124 * mm), 120 * mm, W - 124 * mm)]
-    if notes:
-        out += [Spacer(1, 1.5 * mm), Paragraph("Note: " + "; ".join(notes), P7G)]
-    return out
+    right = Table([[_box(f"5.  Key Benefits ({x.insurer})", ben, rw)], [Spacer(1, 1.5 * mm)], [_box("6.  Add-on Coverage Availability", Table([[addon], [_legend(True)]], colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), rw)]],
+                  colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
+    left = Table([[_box("4.  Premium Breakup", prem, lw)], [Spacer(1, 1.5 * mm)], [_box("7.  Additional Details", ext, lw)]],
+                 colWidths=[lw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
+    return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, right, lw, rw), Spacer(1, 1.5 * mm),
+            _side(_box("8.  Important Terms &amp; Conditions (incl. NCB)", _terms(W - 58 * mm), W - 58 * mm), _assist(contact, 54 * mm), W - 58 * mm, 54 * mm)]
 
 
-def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], contact: dict) -> list:
+def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], contact: dict, gst: Optional[dict] = None) -> list:
     v = q.vehicle
     title = [Paragraph("<b>Motor Insurance Quotation – Comparison</b>", _s("ct", fontName="Helvetica-Bold", fontSize=15, leading=19, textColor=colors.HexColor("#0F2D63"))),
-             Paragraph(f"Vehicle: {v.reg_no or '-'} &nbsp;|&nbsp; {' '.join(filter(None, [v.make, v.model, v.variant]))}{f' ({v.manufacture_year})' if v.manufacture_year else ''}", _s("c2", fontSize=10, leading=13)),
-             Paragraph(f"Customer: {v.customer_name} &nbsp;|&nbsp; {v.product_code or v.product_type} – {POLICY[v.policy_type]} &nbsp;|&nbsp; IDV: Rs {_rs(v.idv)}", _s("c3", fontSize=9, leading=12))]
+             Paragraph(f"{v.product_code or v.product_type} – {POLICY[v.policy_type]}", _s("c3", fontSize=9, leading=12))]
     head = Table([[title, _meta(q, False)]], colWidths=[117 * mm, 64 * mm], style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])
-    first = 44 * mm
+    half = (W - 4 * mm) / 2
+    first_ok = next((x for x in quotes if x.applied.get("ncb_percent") is not None), quotes[0])
+    cust, veh, pol = _vehicle_boxes(q, first_ok, half)
+    first = 52 * mm
     col = (W - first) / len(quotes)
-    hdr = ["Particulars"] + [[x for x in (_logo(logos.get(x.insurer), 9 * mm, col - 4 * mm), Paragraph(f"<b>{x.insurer}</b>", CENB)) if x] for x in quotes]
+    hdr = [Paragraph("<b>Particulars</b>", P8)] + [_ins_head(logos.get(x.insurer), x.insurer, col, 8 * mm) for x in quotes]
+    od, tp = v.policy_type != "SATP", v.policy_type != "SAOD"
     imt = any(x.breakdown.imt23 for x in quotes)
-    lines = [("Basic OD Premium (Rs)", "basic_od"), ("OD Discount (Rs)", "od_discount"), *([("IMT 23 (Rs) — part of OD", "imt23")] if imt else []), ("No Claim Bonus (Rs)", "ncb"),
-             ("Net OD Premium (Rs)" + (" — incl. IMT 23" if imt else ""), "net_od"), ("Third Party Premium (Rs)", "tp")]
-    n_top = len(lines)
-    extras = [("PA / LL & Other Covers (Rs)", None)]
-    lines += [("Add-on Premium (Rs)", "addons"), ("GST (Rs)", "gst")]
+    load = any(x.breakdown.gvw_loading or x.breakdown.capacity_loading for x in quotes)
+    lines = []
+    if od:
+        lines += [*([("Basic OD Premium", "base_od"), ("OD Loading (GVW / Capacity)", "_load"), ("Adjusted Basic OD Premium", "basic_od")] if load else [("Basic OD Premium", "basic_od")]),
+                  ("OD Discount (-)", "od_discount"), ("No Claim Bonus (-)", "ncb"), *([("IMT 23 (IMT Covers)", "imt23")] if imt else []), ("Selected Add-on Premiums", "addons"),
+                  ("Net OD Premium (incl. Add-ons" + (" & IMT" if imt else "") + ")", "net_od_incl")]
+    if tp:
+        lines += [("Third Party Premium", "tp"), ("PA / Legal Liability & TPPD", "_pa")]
+    lines += [("GST", "gst")]
     rows = [hdr]
-    for l, k in lines[:n_top]:
-        rows.append([l, *[_value(x, k) for x in quotes]])
-    for l, _ in extras:
-        rows.append([l, *[(STATUS_TEXT[x.status] if x.status in STATUS_TEXT else _rs(x.breakdown.pa_owner + x.breakdown.unnamed_pa + x.breakdown.paid_driver + x.breakdown.ll_employees - x.breakdown.tppd_discount)) for x in quotes]])
-    for l, k in lines[n_top:]:
-        rows.append([l, *[_value(x, k) for x in quotes]])
-    rows.append(["Final Premium (Rs)", *[_value(x, "final_premium") for x in quotes]])
+    for l, k in lines:
+        cells = []
+        for x in quotes:
+            bb = x.breakdown
+            if x.status in STATUS_TEXT:
+                cells.append(STATUS_TEXT[x.status])
+            elif k == "_load":
+                cells.append(_rs(bb.gvw_loading + bb.capacity_loading))
+            elif k == "_pa":
+                cells.append(_rs(bb.pa_owner + bb.unnamed_pa + bb.paid_driver + bb.ll_employees - bb.tppd_discount))
+            else:
+                cells.append(_value(x, k))
+        rows.append([Paragraph(l, P8), *cells])
+    rows.append([Paragraph("<b>Final Premium (Rs)</b>", P8B), *[_value(x, "final_premium") for x in quotes]])
     comp = _grid(rows, [first] + [col] * len(quotes), header_bg=colors.white, final_row=len(rows) - 1)
-    comp.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("BACKGROUND", (0, n_top - 1), (-1, n_top - 1), SOFT), ("FONTNAME", (0, n_top - 1), (-1, n_top - 1), "Helvetica-Bold"),
-                              ("LINEBELOW", (0, 0), (-1, 0), 0.8, NAVY)]))
-    ahdr = ["Add-on Coverage Availability"] + [[x for x in (_logo(logos.get(x.insurer), 6 * mm, col - 4 * mm), Paragraph(f"<b>{x.insurer}</b>", _s("ah", fontSize=7, leading=8, alignment=1, fontName="Helvetica-Bold"))) if x] for x in quotes]
-    add = _grid([ahdr, *[[c, *[Mark(x.availability.get(c, "unknown")) for x in quotes]] for c in ADDON_COVERS + sorted({c for x in quotes for c in x.breakdown.addon_lines} - set(ADDON_COVERS))]], [first] + [col] * len(quotes))
-    add.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, LINE)]))
-    legend = Table([[Mark("available", center=False), "Available (Yes)", Mark("not_available", center=False), "Not Available (No)", Mark("unknown", center=False), "Not Confirmed / Not Applicable"]],
-                   colWidths=[4 * mm, 24 * mm, 4 * mm, 28 * mm, 4 * mm, 40 * mm], hAlign="LEFT", style=[("FONTSIZE", (0, 0), (-1, -1), 7.5), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")])
-    notes = [Paragraph(f"<b>{x.insurer}:</b> {'; '.join(r for r in x.reasons if 'commission' not in r.lower())}", P7G) for x in quotes if x.reasons]
-    terms = Table([[Paragraph(f"{n}.&nbsp; {t}", P8)] for n, t in enumerate(TERMS[:4], 1)], colWidths=[118 * mm], style=[("TOPPADDING", (0, 0), (-1, -1), 0.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8)])
-    return [head, Spacer(1, 4 * mm), comp, Spacer(1, 4 * mm), add, Spacer(1, 1.5 * mm), legend, Spacer(1, 2 * mm), *notes, Spacer(1, 3 * mm),
-            KeepTogether(_side(terms, _assist(contact, W - 124 * mm), 120 * mm, W - 124 * mm))]
+    net_at = next((n for n, (_, k) in enumerate(lines, 1) if k == "net_od_incl"), None)
+    comp.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("ALIGN", (0, 0), (0, -1), "LEFT"), ("VALIGN", (0, 0), (-1, 0), "BOTTOM"), ("BOX", (0, 0), (-1, -1), 0.5, LINE),
+                              ("LINEBELOW", (0, 0), (-1, 0), 0.8, NAVY), ("LINEBEFORE", (1, 0), (-1, -1), 0.3, LINE)]
+                             + ([("BACKGROUND", (0, net_at), (-1, net_at), SOFT), ("FONTNAME", (1, net_at), (-1, net_at), "Helvetica-Bold")] if net_at else [])))
+    covers = ADDON_COVERS + sorted({c for x in quotes for c in x.breakdown.addon_lines} - set(ADDON_COVERS))
+    ahdr = [Paragraph("<b>Add-on Cover</b>", P8)] + [_ins_head(logos.get(x.insurer), x.insurer, col, 5 * mm, 7) for x in quotes]
+    add = _grid([ahdr, *[[Paragraph(c, P8), *[Mark(x.availability.get(c, "unknown")) for x in quotes]] for c in covers]], [first] + [col] * len(quotes))
+    add.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, LINE), ("VALIGN", (0, 0), (-1, 0), "BOTTOM"), ("LINEBEFORE", (1, 0), (-1, -1), 0.3, LINE)]))
+    # 7. Additional details: selected option (same for every insurer) + premium per insurer
+    base = _extra_rows(q, quotes[0])
+    ext_rows = [[Paragraph("<b>Particulars</b>", P8), Paragraph("<b>Selected Option</b>", P8)] + [Paragraph(f"<b>{x.insurer}</b>", _s("eh", fontSize=7, leading=8.5, alignment=1, fontName="Helvetica-Bold")) for x in quotes]]
+    for n, r in enumerate(base):
+        ext_rows.append([Paragraph(r[0], P8) if isinstance(r[0], str) else r[0], Paragraph(r[1], P7) if isinstance(r[1], str) else r[1], *[(STATUS_TEXT[x.status] if x.status in STATUS_TEXT else _extra_rows(q, x)[n][2]) for x in quotes]])
+    ecol = (W - 60 * mm) / len(quotes)
+    ext = _grid(ext_rows, [34 * mm, 26 * mm] + [ecol] * len(quotes))
+    ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("LINEBEFORE", (2, 0), (-1, -1), 0.3, LINE), ("FONTSIZE", (1, 1), (1, -1), 7)]))
+    ben = Paragraph(" &nbsp;&nbsp; ".join(f"<font color='#1D4ED8'>&#9679;</font> {t}" for t, _ in BENEFITS), P8)
+    return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
+            _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Key Benefits", ben, W), Spacer(1, 1.5 * mm),
+            _box("6.  Add-on Coverage Availability", Table([[add], [_legend()]], colWidths=[W], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), W),
+            Spacer(1, 1.5 * mm), _box("7.  Additional Details", ext, W), Spacer(1, 1.5 * mm),
+            _side(_box("8.  Important Terms &amp; Conditions (incl. NCB)", _terms(W - 58 * mm), W - 58 * mm), _assist(contact, 54 * mm), W - 58 * mm, 54 * mm)]
 
 
 def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], footer: str, contact: Optional[dict] = None, gst: Optional[dict] = None,
                   single: bool = False) -> bytes:
-    """single=True with several insurers → only the one-sheet comparison (used for WhatsApp sharing)."""
+    """One A4 page: a single insurer → the detailed quotation; several insurers → the complete comparison quotation (single kept for callers)."""
     contact = contact or {}
     gst = gst or {"od": 18, "tp": 18}
     buf = io.BytesIO()
 
     def make_pages() -> list:  # fresh flowables per build pass (reportlab mutates them while laying out)
-        pages: list = []
-        if len(quotes) > 1:
-            pages += _comparison_page(q, quotes, logos, contact)
-            for x in ([] if single else quotes):
-                if x.status not in ("declined", "restricted", "ineligible"):
-                    pages += [PageBreak(), *_detail_page(q, x, logos.get(x.insurer), contact, gst)]
-        else:
-            pages += _detail_page(q, quotes[0], logos.get(quotes[0].insurer), contact, gst)
-        return pages
+        flows = _comparison_page(q, quotes, logos, contact, gst) if len(quotes) > 1 else _detail_page(q, quotes[0], logos.get(quotes[0].insurer), contact, gst)
+        return [KeepInFrame(W + 1, FRAME_H, flows, mode="shrink")]  # always one A4 page (spacing is compact; shrinks only if still too tall)
     total = {"n": 0}
 
     def foot(canvas, doc):
