@@ -12,8 +12,18 @@ CalcPolicyType = Literal["Package", "SAOD", "SATP"]
 Availability = Literal["available", "not_available", "unknown"]
 ADDON_COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"]
 QuoteStatus = Literal["ok", "declined", "incomplete", "ineligible", "restricted"]
-MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings"]
-MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings"]
+MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings"]
+MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings"]
+
+
+class PcvCapacityLoadingRow(BaseModel):
+    """PCV OD loading by carrying capacity (passengers excl. driver): min_passengers < pax ≤ max_passengers → amount ₹, added to Basic OD before discount."""
+    insurer: Optional[str] = None  # blank = all insurers; an insurer-specific row wins
+    segments: List[str] = ["Bus", "School Bus"]  # PCV kinds it applies to (blank = all)
+    min_passengers: int = Field(ge=0)
+    max_passengers: int = Field(ge=1)
+    amount: float = Field(ge=0)
+    note: Optional[str] = None
 
 
 class GvwLoadingRow(BaseModel):
@@ -183,7 +193,7 @@ class EligibilityRow(BaseModel):
 
 MASTER_MODELS = {"od_rates": OdRateRow, "tp_rates": TpRateRow, "od_discounts": OdDiscountRow, "addon_rates": AddonRateRow,
                  "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow,
-                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow}
+                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow, "pcv_capacity_loadings": PcvCapacityLoadingRow}
 
 
 class MasterIn(BaseModel):
@@ -317,6 +327,7 @@ class InsurerInputs(BaseModel):
 class Breakdown(BaseModel):
     base_od: float = 0  # tariff / portal Basic OD before GVW loading
     gvw_loading: float = 0  # GCV only, tariff-rated (never on a portal Basic OD, never on TP)
+    capacity_loading: float = 0  # PCV carrying-capacity loading, tariff-rated only
     basic_od: float = 0  # adjusted Basic OD = base_od + gvw_loading
     od_discount: float = 0
     ncb: float = 0

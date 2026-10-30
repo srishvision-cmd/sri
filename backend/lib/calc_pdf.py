@@ -173,8 +173,9 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     veh = _box("2.  Vehicle Details", vt, half)
     pol = _box("3.  Policy Details", _side(_kv([("Product Category", v.product_type), ("Product", v.product_code or POLICY[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]),
                                            _kv([("Policy Tenure", "1 Year"), ("Cover Type", COVER[v.policy_type])], [30 * mm, 3 * mm, half - 33 * mm]), half, half), W)
-    lines = [*([("Base OD Premium", b.base_od), ("GVW Loading", b.gvw_loading)] if b.gvw_loading else []),
-             ("Adjusted Basic OD Premium" if b.gvw_loading else "Basic Own Damage (OD) Premium", b.basic_od), ("OD Discount (-)", b.od_discount),
+    lines = [*([("Base OD Premium", b.base_od)] if (b.gvw_loading or b.capacity_loading) else []),
+             *([("GVW Loading", b.gvw_loading)] if b.gvw_loading else []), *([("Carrying Capacity Loading", b.capacity_loading)] if b.capacity_loading else []),
+             ("Adjusted Basic OD Premium" if (b.gvw_loading or b.capacity_loading) else "Basic Own Damage (OD) Premium", b.basic_od), ("OD Discount (-)", b.od_discount),
              *([("IMT 23 (part of OD)", b.imt23)] if b.imt23 else []),
              (f"No Claim Bonus (-) — previous {x.applied.get('previous_ncb', 0):g}% → applied {x.applied.get('ncb_percent', 0):g}%", b.ncb),
              ("Net OD Premium" + (" (incl. IMT 23)" if b.imt23 else ""), b.net_od),

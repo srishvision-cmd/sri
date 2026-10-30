@@ -45,6 +45,9 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "min_cc", label: "CC >", type: "number" }, { key: "max_cc", label: "CC ≤", type: "number" }, { key: "min_age", label: "Age ≥", type: "number" }, { key: "max_age", label: "Age <", type: "number" },
     { key: "rate_percent", label: "Rate % of IDV", type: "number" }, { key: "term_years", label: "OD term (years)", type: "select", options: ["1", "3", "5"] },
     { ...insF, label: "Insurer (long-term; blank = all)" }] },
+  pcv_capacity_loadings: { title: "PCV Carrying Capacity Loading", fields: [{ ...insF, label: "Insurer (blank = all)" }, { key: "segments", label: "PCV kinds (comma; blank = all)", type: "list" },
+    { key: "min_passengers", label: "Passengers above", type: "number" }, { key: "max_passengers", label: "Passengers up to", type: "number" },
+    { key: "amount", label: "Loading ₹", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
   gvw_loadings: { title: "GVW Loading (GCV OD)", fields: [{ ...insF, label: "Insurer (blank = all)" }, { key: "threshold_kg", label: "Free up to GVW (kg)", type: "number" },
     { key: "step_kg", label: "Per every (kg) or part", type: "number" }, { key: "amount_per_step", label: "Loading ₹ per step", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
   tp_rates: { title: "TP / Statutory Rates", fields: [prod, { key: "label", label: "Label", type: "text" }, { key: "segment", label: "Segment", type: "text" }, { key: "electric", label: "Electric", type: "bool" },
@@ -157,7 +160,7 @@ function MasterTable({ kind, insurers }: { kind: Kind; insurers: string[] }) {
     if (f.type === "bool") return <Checkbox data-testid={`master-${kind}-${f.key}`} checked={!!val} onCheckedChange={(c) => setForm((p) => ({ ...p, [f.key]: !!c }))} />;
     if (f.type === "select" || f.key === "insurer") {
       const cur = String(val ?? "");
-      const base = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" || kind === "od_rates" || kind === "gvw_loadings" ? ["", ...insurers] : insurers) : f.src ? [...(kind === "od_discounts" ? [""] : []), ...srcOpts(f.src)] : f.options ?? [];
+      const base = f.key === "insurer" ? (kind === "tppd_discounts" || kind === "eligibility" || kind === "od_rates" || kind === "gvw_loadings" || kind === "pcv_capacity_loadings" ? ["", ...insurers] : insurers) : f.src ? [...(kind === "od_discounts" ? [""] : []), ...srcOpts(f.src)] : f.options ?? [];
       const opts = cur && !base.includes(cur) ? [...base, cur] : base;
       return <SimpleSelect testId={`master-${kind}-${f.key}`} className="w-full" value={String(val ?? "")} onChange={(x) => setForm((p) => ({ ...p, [f.key]: x }))} placeholder={f.label} options={opts.map((o) => ({ value: o, label: o || "All" }))} />;
     }

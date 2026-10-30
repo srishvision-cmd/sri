@@ -1,7 +1,7 @@
 """Motor Insurance Calculator: masters, insurer restriction, quotations, PDF (streamed only), Policy MIS conversion."""
 import io
 import re
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -44,6 +44,7 @@ async def _audit(user: User, entity: str, entity_id: str, action: str, note: Opt
 async def _ensure_seed() -> None:
     await _ensure_tppd_seed()
     await _ensure_gvw_loading_seed()
+    await _ensure_pcv_matrix_seed()
     await _ensure_tariff_seed()
     await _ensure_long_term_tp_seed()
 
@@ -62,6 +63,31 @@ async def _ensure_tariff_seed() -> None:
         return
     rows = [MasterRow(kind="od_rates", data=d, effective_from=SEED_FROM, updated_by_name="India Motor Tariff (seed)").model_dump() for d in OD_DEFAULTS]
     rows += [MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="TP rates (seed)").model_dump() for d in TP_DEFAULTS]
+    await db.calc_masters.insert_many(rows)
+
+
+PCV_MATRIX_SRC = "Supplied PCV OD matrix (Oct 2026)"
+
+
+async def _ensure_pcv_matrix_seed() -> None:
+    """Supplied common PCV matrix for 4W PCV > 6 passengers (Bus / School Bus), all zones: <5 yrs 1.680%, 5–7 yrs 1.722%, >7 yrs 1.764%;
+    carrying-capacity loading ≤18 ₹350, 18–36 ₹450, 36–60 ₹550, >60 ₹680. Runs once: older Bus / School Bus OD rows are end-dated
+    (kept for history, never deleted); insurer-specific rows can be added on top in the masters."""
+    if await db.calc_masters.count_documents({"kind": "od_rates", "updated_by_name": PCV_MATRIX_SRC}, limit=1):
+        return
+    t = today_iso()
+    y = (date.fromisoformat(t) - timedelta(days=1)).isoformat()
+    await db.calc_masters.update_many({"kind": "od_rates", "active": True, "data.product_type": "PCV", "data.segment": {"$in": ["Bus", "School Bus"]},
+                                       "data.insurer": {"$in": [None, ""]}, "$or": [{"effective_to": None}, {"effective_to": {"$gte": t}}]},
+                                      {"$set": {"effective_to": y}})
+    rows = [MasterRow(kind="od_rates", data={"product_type": "PCV", "zone": z, "segment": seg, "min_cc": 0, "max_cc": 999999, "min_age": a0, "max_age": a1,
+                                             "min_gvw": 0, "max_gvw": 9999999, "rate_percent": r, "term_years": 1, "insurer": None},
+                      effective_from=t, updated_by_name=PCV_MATRIX_SRC).model_dump()
+            for seg in ("Bus", "School Bus") for z in ("A", "B", "C") for a0, a1, r in ((0, 5, 1.680), (5, 7, 1.722), (7, 99, 1.764))]
+    if not await db.calc_masters.count_documents({"kind": "pcv_capacity_loadings"}, limit=1):
+        rows += [MasterRow(kind="pcv_capacity_loadings", data={"insurer": None, "segments": ["Bus", "School Bus"], "min_passengers": lo, "max_passengers": hi,
+                                                                "amount": amt, "note": PCV_MATRIX_SRC}, effective_from=t, updated_by_name=PCV_MATRIX_SRC).model_dump()
+                 for lo, hi, amt in ((0, 18, 350), (18, 36, 450), (36, 60, 550), (60, 9999, 680))]
     await db.calc_masters.insert_many(rows)
 
 

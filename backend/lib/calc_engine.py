@@ -330,6 +330,18 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                     b.gvw_loading = _f(load)
                 applied["gvw_loading"] = {"id": lr[0]["id"], "excess_kg": float(excess), "units": units, "per_step": d["amount_per_step"], "step_kg": d["step_kg"],
                                           "threshold_kg": d["threshold_kg"], "amount": _f(load), "version": lr[0].get("version")}
+        if v.product_type == "PCV" and applied.get("od_rate"):  # carrying-capacity loading (tariff-rated only; a portal Basic OD already includes it)
+            pax = passengers_of(v)
+            cl = sorted([r for r in m.get("pcv_capacity_loadings", [])
+                         if (not r["data"].get("insurer") or same_family(r["data"]["insurer"], inp.insurer))
+                         and (not r["data"].get("segments") or (v.pcv_kind in r["data"]["segments"]))
+                         and r["data"]["min_passengers"] < pax <= r["data"]["max_passengers"]],
+                        key=lambda r: not r["data"].get("insurer"))
+            if cl:
+                load = _m(D(str(cl[0]["data"]["amount"])))
+                basic += load
+                b.capacity_loading = _f(load)
+                applied["capacity_loading"] = {"id": cl[0]["id"], "passengers": pax, "amount": _f(load), "version": cl[0].get("version")}
         disc_pct = inp.od_discount_percent
         ncb_pct, ncb_note, ncb_review = ncb_check(v, s, age)
         applied["previous_ncb"], applied["ncb_note"] = v.previous_ncb, ncb_note
@@ -394,7 +406,7 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 b.imt23 = _f(_m(inp.addon_premiums["IMT 23"]))
                 applied["imt23"] = {"source": "insurer portal", "amount": b.imt23}
             elif basic > 0:
-                base_od = D(str(b.base_od)) or basic
+                base_od = basic - D(str(b.gvw_loading))  # IMT 23 base: Basic OD incl. carrying-capacity loading, excl. GVW loading
                 basis = next((b_ for k_, b_ in s.imt23_basis_by_insurer.items() if same_family(k_, inp.insurer)), s.imt23_basis)
                 if basis == "gross_od":  # 15% of the gross Basic OD before any discount
                     b.imt23 = _f(_m(basic * D(str(s.imt23_percent)) / 100))
