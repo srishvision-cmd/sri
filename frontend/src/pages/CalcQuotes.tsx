@@ -9,7 +9,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { apiGet, apiGetDownload, apiGetOpen, apiPost } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
-import { downloadAndOpenWhatsApp, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
+import { downloadAndOpenWhatsApp, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { CalcMeta, Quotation, QuotePage, User } from "@/lib/types";
@@ -73,8 +73,9 @@ export default function CalcQuotes() {
   const clear = () => { setDraft(EMPTY); setApplied(EMPTY); setQ(""); setSearch(""); setPage(1); };
   const setF = (k: keyof Filters) => (v: string) => setDraft((p) => ({ ...p, [k]: v }));
   const win = Array.from({ length: Math.min(5, pages) }, (_, i) => Math.min(Math.max(1, page - 2), Math.max(1, pages - 4)) + i);
+  const waPath = (x: Quotation) => `/calculator/quotes/${x.id}/pdf?sheet=single&rev=${x.revision}`;
   const share = (x: Quotation) => {
-    const args = [`/calculator/quotes/${x.id}/pdf?sheet=single`, x.number, x.vehicle.mobile, quoteMessage(x.number, x.vehicle, x.quotes)] as const;
+    const args = [waPath(x), x.number, x.vehicle.mobile, quoteMessage(x.number, x.vehicle, x.quotes)] as const;
     shareQuoteOnWhatsApp(...args).then((how) => shareToast(how, toast, () => { downloadAndOpenWhatsApp(...args).then((h) => shareToast(h, toast, () => {})).catch(onError); })).catch(onError);
   };
   const renderActions = (x: Quotation, pre = "quote") => {
@@ -84,7 +85,8 @@ export default function CalcQuotes() {
                       <div className="flex items-center gap-1">
         {canEdit ? <Link to={`/calculator?id=${x.id}`} title="Edit" data-testid={`${pre}-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-7" />}
         <button type="button" title="Download PDF" data-testid={`${pre}-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `Quotation_${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
-        <button type="button" title={waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]")} onClick={() => share(x)}><MessageCircle className="size-4" /></button>
+        <button type="button" title={waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]")} onPointerEnter={() => preparePdf(waPath(x), x.number)} onFocus={() => preparePdf(waPath(x), x.number)} onTouchStart={() => preparePdf(waPath(x), x.number)}
+            onClick={() => share(x)}><MessageCircle className="size-4" /></button>
         <button type="button" title={x.verified_by_name ? `Verified by ${x.verified_by_name}` : me.role === "agent" ? "Verification by back office" : "Verify"} data-testid={`${pre}-verify-${x.number}`} disabled={me.role === "agent" || !!x.verified_by_name || verify.isPending}
           className={cn(iconBtn, "border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF]")} onClick={() => verify.mutate(x.id)}><BadgeCheck className="size-4" /></button>
         <DropdownMenu>

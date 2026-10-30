@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { ApiError, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
-import { downloadAndOpenWhatsApp, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
+import { downloadAndOpenWhatsApp, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -243,7 +243,7 @@ export default function Calculator() {
     const qs = quotes.filter((q) => sel.includes(q.insurer));
     setPdfBusy(true);
     try {
-      const args = [`${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs)] as const;
+      const args = [waPath ?? `${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs)] as const;
       const how = await shareQuoteOnWhatsApp(...args);
       shareToast(how, toast, () => { downloadAndOpenWhatsApp(...args).then((h) => shareToast(h, toast, () => {})).catch((e) => toast.error(errorMessage(e))); });
     } catch (e) {
@@ -253,6 +253,9 @@ export default function Calculator() {
     }
   };
   const pdfUrl = (inline: boolean) => savedId ? `/api/calculator/quotes/${savedId}/pdf?insurers=${encodeURIComponent((pdfPick.length ? pdfPick : cols).join("|"))}${inline ? "&inline=true" : ""}` : null;
+  const savedRev = savedId ? qc.getQueryData<Quotation>(["calc-quote", savedId])?.revision : undefined;
+  const waPath = (() => { const p = pdfUrl(false)?.replace(/^\/api/, ""); return p ? `${p}&sheet=single&rev=${savedRev ?? 0}` : null; })();
+  useEffect(() => { if (waPath && savedId && savedNo) preparePdf(waPath, savedNo); }, [waPath, savedId, savedNo]);  // PDF ready before the WhatsApp tap
   const reset = () => { setV(BLANK); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
   const showComm = meta.data?.can_see_commission ?? false;
   const covers = meta.data?.addon_covers ?? [];
@@ -584,7 +587,10 @@ export default function Calculator() {
 
         {/* 3 — Premium comparison + add-on availability */}
         <Card n={3} title="Premium Comparison" sub="(Per Insurance Company)" testId="calc-comparison-card" className="lg:col-span-2"
-          right={cols.length > 0 && <label className="flex items-center gap-1.5 text-[12px] text-[#334155]"><Checkbox data-testid="calc-portal-edit" checked={portalEdit || v.product_type === "Private Car"} disabled={v.product_type === "Private Car"} onCheckedChange={(c) => setPortalEdit(!!c)} /> Enter insurer portal values</label>}>
+          right={cols.length > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <label className="flex items-center gap-1.5 text-[12px] text-[#334155]"><Checkbox data-testid="calc-portal-edit" checked={portalEdit || v.product_type === "Private Car"} disabled={v.product_type === "Private Car"} onCheckedChange={(c) => setPortalEdit(!!c)} /> Enter insurer portal values</label>
+            {v.policy_type !== "SATP" && <label className="flex items-center gap-1.5 text-[12px] text-[#334155]"><Checkbox data-testid="calc-addon-edit" checked={addonEdit} onCheckedChange={(c) => setAddonEdit(!!c)} /> Enter add-on premiums from portal</label>}
+          </div>}>
           {cols.length === 0 ? <p className="py-6 text-center text-sm text-[#64748B]">Select one or more insurance companies.</p> : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse" data-testid="calc-comparison-table">
@@ -720,7 +726,6 @@ export default function Calculator() {
               <div className="mt-2 rounded-lg border-2 border-[#E879F9] p-2" data-testid="calc-addon-availability">
                 <div className="mb-1 flex items-center">
                   <p className="text-[14px] font-semibold text-[#1E3A8A]">Add-on Coverage Availability <span className="font-normal text-[#2563EB]">(Yes / No)</span></p>
-                  {v.policy_type !== "SATP" && <label className="ml-auto flex items-center gap-1.5 text-[11px] text-[#334155]"><Checkbox data-testid="calc-addon-edit" checked={addonEdit} onCheckedChange={(c) => setAddonEdit(!!c)} /> Enter add-on premiums from portal</label>}
                 </div>
                 <table className="w-full border-collapse text-[12px]">
                   <thead><tr className="border-b border-[#E2E8F0] bg-[#F8FAFC]"><th className="w-60 px-2 py-1 text-left font-semibold text-[#0F172A]">Add-on Cover</th>{cols.map((n) => <th key={n} className="min-w-36 border-l border-[#E2E8F0] px-2 py-1"><InsurerHead name={n} has={hasLogo(n)} compact /></th>)}</tr></thead>
