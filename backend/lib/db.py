@@ -33,6 +33,12 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("client_upload_id", ASCENDING)], name="client_upload_id", unique=True,
                    partialFilterExpression={"client_upload_id": {"$type": "string"}}),
     ],
+    "calc_quotes": [
+        IndexModel([("created_at", DESCENDING)], name="created_desc"),
+        IndexModel([("reg_norm", ASCENDING)], name="reg_norm"),
+        IndexModel([("agent_id", ASCENDING), ("created_at", DESCENDING)], name="agent_created"),
+        IndexModel([("conversion.status", ASCENDING), ("created_at", DESCENDING)], name="conv_created"),
+    ],
 }
 
 

@@ -1,7 +1,7 @@
 """Motor Insurance Calculator: masters, insurer restriction, quotations, PDF (streamed only), Policy MIS conversion."""
 import io
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -15,8 +15,9 @@ from lib.commission import commissions_for
 from lib.dates import today_iso
 from lib.db import db
 from lib.insurer_names import same_family
+from lib.quote_match import apply_match, reg_norm
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, TpRateRow, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, TpRateRow, QuotePage, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -600,12 +601,70 @@ async def create_quote(body: QuoteIn, user: User = Depends(staff)):
     s = await _settings()
     q = Quotation(number=f"Q-{month}-{seq:04d}", vehicle=body.vehicle, quotes=quotes, agent_id=agent_id, agent_name=(agent or {}).get("full_name"),
                   created_by_id=user.id, created_by_name=user.full_name, settings_version=s.version)
-    await db.calc_quotes.insert_one(q.model_dump())
+    await db.calc_quotes.insert_one({**q.model_dump(), "reg_norm": reg_norm(q.vehicle.reg_no)})
     await _audit(user, "quotation", q.id, "created", f"{q.number} · {len(quotes)} insurer(s)")
+    await _auto_match(q.id)
     for x in quotes:
         if x.applied.get("decline_overridden"):
             await _audit(user, "quotation", q.id, "decline overridden", f"{x.insurer}: {x.inputs.override_reason}")
     return _out(q.model_dump(), user)
+
+
+async def _auto_match(id: str) -> None:
+    d = await db.calc_quotes.find_one({"id": id, "conversion.status": {"$ne": "converted"}}, {"_id": 0, "revisions": 0})
+    if d:
+        try:
+            await apply_match(d)
+        except Exception:
+            pass  # matching is advisory — never blocks saving a quotation
+
+
+QUOTE_SORT = {"number": "number", "created_at": "created_at", "customer": "vehicle.customer_name", "partner": "agent_name", "vehicle": "vehicle.reg_no",
+              "premium": "quotes.breakdown.final_premium", "status": "status", "conversion": "conversion.status"}
+
+
+@router.get("/quotes/page", response_model=QuotePage)
+async def quotes_page(q: Optional[str] = None, date_from: Optional[str] = None, date_to: Optional[str] = None, product: Optional[str] = None,
+                      insurer: Optional[str] = None, partner: Optional[str] = None, status: Optional[Literal["draft", "finalised"]] = None,
+                      conversion: Optional[Literal["converted", "pending", "not_matched"]] = None, sort: str = "created_at", order: Literal["asc", "desc"] = "desc",
+                      page: int = 1, size: int = 25, user: User = Depends(staff)):
+    """Server-side filtered / sorted / paginated Quote List (scope: agents see only their own quotations)."""
+    and_: list = [_scope(user)] if _scope(user) else []
+    if q and q.strip():
+        t = re.escape(q.strip())
+        rn = reg_norm(q)
+        and_.append({"$or": [{"number": {"$regex": t, "$options": "i"}}, {"vehicle.customer_name": {"$regex": t, "$options": "i"}}, {"vehicle.reg_no": {"$regex": t, "$options": "i"}},
+                             {"agent_name": {"$regex": t, "$options": "i"}}, {"conversion.policy_number": {"$regex": t, "$options": "i"}}, {"vehicle.mobile": {"$regex": t}},
+                             *([{"reg_norm": {"$regex": re.escape(rn)}}] if len(rn) >= 3 else [])]})
+    rng = {}
+    if date_from:
+        rng["$gte"] = datetime.fromisoformat(f"{date_from[:10]}T00:00:00+05:30")
+    if date_to:
+        rng["$lt"] = datetime.fromisoformat(f"{date_to[:10]}T00:00:00+05:30") + timedelta(days=1)
+    if rng:
+        and_.append({"created_at": rng})
+    if product:
+        and_.append({"vehicle.product_type": product})
+    if insurer:
+        and_.append({"quotes.insurer": insurer})
+    if partner:
+        and_.append({"agent_id": partner})
+    if status:
+        and_.append({"status": status})
+    if conversion == "converted":
+        and_.append({"conversion.status": "converted"})
+    elif conversion == "pending":
+        and_.append({"$or": [{"conversion.status": "review"}, {"conversion.status": {"$in": ["not_checked", None]}, "reg_norm": {"$regex": "^.{6,}$"}}]})
+    elif conversion == "not_matched":
+        and_.append({"$or": [{"conversion.status": "not_found"}, {"conversion.status": {"$in": ["not_checked", None]}, "reg_norm": {"$not": {"$regex": "^.{6,}$"}}}]})
+    if size not in (25, 50, 100):
+        raise HTTPException(status_code=400, detail="Page size must be 25, 50 or 100")
+    query = {"$and": and_} if and_ else {}
+    total = await db.calc_quotes.count_documents(query)
+    page = max(1, page)
+    key = QUOTE_SORT.get(sort, "created_at")
+    docs = await db.calc_quotes.find(query, {"_id": 0, "revisions": 0}).sort([(key, 1 if order == "asc" else -1), ("created_at", -1)]).skip((page - 1) * size).limit(size).to_list(size)
+    return QuotePage(items=[_out(d, user) for d in docs], total=total, page=page, size=size)
 
 
 @router.get("/quotes", response_model=List[Quotation])
@@ -637,7 +696,9 @@ async def edit_quote(id: str, body: QuoteIn, user: User = Depends(staff)):
     sets = {"vehicle": body.vehicle.model_dump(), "quotes": [q.model_dump() for q in quotes], "revision": doc["revision"] + 1, "updated_at": now_utc(),
             "settings_version": s.version, "status": "draft", "finalised_insurer": None, "verified_by_name": None, "agent_id": agent_id, "agent_name": agent.get("full_name")}
     await db.calc_quotes.update_one({"id": id}, {"$set": sets, "$push": {"revisions": rev.model_dump()}})
+    await db.calc_quotes.update_one({"id": id}, {"$set": {"reg_norm": reg_norm(body.vehicle.reg_no)}})
     await _audit(user, "quotation", id, "edited", f"revision {doc['revision']} → {doc['revision'] + 1}")
+    await _auto_match(id)
     return _out(await _load(id, user), user)
 
 
@@ -688,42 +749,13 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{q.number}_r{q.revision}.pdf"'})
 
 
-def _reg_norm(v: Optional[str]) -> str:
-    return re.sub(r"[^A-Z0-9]", "", (v or "").upper())
-
-
 @router.post("/quotes/{id}/conversion", response_model=Quotation)
 async def check_conversion(id: str, user: User = Depends(staff)):
-    """Read-only match against Policy MIS: Converted only for exactly one reliable match; anything ambiguous → review."""
+    """Read-only match against Policy MIS (same rule as the automatic match): Converted only for exactly one reliable match; anything ambiguous → review."""
     doc = await _load(id, user)
-    q = Quotation(**doc)
-    reg = _reg_norm(q.vehicle.reg_no)
-    if len(reg) < 6:
+    if len(reg_norm(doc["vehicle"].get("reg_no"))) < 6:
         raise HTTPException(status_code=400, detail="Enter the vehicle registration number to check conversion")
-    rx = "^" + r"[^A-Za-z0-9]*".join(re.escape(c) for c in reg) + r"[^A-Za-z0-9]*$"
-    pols = await db.policies.find({"fields.vehicle_reg_no": {"$regex": rx, "$options": "i"}, "is_deleted": {"$ne": True}, "status": {"$ne": "duplicate"},
-                                   "created_at": {"$gte": q.created_at - timedelta(days=7)}},
-                                  {"_id": 0, "id": 1, "fields.policy_number": 1, "fields.insurer": 1, "fields.product_category": 1, "fields.start_date": 1}).to_list(50)
-    quoted = [q.finalised_insurer] if q.finalised_insurer else [x.insurer for x in q.quotes]
-    cands = [{"policy_id": p["id"], "policy_number": p["fields"].get("policy_number"), "insurer": p["fields"].get("insurer"),
-              "product": p["fields"].get("product_category"), "start_date": p["fields"].get("start_date"),
-              "insurer_match": any(same_family(p["fields"].get("insurer"), n) for n in quoted),
-              "product_match": (p["fields"].get("product_category") or "") == q.vehicle.product_code if q.vehicle.product_code
-              else (p["fields"].get("product_category") or "").startswith(q.vehicle.product_type.split()[0])} for p in pols]
-    strong = [c for c in cands if c["insurer_match"] and c["product_match"]]
-    conv = Conversion(candidates=cands, checked_at=now_utc())
-    if len(strong) == 1:
-        taken = await db.calc_quotes.find_one({"id": {"$ne": id}, "conversion.status": "converted", "conversion.policy_id": strong[0]["policy_id"]}, {"_id": 0, "number": 1})
-        if taken:
-            conv.status, conv.note = "review", f"Policy already linked to quotation {taken['number']}"
-        else:
-            conv.status, conv.policy_id, conv.policy_number = "converted", strong[0]["policy_id"], strong[0]["policy_number"]
-    elif cands:
-        conv.status, conv.note = "review", "More than one / partial match — check manually"
-    else:
-        conv.status = "not_found"
-    await db.calc_quotes.update_one({"id": id}, {"$set": {"conversion": conv.model_dump()}})
-    await _audit(user, "quotation", id, f"conversion {conv.status}", conv.policy_number or conv.note)
+    await apply_match(doc, by=user.full_name)
     return _out(await _load(id, user), user)
 
 

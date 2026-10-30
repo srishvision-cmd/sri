@@ -453,6 +453,13 @@ class Quotation(BaseModel):
     finalised_insurer: Optional[str] = None
 
 
+class QuotePage(BaseModel):
+    items: List[Quotation]
+    total: int
+    page: int
+    size: int
+
+
 class FinaliseIn(BaseModel):
     insurer: str
 

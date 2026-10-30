@@ -1922,6 +1922,12 @@ export interface Quotation {
   verified_by_name: string | null;
   finalised_insurer: string | null;
 }
+export interface QuotePage {
+  items: Quotation[];
+  total: number;
+  page: number;
+  size: number;
+}
 export interface PreviewOut {
   quotes: InsurerQuote[];
   zone: string;

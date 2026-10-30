@@ -416,6 +416,8 @@ async def _run_ocr_job(policy_id: str, storage_path: str, mime: str, original: O
     await db.policies.update_one({"id": policy_id, "status": "processing"}, {"$set": update, "$push": {"history": entry}})
     if update.get("status") == "extracted":
         await snapshot_new(policy_id)  # permanent commission snapshot from the moment the policy is in MIS
+        from lib.quote_match import auto_match_reg
+        await auto_match_reg((update.get("fields") or {}).get("vehicle_reg_no"))  # quotations for this vehicle → Converted / Pending Match
     try:  # a batch partial payment waits until every policy in the batch has its premium read
         from routers.recon import allocate_pending_batches
         from routers.partner_payments import apply_upload_payment
@@ -743,6 +745,9 @@ async def update_policy(id: str, body: PolicyUpdate, user: User = Depends(curren
     )
     if changed:
         await refresh_after_correction([id], user, ", ".join(changed[:5]))
+    from lib.quote_match import auto_match_reg
+    for r in {(doc.get("fields") or {}).get("vehicle_reg_no"), new.get("vehicle_reg_no")}:
+        await auto_match_reg(r)  # corrected reg / insurer / product → re-match the quotations
     from routers.partner_payments import apply_upload_payment
     await apply_upload_payment(id)  # premium typed / corrected by hand → the payment held from upload can now be checked
     return Policy(**await load_scoped(id, user))
