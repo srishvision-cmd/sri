@@ -648,7 +648,11 @@ export default function Calculator() {
                           </div>
                           {diff != null && !ok && q && (
                             <ul data-testid={`calc-portal-hints-${slug(n)}`} className="mx-auto mt-1 max-w-[280px] space-y-0.5 text-left text-[10.5px] leading-snug text-[#7F1D1D]">
-                              {mismatchHints(q, diff, v.product_type).map((h, k) => <li key={k} data-testid={`calc-portal-hint-${slug(n)}-${k}`} className="flex gap-1"><span className="shrink-0 whitespace-nowrap font-semibold text-[#B91C1C]">{k === 0 ? "Most likely:" : "Or:"}</span><span>{h}</span></li>)}
+                              {mismatchHints(q, diff, v.product_type).map((h, k) => <li key={k} data-testid={`calc-portal-hint-${slug(n)}-${k}`} className="flex gap-1"><span className="shrink-0 whitespace-nowrap font-semibold text-[#B91C1C]">{k === 0 ? "Most likely:" : "Or:"}</span>
+                                <span>{h.text}{h.applyPct != null && (
+                                  <button type="button" data-testid={`calc-portal-apply-od-${slug(n)}`} title={h.applyPct > 95 ? "OD discount is capped at 95%" : `Set ${n}'s OD discount to ${h.applyPct}%`} disabled={h.applyPct > 95}
+                                    onClick={() => { setIn(n, { od_discount_percent: h.applyPct! }); toast.success(`${n}: OD discount set to ${h.applyPct}% — recalculating`); }}
+                                    className="ml-1 inline-flex items-center rounded-full bg-[#166534] px-2 py-0.5 text-[10px] font-semibold text-white transition-[background-color,transform] duration-150 hover:bg-[#15803D] active:scale-95 disabled:cursor-not-allowed disabled:bg-[#94A3B8]">Apply {h.applyPct}%</button>)}</span></li>)}
                             </ul>
                           )}
                         </td>
