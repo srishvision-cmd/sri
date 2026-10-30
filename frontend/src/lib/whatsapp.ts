@@ -24,44 +24,47 @@ export function quoteMessage(number: string, v: VehicleDetails, quotes: InsurerQ
   ].join("\n");
 }
 
-const isPhone = () => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) && navigator.maxTouchPoints > 0;
-
 const canShareFiles = () => {
-  if (!isPhone()) return false; // computers: go straight to WhatsApp (system share sheets there usually have no WhatsApp)
-  try {
+  try {  // Android / iOS share sheet, Windows (Chrome / Edge) and macOS (Safari / Chrome) share sheets — WhatsApp appears there when installed
     return typeof navigator.canShare === "function" && navigator.canShare({ files: [new File([""], "q.pdf", { type: "application/pdf" })] });
   } catch {
     return false;
   }
 };
 
-/**
- * Phone (Web Share): the PDF is attached and the user picks WhatsApp.
- * Computer: the PDF downloads and WhatsApp opens on the customer's chat with the message — attach the downloaded PDF.
- * Returns which path was used.
- */
-export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobile: string | null | undefined, text: string): Promise<"shared" | "cancelled" | "opened"> {
-  const phone = waNumber(mobile);
-  if (canShareFiles()) {
-    const { blob, name } = await apiGetBlob(pdfPath, `${number}.pdf`);
-    const file = new File([blob], name, { type: "application/pdf" });
-    try {
-      await navigator.share({ files: [file], text, title: number });
-      return "shared";
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return "cancelled"; // user closed the share sheet — nothing was sent
-      // share gesture expired / not allowed → fall through to the WhatsApp link
-    }
+export type ShareResult = "shared" | "cancelled" | "opened" | "needs_tap";
+let pending: { file: File; text: string; title: string } | null = null;  // generated PDF kept in memory only until it is shared (never stored)
+
+async function shareFile(file: File, text: string, title: string): Promise<ShareResult> {
+  try {
+    await navigator.share({ files: [file], text, title });
+    pending = null;
+    return "shared";
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") { pending = null; return "cancelled"; }  // share sheet closed — nothing was sent
+    if (e instanceof DOMException && e.name === "NotAllowedError") { pending = { file, text, title }; return "needs_tap"; }  // tap expired while the PDF was generated (Safari) — one more tap shares it
+    throw e;
   }
+}
+
+/** Second tap after "needs_tap": shares the PDF that was already generated (fresh user gesture). */
+export async function sharePendingPdf(): Promise<ShareResult> {
+  if (!pending) return "cancelled";
+  return shareFile(pending.file, pending.text, pending.title);
+}
+
+/** Fallback where files cannot be shared: download the generated PDF, open WhatsApp with the message — the user attaches the PDF. */
+export async function downloadAndOpenWhatsApp(pdfPath: string, number: string, mobile: string | null | undefined, text: string): Promise<ShareResult> {
+  const phone = waNumber(mobile);
   const w = window.open("", "_blank"); // opened before the download so pop-up blockers allow it
   try {
-    const { blob, name } = await apiGetBlob(pdfPath, `${number}.pdf`);
+    const { blob } = await apiGetBlob(pdfPath, `Quotation_${number}.pdf`);
     const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    const a = Object.assign(document.createElement("a"), { href: url, download: `Quotation_${number}.pdf` });
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);  // temporary browser memory released
   } catch (e) {
     w?.close();
     throw e;
@@ -70,4 +73,26 @@ export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobi
   if (w) w.location.href = wa;
   else window.open(wa, "_blank");
   return "opened";
+}
+
+/**
+ * Generates the quotation PDF on demand (never stored) and hands the actual .pdf file to the device share sheet
+ * (pick WhatsApp → contact / group → message + document sent together). Where file sharing is not supported → download + WhatsApp + attach manually.
+ */
+export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobile: string | null | undefined, text: string): Promise<ShareResult> {
+  if (canShareFiles()) {
+    const { blob } = await apiGetBlob(pdfPath, `Quotation_${number}.pdf`);
+    const file = new File([blob], `Quotation_${number}.pdf`, { type: "application/pdf" });
+    if (navigator.canShare({ files: [file] })) return shareFile(file, text, `Quotation ${number}`);
+  }
+  return downloadAndOpenWhatsApp(pdfPath, number, mobile, text);
+}
+
+/** One place for the toasts so the Calculator and Quote List say exactly the same (never "attached" unless the file reached the share sheet). */
+export function shareToast(how: ShareResult, toast: { success: (m: string) => void; info: (m: string, o?: object) => void; warning: (m: string, o?: object) => void },
+                           fallback: () => void): void {
+  if (how === "shared") toast.success("Quotation PDF handed to the share sheet — if you picked WhatsApp, the PDF and message are ready to send");
+  else if (how === "needs_tap") toast.info("Quotation PDF is ready", { duration: 20000, action: { label: "Share PDF", onClick: () => { sharePendingPdf().then((h) => shareToast(h, toast, fallback)).catch(() => fallback()); } } });
+  else if (how === "cancelled") toast.info("Sharing cancelled — the PDF was not sent. No WhatsApp in the share list?", { duration: 12000, action: { label: "Download & open WhatsApp", onClick: fallback } });
+  else toast.warning("This browser cannot attach files to WhatsApp directly. The PDF (Quotation_….pdf) has been downloaded — in the WhatsApp chat that opened, tap the attach (paperclip) icon → Document, choose the downloaded PDF and send.", { duration: 15000 });
 }

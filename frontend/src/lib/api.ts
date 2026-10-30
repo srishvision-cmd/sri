@@ -99,6 +99,7 @@ export async function apiGetOpen(path: string, fallbackName: string): Promise<vo
     const { url } = await fetchFile(path, fallbackName);
     if (w) w.location.href = url;
     else window.open(url, "_blank");
+    setTimeout(() => URL.revokeObjectURL(url), 300_000);  // temporary in-memory PDF released after the preview has loaded
   } catch (e) {
     w?.close();
     throw e;

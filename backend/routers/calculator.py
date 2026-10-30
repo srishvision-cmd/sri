@@ -746,7 +746,7 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer, contact, gst, single=sheet == "single")
     await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes], "sheet": sheet,
                                       "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
-    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{q.number}_r{q.revision}.pdf"'})
+    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="Quotation_{q.number}.pdf"'})  # generated on demand from saved data — never stored
 
 
 @router.post("/quotes/{id}/conversion", response_model=Quotation)

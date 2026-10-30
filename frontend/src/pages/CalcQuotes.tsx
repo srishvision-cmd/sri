@@ -6,10 +6,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SimpleSelect } from "@/components/SimpleSelect";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { apiGet, apiGetDownload, apiPost } from "@/lib/api";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { apiGet, apiGetDownload, apiGetOpen, apiPost } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
-import { quoteMessage, shareQuoteOnWhatsApp, waNumber } from "@/lib/whatsapp";
+import { downloadAndOpenWhatsApp, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { CalcMeta, Quotation, QuotePage, User } from "@/lib/types";
@@ -72,28 +72,27 @@ export default function CalcQuotes() {
   const clear = () => { setDraft(EMPTY); setApplied(EMPTY); setQ(""); setSearch(""); setPage(1); };
   const setF = (k: keyof Filters) => (v: string) => setDraft((p) => ({ ...p, [k]: v }));
   const win = Array.from({ length: Math.min(5, pages) }, (_, i) => Math.min(Math.max(1, page - 2), Math.max(1, pages - 4)) + i);
-  const share = (x: Quotation) => shareQuoteOnWhatsApp(`/calculator/quotes/${x.id}/pdf?sheet=single`, x.number, x.vehicle.mobile, quoteMessage(x.number, x.vehicle, x.quotes))
-    .then((how) => {
-      if (how === "shared") toast.success("Quotation PDF passed to the share sheet — pick WhatsApp and the contact / group");
-      else if (how === "cancelled") toast.info("Sharing cancelled — the PDF was not sent");
-      else toast.warning("This browser cannot attach files to WhatsApp. The PDF has been downloaded — attach it in the WhatsApp chat that just opened.", { duration: 10000 });
-    }).catch(onError);
+  const share = (x: Quotation) => {
+    const args = [`/calculator/quotes/${x.id}/pdf?sheet=single`, x.number, x.vehicle.mobile, quoteMessage(x.number, x.vehicle, x.quotes)] as const;
+    shareQuoteOnWhatsApp(...args).then((how) => shareToast(how, toast, () => { downloadAndOpenWhatsApp(...args).then((h) => shareToast(h, toast, () => {})).catch(onError); })).catch(onError);
+  };
   const renderActions = (x: Quotation, pre = "quote") => {
     const ok = x.quotes.filter((i) => i.status === "ok").sort((a, b) => a.breakdown.final_premium - b.breakdown.final_premium);
     const canEdit = !(x.status === "finalised" && me.role === "agent");
     return (
                       <div className="flex items-center gap-1">
         {canEdit ? <Link to={`/calculator?id=${x.id}`} title="Edit" data-testid={`${pre}-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-7" />}
-        <button type="button" title="Download PDF" data-testid={`${pre}-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
+        <button type="button" title="Download PDF" data-testid={`${pre}-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `Quotation_${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
         <button type="button" title={waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]")} onClick={() => share(x)}><MessageCircle className="size-4" /></button>
         <button type="button" title={x.verified_by_name ? `Verified by ${x.verified_by_name}` : me.role === "agent" ? "Verification by back office" : "Verify"} data-testid={`${pre}-verify-${x.number}`} disabled={me.role === "agent" || !!x.verified_by_name || verify.isPending}
           className={cn(iconBtn, "border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF]")} onClick={() => verify.mutate(x.id)}><BadgeCheck className="size-4" /></button>
         <DropdownMenu>
           <DropdownMenuTrigger data-testid={`${pre}-more-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><MoreVertical className="size-4" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-52">
-            <DropdownMenuItem data-testid={`${pre}-convert-${x.number}`} onClick={() => convert.mutate(x.id)}>Re-check Policy MIS match</DropdownMenuItem>
-            {x.status === "draft" && ok.length > 0 && <><DropdownMenuSeparator /><DropdownMenuLabel className="text-[11px] text-slate-500">Finalise with</DropdownMenuLabel>
-              {ok.map((i) => <DropdownMenuItem key={i.insurer} data-testid={`${pre}-finalise-${x.number}-${i.insurer.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={() => finalise.mutate({ id: x.id, insurer: i.insurer })}>{i.insurer} · {inr(i.breakdown.final_premium)}</DropdownMenuItem>)}</>}
+            <DropdownMenuItem data-testid={`${pre}-preview-${x.number}`} onClick={() => apiGetOpen(`/calculator/quotes/${x.id}/pdf?inline=true`, `Quotation_${x.number}.pdf`).catch(onError)}>Preview PDF</DropdownMenuItem>
+          <DropdownMenuItem data-testid={`${pre}-convert-${x.number}`} onClick={() => convert.mutate(x.id)}>Re-check Policy MIS match</DropdownMenuItem>
+            {x.status === "draft" && ok.length > 0 && <><DropdownMenuSeparator /><DropdownMenuGroup><DropdownMenuLabel className="text-[11px] text-slate-500">Finalise with</DropdownMenuLabel>
+              {ok.map((i) => <DropdownMenuItem key={i.insurer} data-testid={`${pre}-finalise-${x.number}-${i.insurer.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`} onClick={() => finalise.mutate({ id: x.id, insurer: i.insurer })}>{i.insurer} · {inr(i.breakdown.final_premium)}</DropdownMenuItem>)}</DropdownMenuGroup></>}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

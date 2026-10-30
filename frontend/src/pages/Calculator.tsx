@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { ApiError, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
-import { quoteMessage, shareQuoteOnWhatsApp, waNumber } from "@/lib/whatsapp";
+import { downloadAndOpenWhatsApp, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -243,10 +243,9 @@ export default function Calculator() {
     const qs = quotes.filter((q) => sel.includes(q.insurer));
     setPdfBusy(true);
     try {
-      const how = await shareQuoteOnWhatsApp(`${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs));
-      if (how === "shared") toast.success("Quotation PDF passed to the share sheet — pick WhatsApp and the contact / group");
-      else if (how === "cancelled") toast.info("Sharing cancelled — the PDF was not sent");
-      else toast.warning("This browser cannot attach files to WhatsApp. The PDF has been downloaded — in the WhatsApp chat that just opened, tap the attach (paperclip) icon and attach the downloaded PDF manually.", { duration: 10000 });
+      const args = [`${path}&sheet=single`, savedNo ?? "Quotation", v.mobile, quoteMessage(savedNo ?? "", v, qs)] as const;
+      const how = await shareQuoteOnWhatsApp(...args);
+      shareToast(how, toast, () => { downloadAndOpenWhatsApp(...args).then((h) => shareToast(h, toast, () => {})).catch((e) => toast.error(errorMessage(e))); });
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
