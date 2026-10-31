@@ -327,11 +327,12 @@ export default function Calculator() {
   const anyBundles = cols.some((n) => bundleOpts(n).length > 0);
   const inp = (n: string) => ins.find((x) => x.insurer === n)!;
 
-  const cell = (n: string, k: keyof InsurerQuote["breakdown"] | "net_od_incl") => {
+  const cell = (n: string, k: keyof InsurerQuote["breakdown"] | "net_od_incl" | "net_premium") => {
     const q = qOf(n);
     if (!q) return "—";
     if (q.status !== "ok" && q.status !== "incomplete") return <span className="text-[11px] font-semibold text-[#DC2626]">{STATUS_LABEL[q.status]}</span>;
     if (k === "final_premium" && q.status === "incomplete") return <span data-testid={`calc-final-incomplete-${slug(n)}`} title={q.reasons.join("\n")} className="text-[12px] font-semibold text-[#B45309]">INCOMPLETE</span>;
+    if (k === "net_premium") return inr(q.breakdown.final_premium - q.breakdown.gst);  // = Net OD (incl. add-ons) + Net TP — existing values, display only
     return inr(k === "net_od_incl" ? q.breakdown.net_od + q.breakdown.addons : (q.breakdown[k] as number));  // add-ons sit under OD (counted once in the final premium)
   };
   const gstLabel = isGCV ? `GST (${settings?.gst_tp_gcv_percent ?? 5}% TP · ${settings?.gst_od_percent ?? 18}% OD + Add-ons) (₹)` : `GST @ ${settings?.gst_od_percent ?? 18}% (on OD + Add-ons) (₹)`;
@@ -342,7 +343,7 @@ export default function Calculator() {
   const kitBefore = quotes.some((q) => (q.breakdown.kit_od ?? 0) > 0 && (q.applied?.kit as { basis?: string } | undefined)?.basis !== "after_discount");
   const anyLoad = quotes.some((q) => q.breakdown.gvw_loading > 0 || q.breakdown.capacity_loading > 0) || kitBefore;
   const kitLabel = v.kit_type === "External" ? (v.kit_idv ? "External CNG/LPG Kit OD Premium (₹)" : "Undeclared CNG/LPG Kit OD Loading (₹)") : "Internal CNG/LPG Kit OD Loading (₹)";
-  type RowKey = keyof InsurerQuote["breakdown"] | "net_od_incl";
+  type RowKey = keyof InsurerQuote["breakdown"] | "net_od_incl" | "net_premium";
   const hasOdSide = v.policy_type !== "SATP";
   const ROWS: [string, RowKey, boolean?][] = [
     ...(hasOdSide ? [
@@ -354,9 +355,13 @@ export default function Calculator() {
       ...(kitAfter ? [[kitBefore ? `${kitLabel.replace(" (₹)", "")} — basis per insurer (₹)` : `${kitLabel.replace(" (₹)", "")} — after OD discount (₹)`, "kit_od"]] as [string, RowKey][] : []), [ncbLabel, "ncb"],
       ...(hasImt ? [["IMT 23 (₹) — IMT Covers", "imt23"]] as [string, RowKey][] : []), ["Selected Add-on Premiums (₹)", "addons"],
       [hasImt ? "Net OD Premium (₹) — incl. Add-ons & IMT" : "Net OD Premium (₹) — incl. Add-ons", "net_od_incl", true]] as [string, RowKey, boolean?][] : []),
-    [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], [gstLabel, "gst"]];
+    [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Net Premium (₹) — Net OD + Net TP", "net_premium", true], [gstLabel, "gst"]];
   const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"], ["CNG/LPG Kit TP Liability (₹)", "kit_tp"]] as [string, RowKey][])
     .filter(([, k]) => quotes.some((q) => (q.breakdown[k as keyof InsurerQuote["breakdown"]] as number) > 0));
+  const canDiscount = me.role !== "agent";
+  const cdOf = (n: string) => inp(n).customer_discount ?? null;
+  const cdBad = (n: string) => { const c = cdOf(n); const q = qOf(n); return c != null && (c < 0 || (q?.status === "ok" && c > q.breakdown.final_premium)); };
+  const anyCd = cols.some((n) => (cdOf(n) ?? 0) > 0);
   const tpAt = ROWS.findIndex(([, k]) => k === "tp") + 1;
   const allRows: [string, RowKey, boolean?][] = [...ROWS.slice(0, tpAt), ...extraRows, ...ROWS.slice(tpAt)];
   const td = "border-l border-[#E2E8F0] px-2 text-center font-mono text-[13px] tabular-nums";
@@ -461,7 +466,7 @@ export default function Calculator() {
               : <Input data-testid="calc-make-input" className="h-9" value={v.make ?? ""} onChange={(e) => set("make", e.target.value)} />}</Field>
             <Field label="Model">{modelList.length ? <SimpleSelect testId="calc-model" searchable className="w-full" value={v.model ?? ""} onChange={pickModel} allLabel="—" placeholder="Search model" options={modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) }))} />
               : <Input data-testid="calc-model-input" className="h-9" value={v.model ?? ""} onChange={(e) => set("model", e.target.value)} />}</Field>
-            {hasOD && <Field label="IDV (₹)" req err={miss.idv}><Input data-testid="calc-idv" type="number" className="h-9" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>}
+            {hasOD && <Field label="IDV (₹)" req err={miss.idv}><Input data-testid="calc-idv" type="number" className="h-9 border-[#93C5FD] bg-[#EFF6FF] font-mono text-[15px] font-bold text-[#1D4ED8]" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>}
             {hasOD && <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" className="w-full" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>}
             {hasOD && <Field label="Claim in Previous Year"><YesNo testId="calc-claim" value={v.claim_last_year} onChange={(x) => set("claim_last_year", x)} /></Field>}
             {hasOD && <Field label="Previous Policy Expiry"><Input data-testid="calc-prev-expiry" type="date" className="h-9" value={v.previous_policy_expiry ?? ""} onChange={(e) => set("previous_policy_expiry", e.target.value || null)} /></Field>}
@@ -473,7 +478,7 @@ export default function Calculator() {
               <span className="font-bold">NCB about to lapse:</span>
               <span>previous policy expired {gap.days} day(s) before the proposed start. The policy must start by <b>{lapseBy}</b> (day 90) or the NCB resets to 0%. {90 - gap.days === 0 ? "Today's start date is the last eligible day." : `${90 - gap.days} day(s) of grace left.`}</span>
             </div>)}
-          {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → eligible <b className="text-[#1D4ED8]">{q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</b>{ncbNote ? ` · ${ncbNote}` : ""}
+          {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → <span data-testid="calc-eligible-ncb" className="ml-0.5 inline-flex items-center rounded-md bg-[#DBEAFE] px-1.5 py-0.5 text-[13px] font-bold text-[#1D4ED8] ring-1 ring-[#93C5FD]">Eligible NCB: {q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</span>{ncbNote ? ` · ${ncbNote}` : ""}
             {gap?.expired && <span data-testid="calc-ncb-gap" className="ml-1 font-semibold text-[#B45309]">· Renewal {gap.days} day(s) after expiry ({gap.within_90 ? "within" : "beyond"} 90 days) — vehicle NOT insured during the gap; insurer may require inspection.</span>}</p>}
           {hasOD && inspectionNote && (
             <div data-testid="calc-inspection-warning" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#FDBA74] bg-[#FFF7ED] px-3 py-2 text-[12px] text-[#9A3412]">
@@ -582,8 +587,8 @@ export default function Calculator() {
             <dl className="grid grid-cols-[104px_10px_1fr] gap-y-1.5 text-[13px]">
               {([["Customer Type", v.customer_type], ["Customer Name", v.customer_name], ["Mobile No.", v.mobile], ["Vehicle No.", v.reg_no], ["RTO", v.rto_code ? `${v.rto_code}${v.rto_location ? ` · ${v.rto_location}` : ""}` : null], ["Product", v.product_code ? `${v.product_type} · ${v.product_code}` : v.product_type],
                 ["Make & Model", [v.make, v.model].filter(Boolean).join(" - ")], ["Variant", v.variant], ["Year", v.manufacture_year], ["Fuel Type", v.fuel], [v.electric ? "kW" : "CC", ccShown ? ccBand?.label ?? null : null], ...(isGCV ? [["GVW", gvwBand?.label ?? null]] : []), ...(v.product_type === "PCV" ? [["Seating (RC)", v.seating]] : []),
-                ["IDV", v.idv != null ? `₹ ${inr(v.idv)}` : null], ["Policy Type", v.policy_type]] as [string, unknown][]).map(([k, val]) => (
-                <div key={k} className="contents"><dt className="text-[#334155]">{k}</dt><dd className="text-[#64748B]">:</dd><dd data-testid={`calc-summary-${slug(k)}`} className={cn("text-[#0F172A]", (k === "Mobile No." || k === "Vehicle No." || k === "IDV") && "font-semibold")}>{val != null && val !== "" ? String(val) : "—"}</dd></div>
+                ["IDV (₹)", v.idv != null ? inr(v.idv) : null], ...(hasOD ? [["Eligible NCB", q0Ncb != null ? `${q0Ncb}%` : null]] : []), ["Policy Type", v.policy_type]] as [string, unknown][]).map(([k, val]) => (
+                <div key={k} className="contents"><dt className="text-[#334155]">{k}</dt><dd className="text-[#64748B]">:</dd><dd data-testid={`calc-summary-${slug(k)}`} className={cn("text-[#0F172A]", (k === "Mobile No." || k === "Vehicle No.") && "font-semibold", (k === "IDV (₹)" || k === "Eligible NCB") && "w-fit rounded bg-[#DBEAFE] px-1.5 font-mono text-[14px] font-bold text-[#1D4ED8]")}>{val != null && val !== "" ? String(val) : "—"}</dd></div>
               ))}
             </dl>
           </Card>
@@ -695,6 +700,27 @@ export default function Calculator() {
                       return <td key={n} data-testid={`calc-final-${slug(n)}`} className={cn(td, "py-2 text-[18px] font-bold text-[#0F172A]", q?.lowest_premium && "bg-[#BBF7D0]", showComm && q?.highest_commission && "ring-2 ring-inset ring-[#8B5CF6]")}>{cell(n, "final_premium")}</td>;
                     })}
                   </tr>
+                  {(canDiscount || anyCd) && (
+                    <tr className="border-b border-[#E2E8F0] bg-[#F0FDF4]" data-testid="calc-customer-discount-row">
+                      <td className="px-2 py-1 text-[13px] font-semibold text-[#166534]">Customer Discount (₹) <span className="block text-[10px] font-normal text-[#64748B]">internal concession · insurer Final Premium unchanged</span></td>
+                      {cols.map((n) => (
+                        <td key={n} className="border-l border-[#E2E8F0] px-2 py-1 text-center">
+                          <Input data-testid={`calc-customer-discount-${slug(n)}`} type="number" min={0} step="any" placeholder="0" disabled={!canDiscount}
+                            className={cn("mx-auto h-7 w-28 text-center font-mono transition-colors duration-150", cdBad(n) && "border-[#DC2626] bg-[#FEF2F2]")}
+                            value={cdOf(n) ?? ""} onChange={(e) => { const x = num(e.target.value); setIn(n, { customer_discount: x != null && x >= 0 ? x : null }); }} />
+                          {cdBad(n) && <span data-testid={`calc-customer-discount-error-${slug(n)}`} className="block text-[10px] font-semibold text-[#DC2626]">Cannot exceed the Final Premium</span>}
+                        </td>
+                      ))}
+                    </tr>
+                  )}
+                  {anyCd && (
+                    <tr className="border-b border-[#BBF7D0] bg-[#DCFCE7]" data-testid="calc-total-payable-row">
+                      <td className="px-2 py-1.5 text-[14px] font-bold text-[#14532D]">Total Payable by Customer (₹)</td>
+                      {cols.map((n) => { const q = qOf(n); const c = cdOf(n) ?? 0;
+                        return <td key={n} data-testid={`calc-total-payable-${slug(n)}`} className={cn(td, "py-1.5 text-[16px] font-bold text-[#14532D]")}>
+                          {c > 0 && q?.status === "ok" && !cdBad(n) ? inr(q.breakdown.final_premium - c) : "—"}</td>; })}
+                    </tr>
+                  )}
                   {(v.product_type === "PCV" || v.product_type === "GCV") && (
                     <tr className="border-b border-[#F1F5F9] text-[11.5px]" data-testid="calc-rating-basis-row">
                       <td className="px-2 py-1 text-[#1E3A8A]">{v.product_type} rating basis</td>

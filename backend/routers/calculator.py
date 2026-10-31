@@ -595,6 +595,7 @@ async def create_quote(body: QuoteIn, user: User = Depends(staff)):
     agent_id = _agent_for(body, user)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes)
+    _check_customer_discount(quotes, user)
     agent = await _require_partner(agent_id)
     month = today_iso()[:7].replace("-", "")
     seq = await db.calc_quotes.count_documents({"number": {"$regex": f"^Q-{month}-"}}) + 1
@@ -608,6 +609,17 @@ async def create_quote(body: QuoteIn, user: User = Depends(staff)):
         if x.applied.get("decline_overridden"):
             await _audit(user, "quotation", q.id, "decline overridden", f"{x.insurer}: {x.inputs.override_reason}")
     return _out(q.model_dump(), user)
+
+
+def _check_customer_discount(quotes, user: User, prev: Optional[list] = None) -> None:
+    """Customer Discount: internal users only, never above the insurer's Final Premium (presentation-only — premiums untouched)."""
+    old = {x["insurer"]: (x.get("inputs") or {}).get("customer_discount") for x in prev or []}
+    for x in quotes:
+        cd = x.inputs.customer_discount
+        if user.role == "agent" and (cd or None) != (old.get(x.insurer) or None):
+            raise HTTPException(status_code=403, detail="Customer Discount can be entered only by back office / admin")
+        if cd and x.status == "ok" and cd > x.breakdown.final_premium:
+            raise HTTPException(status_code=422, detail=f"{x.insurer}: Customer Discount ₹{cd:,.0f} cannot exceed the Final Premium ₹{x.breakdown.final_premium:,.0f}")
 
 
 async def _auto_match(id: str) -> None:
@@ -691,6 +703,7 @@ async def edit_quote(id: str, body: QuoteIn, user: User = Depends(staff)):
     agent = await _require_partner(agent_id)
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes, allowed={q["insurer"] for q in doc["quotes"]})  # newly added restricted insurers are refused
+    _check_customer_discount(quotes, user, doc["quotes"])
     s = await _settings()
     rev = Revision(revision=doc["revision"], by_name=user.full_name, vehicle=doc["vehicle"], quotes=doc["quotes"])
     sets = {"vehicle": body.vehicle.model_dump(), "quotes": [q.model_dump() for q in quotes], "revision": doc["revision"] + 1, "updated_at": now_utc(),

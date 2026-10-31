@@ -553,3 +553,8 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - OnSpotLedger (stored on the policy = policy-linked ledger entry, recomputed per partner idempotently): + gross_premium, commission (actual on-spot payable, unchanged by deposits), last_paid_on, deposit_count, recon_status FULLY SETTLED | PARTIALLY PAID | UNPAID | OVERPAID. Deposits accept ₹0 (OnSpotDepositIn ge=0) → UNPAID. Excess never makes outstanding negative.
 - On-Spot Bank Check page: Deposited · outstanding column with status, inline "Add" deposit, and "Record ₹X (typed as UTR) as deposit" button when the reference is a bare 1–7 digit number ≤ premium and no deposit exists.
 - MIS export outstanding_only now includes On-Spot ledger shortfalls (same as /outstanding).
+
+## Net Premium, NCB/IDV highlight, Customer Discount (Oct 31)
+- Net Premium (display only) = final_premium − gst (= Net OD incl. add-ons/IMT + Net TP incl. PA/LL/kit TP − TPPD). Calculator row `calc-net_premium-<insurer>`; PDF row "Net Premium (Net OD + Net TP)" in detail + comparison pages.
+- Eligible NCB and IDV: bold blue accent in calculator (`calc-eligible-ncb`, `calc-idv`, summary `calc-summary-idv`, `calc-summary-eligible-ncb`) and PDF (Vehicle Details IDV, Policy Details Eligible NCB).
+- Customer Discount: InsurerInputs.customer_discount (₹, ge=0, default None) — internal concession saved only with the quotation; never used in rating/GST/NCB/commission/accounting. Back office/admin only (agent change → 403); > Final Premium → 422. Calculator rows `calc-customer-discount-<insurer>` + `calc-total-payable-row` (only when > 0). PDF shows "Customer Discount (-)" and "Total Payable by Customer" only when > 0.

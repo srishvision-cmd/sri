@@ -105,6 +105,23 @@ def _bar(title: str, width: float) -> Table:
     return t
 
 
+HI = "#1D4ED8"  # accent for Eligible NCB / IDV
+
+
+def _hi(text: str) -> str:
+    return f"<b><font color='{HI}'>{text}</font></b>"
+
+
+def _cd(x: InsurerQuote) -> Optional[float]:
+    """Internal Customer Discount (₹) — shown only when > 0 and within the Final Premium of a completed quote."""
+    cd = x.inputs.customer_discount
+    return cd if cd and cd > 0 and x.status not in STATUS_TEXT and cd <= x.breakdown.final_premium else None
+
+
+def _net_premium(b) -> float:
+    return b.final_premium - b.gst  # = Net OD (incl. add-ons & IMT) + Net TP (TP + PA / LL + kit TP − TPPD), existing values
+
+
 def _kv(rows, widths) -> Table:
     t = Table([[Paragraph(k, P8), ":", Paragraph(str(v if v not in (None, "") else "-"), P8)] for k, v in rows], colWidths=widths)
     t.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
@@ -175,7 +192,7 @@ def _ncb_rows(q: Quotation, x: Optional[InsurerQuote]) -> list:
     v, a = q.vehicle, (x.applied if x else {}) or {}
     rows = [("Previous NCB", f"{v.previous_ncb:g}%"), ("Claim in Previous Year", "Yes" if v.claim_last_year else "No")]
     if "ncb_percent" in a:
-        rows.append(("Eligible NCB", f"{a['ncb_percent']:g}%"))
+        rows.append(("<b>Eligible NCB</b>", _hi(f"{a['ncb_percent']:g}%")))
     g = a.get("renewal_gap")
     if v.previous_policy_expiry:
         rows.append(("Previous Policy Expiry", _d(v.previous_policy_expiry)))
@@ -235,7 +252,7 @@ def _vehicle_boxes(q: Quotation, x: Optional[InsurerQuote], half: float) -> tupl
     left = [("Reg. No.", v.reg_no), ("Make", v.make), ("Model", v.model), ("Variant", v.variant), ("Mfg. Year", v.manufacture_year)]
     kit = f"{v.fuel} kit – {v.kit_type or '-'}" if v.cng_kit and not v.electric else None
     right = [("Fuel Type", v.fuel + (f" ({kit})" if kit else "") if v.fuel else v.fuel), ("kW" if v.electric else "CC", _n(v.cc)), ("Seating", v.seating),
-             ("IDV (Rs)", _rs(v.idv) + (f" + kit {_rs(v.kit_idv)} = {_rs((v.idv or 0) + v.kit_idv)}" if kit and v.kit_type == "External" and v.kit_idv else "")),
+             ("<b>IDV (Rs)</b>", _hi(_rs(v.idv) + (f" + kit {_rs(v.kit_idv)} = {_rs((v.idv or 0) + v.kit_idv)}" if kit and v.kit_type == "External" and v.kit_idv else ""))),
              ("RTO", f"{v.rto_code or (v.reg_no or '')[:4]} {v.rto_location or ''}".strip())]
     vrows = [[Paragraph(a[0], P8), ":", Paragraph(str(a[1] if a[1] not in (None, "") else "-"), P8), Paragraph(b_[0], P8), ":", Paragraph(str(b_[1] if b_[1] not in (None, "") else "-"), P8)]
              for a, b_ in zip(left, right)]
@@ -290,17 +307,25 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
         lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner", b.pa_owner), ("Unnamed PA", b.unnamed_pa),
                                           ("PA to Paid Driver / Legal Liability", b.paid_driver), ("LL to Coolies / Cleaners", b.ll_employees),
                                           ("CNG/LPG Kit TP Liability", b.kit_tp)) if val]
+    lines += [("<b>Net Premium (Net OD + Net TP)</b>", _net_premium(b))]
     lines += [(f"GST @ {gst['od']:g}% (on Net OD incl. Add-ons)", b.gst_od)] if v.policy_type != "SATP" else []
     lines += [(f"GST @ {gst['tp']:g}% (on TP)", b.gst_tp)] if v.policy_type != "SAOD" else []
     ok = x.status not in STATUS_TEXT
     rows = [["S.No.", "Particulars", "Amount (Rs)"]] + [[str(n), Paragraph(l, P8), _rs(val) if ok else ""] for n, (l, val) in enumerate(lines, 1)]
     rows.append(["", Paragraph("<b>Final Premium (Rs)</b>", _s("fp", fontName="Helvetica-Bold", fontSize=11, leading=13)), _rs(b.final_premium) if ok else STATUS_TEXT[x.status]])
+    final_at = len(rows) - 1
+    cd = _cd(x)
+    if cd:  # internal concession — insurer's Final Premium stays as is
+        rows += [["", Paragraph("Customer Discount (-)", P8), _rs(cd)], ["", Paragraph("<b>Total Payable by Customer (Rs)</b>", P8B), _rs(b.final_premium - cd)]]
     lw = 106 * mm
     rw = W - lw - 4 * mm
-    prem = _grid(rows, [10 * mm, 66 * mm, 30 * mm], final_row=len(rows) - 1)
+    prem = _grid(rows, [10 * mm, 66 * mm, 30 * mm], final_row=final_at)
     net_at = next((n for n, (l, _) in enumerate(lines, 1) if l.startswith("<b>Net OD")), None)
-    prem.setStyle(TableStyle([("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (2, -1), "RIGHT")]
-                             + ([("BACKGROUND", (0, net_at), (-1, net_at), SOFT), ("FONTNAME", (2, net_at), (2, net_at), "Helvetica-Bold")] if net_at else [])))
+    np_at = next(n for n, (l, _) in enumerate(lines, 1) if l.startswith("<b>Net Premium"))
+    prem.setStyle(TableStyle([("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (2, -1), "RIGHT"),
+                              ("BACKGROUND", (0, np_at), (-1, np_at), SOFT), ("FONTNAME", (2, np_at), (2, np_at), "Helvetica-Bold")]
+                             + ([("BACKGROUND", (0, net_at), (-1, net_at), SOFT), ("FONTNAME", (2, net_at), (2, net_at), "Helvetica-Bold")] if net_at else [])
+                             + ([("FONTNAME", (2, final_at + 1), (2, -1), "Helvetica-Bold"), ("BACKGROUND", (0, final_at + 2), (-1, final_at + 2), SOFT)] if cd else [])))
     ben = Table([[Paragraph(f"<font color='#1D4ED8'>&#9679;</font>&nbsp; <b>{t}</b>" + (f" <font size=7 color='#64748B'>– {s}</font>" if s else ""), P8)] for t, s in BENEFITS], colWidths=[rw])
     ben.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8)]))
     covers = ADDON_COVERS + [c for c in b.addon_lines if c not in ADDON_COVERS]
@@ -341,7 +366,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
                   ("Net OD Premium (incl. Add-ons" + (" & IMT" if imt else "") + ")", "net_od_incl")]
     if tp:
         lines += [("Third Party Premium", "tp"), *([("CNG/LPG Kit TP Liability", "kit_tp")] if kit_tp else []), ("PA / Legal Liability & TPPD", "_pa")]
-    lines += [("GST", "gst")]
+    lines += [("Net Premium (Net OD + Net TP)", "_net"), ("GST", "gst")]
     rows = [hdr]
     for l, k in lines:
         cells = []
@@ -353,14 +378,24 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
                 cells.append(_rs(bb.gvw_loading + bb.capacity_loading + kit_pre(x)))
             elif k == "_kit_after":
                 cells.append(_rs(bb.kit_od if kit_after(x) else 0))
+            elif k == "_net":
+                cells.append(_rs(_net_premium(bb)))
             elif k == "_pa":
                 cells.append(_rs(bb.pa_owner + bb.unnamed_pa + bb.paid_driver + bb.ll_employees - bb.tppd_discount))
             else:
                 cells.append(_value(x, k))
         rows.append([Paragraph(l, P8), *cells])
     rows.append([Paragraph("<b>Final Premium (Rs)</b>", P8B), *[_value(x, "final_premium") for x in quotes]])
-    comp = _grid(rows, [first] + [col] * len(quotes), header_bg=colors.white, final_row=len(rows) - 1)
+    final_at = len(rows) - 1
+    cds = [_cd(x) for x in quotes]
+    if any(cds):  # internal concession rows only when a discount was entered
+        rows += [[Paragraph("Customer Discount (-)", P8), *[_rs(c) if c else "-" for c in cds]],
+                 [Paragraph("<b>Total Payable by Customer (Rs)</b>", P8B), *[_rs(x.breakdown.final_premium - c) if c else "-" for x, c in zip(quotes, cds)]]]
+    comp = _grid(rows, [first] + [col] * len(quotes), header_bg=colors.white, final_row=final_at)
     net_at = next((n for n, (_, k) in enumerate(lines, 1) if k == "net_od_incl"), None)
+    np_at = next(n for n, (_, k) in enumerate(lines, 1) if k == "_net")
+    comp.setStyle(TableStyle([("BACKGROUND", (0, np_at), (-1, np_at), SOFT), ("FONTNAME", (1, np_at), (-1, np_at), "Helvetica-Bold")]
+                             + ([("FONTNAME", (1, final_at + 1), (-1, -1), "Helvetica-Bold"), ("BACKGROUND", (0, final_at + 2), (-1, final_at + 2), SOFT)] if any(cds) else [])))
     comp.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("ALIGN", (0, 0), (0, -1), "LEFT"), ("VALIGN", (0, 0), (-1, 0), "BOTTOM"), ("BOX", (0, 0), (-1, -1), 0.5, LINE),
                               ("LINEBELOW", (0, 0), (-1, 0), 0.8, NAVY), ("LINEBEFORE", (1, 0), (-1, -1), 0.3, LINE)]
                              + ([("BACKGROUND", (0, net_at), (-1, net_at), SOFT), ("FONTNAME", (1, net_at), (-1, net_at), "Helvetica-Bold")] if net_at else [])))

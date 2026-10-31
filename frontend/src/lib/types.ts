@@ -1865,6 +1865,7 @@ export interface InsurerInputs {
   od_discount_percent?: number | null;
   basic_od_override?: number | null;
   portal_final_premium?: number | null;
+  customer_discount?: number | null;  // internal concession — Final Premium − this = Total Payable by Customer (never in rating)
   addon_premiums: Record<string, number>;
   addon_availability: Record<string, Availability>;
   selected_addons: string[];
