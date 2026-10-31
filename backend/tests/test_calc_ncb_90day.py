@@ -40,3 +40,24 @@ def test_calendar_days_and_gap_not_insured():
     g = renewal_gap(v)
     assert g["days"] == 90 and g["within_90"] and g["expired"] and g["uninsured_days"] == 89
     assert renewal_gap(SimpleNamespace(previous_policy_expiry="2026-02-01", policy_start="2026-05-03"))["within_90"] is False
+
+
+@pytest.mark.parametrize("prev,want", [(0, 20), (20, 25), (25, 35), (35, 45), (45, 50), (50, 50)])
+def test_progression_table_all_products(prev, want):
+    for p in ["Two Wheeler", "Private Car", "PCV", "GCV", "Misc D"]:
+        assert ncb_check(veh(prev, gap_days=0, product=p), S, 3)[0] == want
+
+
+def test_vehicle_under_one_year_not_reset():
+    """PCV 3W Auto, reg 06/11/2025, previous NCB 20%, no claim, expired 4 days before start → 25% (vehicle age is not an NCB reason)."""
+    v = veh(20, gap_days=4, product="PCV")
+    assert ncb_check(v, S, 0.98)[:2] == (25, NCB_RETAINED)
+    assert ncb_check(veh(20, claim=True, gap_days=4, product="PCV"), S, 0.98)[:2] == (0, NCB_CLAIM)
+    assert ncb_check(veh(20, gap_days=95, product="PCV"), S, 0.98)[:2] == (0, NCB_LAPSED)
+    assert ncb_check(veh(0, product="PCV"), S, 0.2)[0] == 0  # brand-new vehicle, no previous policy → no NCB
+
+
+def test_name_transfer_not_carried():
+    v = veh(20, gap_days=4)
+    v.name_transfer = True
+    assert ncb_check(v, S, 3)[0] == 0

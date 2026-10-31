@@ -269,8 +269,10 @@ def ncb_check(v: VehicleDetails, s: CalcSettings, age: float, today: Optional[da
         return 0, "NCB applies to OD only", False
     if v.previous_ncb not in slabs:
         return 0, f"Previous NCB {v.previous_ncb:g}% is not an approved slab ({', '.join(f'{x:g}' for x in slabs)}) — review", True
-    if age < 1:
-        return (0, "New vehicle — no NCB", False) if not v.previous_ncb else (0, "Previous NCB entered for a vehicle under 1 year old — review", True)
+    # Vehicle age is NOT an NCB reason: a valid previous-policy NCB progresses even when the vehicle is under 1 year old.
+    # Only a brand-new vehicle (under 1 year, 0% previous NCB, no previous policy entered) has no NCB to earn.
+    if age < 1 and not v.previous_ncb and not v.previous_policy_expiry:
+        return 0, "New vehicle — no NCB", False
     if v.claim_last_year:
         return 0, NCB_CLAIM, False
     if v.name_transfer:
