@@ -2232,3 +2232,4 @@ export interface MonthExtStats { uploaded: number; approved: number; pending: nu
 export interface MonthExtOverview { config: MonthExtConfig | null; window_open: boolean; issue_from: string | null; issue_to: string | null; stats: MonthExtStats; rows: MonthExtRow[] }
 export interface MonthExtActionIn { policy_ids: string[]; reason: string }
 export interface MonthExtActionOut { done: number; skipped: string[] }
+export interface MonthExtBanner { open: boolean; accounting_month: string | null; deadline: string | null; deadline_at: string | null; issue_from: string | null; issue_to: string | null }

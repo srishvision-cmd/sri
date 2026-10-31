@@ -8,10 +8,10 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from lib.auth import require_roles
+from lib.auth import current_user, require_roles
 from lib.db import db
 from models.common import now_utc
-from models.month_ext import (MonthExtActionIn, MonthExtActionOut, MonthExtAudit, MonthExtConfig, MonthExtConfigIn, MonthExtInfo,
+from models.month_ext import (MonthExtActionIn, MonthExtActionOut, MonthExtAudit, MonthExtBanner, MonthExtConfig, MonthExtConfigIn, MonthExtInfo,
                               MonthExtOverview, MonthExtRow, MonthExtStats)
 from models.user import User
 
@@ -99,6 +99,18 @@ async def overview(_: User = Depends(admin_only)):
         setattr(st, r.ext.status, getattr(st, r.ext.status) + 1)
     now = now_utc()
     return MonthExtOverview(config=cfg, window_open=cfg.active and start <= now <= end, issue_from=f.isoformat(), issue_to=t.isoformat(), stats=st, rows=rows)
+
+
+@router.get("/banner", response_model=MonthExtBanner)
+async def banner(_: User = Depends(current_user)):
+    cfg = await get_config()
+    if not cfg or not cfg.active:
+        return MonthExtBanner()
+    start, end = window(cfg)
+    if not (start <= now_utc() <= end):
+        return MonthExtBanner()
+    f, t = month_bounds(cfg.accounting_month)
+    return MonthExtBanner(open=True, accounting_month=cfg.accounting_month, deadline=cfg.deadline, deadline_at=end, issue_from=f.isoformat(), issue_to=t.isoformat())
 
 
 @router.put("/config", response_model=MonthExtConfig)

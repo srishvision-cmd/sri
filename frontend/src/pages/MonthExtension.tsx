@@ -12,7 +12,7 @@ import type { MonthExtActionIn, MonthExtActionOut, MonthExtConfig, MonthExtConfi
 
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 const dmy = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—");
-const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const STATUS: Record<MonthExtStatus, { label: string; tone: string }> = {
   pending: { label: "Pending", tone: "bg-[#FEF3C7] text-[#92400E]" },
   needs_verification: { label: "Verify issue date", tone: "bg-[#E0E7FF] text-[#3730A3]" },

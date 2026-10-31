@@ -570,3 +570,4 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - Approve (admin, reason required, atomic, refused if commission_statement_id set) sets policies.mis_at = last second of the month (IST) + mis_month; created_at and start_date never change. Reject keeps upload month; Revoke (only if not in a statement) clears mis_at.
 - PolicyFilters date filter and commission statement period use mis_at when set, else created_at → policy counts in exactly one month.
 - Endpoints: GET /api/month-extension, PUT /config, POST /recheck, /approve, /reject, /revoke.
+- Deadline banner: GET /api/month-extension/banner (any logged-in user; only open/month/deadline/issue range, no counts) → `month-ext-banner` with live countdown (`month-ext-banner-countdown`, red when < 12 h) at the top of every page for agent + backoffice roles while the upload window is open. Times shown in IST.

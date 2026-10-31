@@ -1,5 +1,6 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
+import { MonthExtBanner } from "@/components/MonthExtBanner";
 import { ArrowLeft, BadgePercent, Bot, CalendarClock, Database, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
@@ -216,7 +217,10 @@ export default function AppShell() {
               <div className="h-40 animate-pulse rounded-xl bg-muted" />
             </div>
           ) : (
-            <Outlet context={me} />
+            <>
+              {(me.role === "agent" || me.role === "backoffice") && <MonthExtBanner />}
+              <Outlet context={me} />
+            </>
           )}
         </main>
       </div>

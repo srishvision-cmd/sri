@@ -70,6 +70,16 @@ class MonthExtOverview(BaseModel):
     rows: List[MonthExtRow] = []
 
 
+class MonthExtBanner(BaseModel):
+    """What partners / back office see while the upload window is open (no counts, no other users' data)."""
+    open: bool = False
+    accounting_month: Optional[str] = None
+    deadline: Optional[str] = None  # IST local
+    deadline_at: Optional[datetime] = None  # aware instant for the countdown
+    issue_from: Optional[str] = None
+    issue_to: Optional[str] = None
+
+
 class MonthExtActionIn(BaseModel):
     policy_ids: List[str] = Field(min_length=1, max_length=500)
     reason: str = Field(min_length=3, max_length=300)
