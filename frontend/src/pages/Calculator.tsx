@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bike, Bus, Car, Check, ChevronDown, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X } from "lucide-react";
@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { ApiError, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
-import { downloadAndOpenWhatsApp, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
+import { downloadAndOpenWhatsApp, pdfState, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, subscribePdf, getPdfVersion, waNumber } from "@/lib/whatsapp";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -255,7 +255,10 @@ export default function Calculator() {
   const pdfUrl = (inline: boolean) => savedId ? `/api/calculator/quotes/${savedId}/pdf?insurers=${encodeURIComponent((pdfPick.length ? pdfPick : cols).join("|"))}${inline ? "&inline=true" : ""}` : null;
   const savedRev = savedId ? qc.getQueryData<Quotation>(["calc-quote", savedId])?.revision : undefined;
   const waPath = (() => { const p = pdfUrl(false)?.replace(/^\/api/, ""); return p ? `${p}&sheet=single&rev=${savedRev ?? 0}` : null; })();
-  useEffect(() => { if (waPath && savedId && savedNo) preparePdf(waPath, savedNo); }, [waPath, savedId, savedNo]);  // PDF ready before the WhatsApp tap
+  useSyncExternalStore(subscribePdf, getPdfVersion);
+  const waState = waPath ? pdfState(waPath) : "idle";
+  const waPreparing = !!savedId && (waState === "idle" || waState === "preparing");
+  useEffect(() => { if (waPath && savedId && savedNo && waState === "idle") preparePdf(waPath, savedNo); }, [waPath, savedId, savedNo, waState]);  // PDF ready before the WhatsApp tap (and again after a share)
   const reset = () => { setV(BLANK); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
   const showComm = meta.data?.can_see_commission ?? false;
   const covers = meta.data?.addon_covers ?? [];
@@ -573,8 +576,8 @@ export default function Calculator() {
               )}
               {pdfUrl(false) ? <Button data-testid="calc-generate-pdf" disabled={pdfBusy} onClick={() => getPdf(false)} className="w-full bg-[#1D4ED8] text-white hover:bg-[#1E40AF]">{pdfBusy ? "Preparing…" : "Generate PDF (Selected)"}</Button>
                 : <Button disabled className="w-full bg-[#1D4ED8] text-white" data-testid="calc-generate-pdf-disabled" title="Save the quotation first">Generate PDF (Selected)</Button>}
-              <Button data-testid="calc-whatsapp-share" disabled={!savedId || pdfBusy} onClick={shareWa} title={savedId ? "Send the quote PDF to the customer on WhatsApp" : "Save the quotation first"}
-                className="w-full bg-[#16A34A] text-white transition-colors duration-150 hover:bg-[#15803D]"><MessageCircle className="size-4" /> Share on WhatsApp</Button>
+              <Button data-testid="calc-whatsapp-share" disabled={!savedId || pdfBusy || waPreparing} onClick={shareWa} title={savedId ? "Send the quote PDF to the customer on WhatsApp" : "Save the quotation first"}
+                className="w-full bg-[#16A34A] text-white transition-colors duration-150 hover:bg-[#15803D]"><MessageCircle className="size-4" /> {waPreparing ? "Preparing PDF…" : "Share on WhatsApp"}</Button>
               {pdfUrl(true) ? <Button variant="outline" data-testid="calc-preview-pdf" disabled={pdfBusy} onClick={() => getPdf(true)} className="w-full border-[#2563EB] text-[#1D4ED8]">Preview PDF</Button>
                 : <Button variant="outline" disabled className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-preview-pdf-disabled">Preview PDF</Button>}
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-save-draft" disabled={!ins.length || save.isPending} onClick={doSave}>{savedId ? "Save Changes (new revision)" : "Save Draft"}</Button>

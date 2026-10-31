@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { ArrowUpDown, BadgeCheck, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Clock, FileText, MessageCircle, MoreVertical, Pencil, Phone, Plus, Search } from "lucide-react";
@@ -9,7 +9,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { apiGet, apiGetDownload, apiGetOpen, apiPost } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
-import { downloadAndOpenWhatsApp, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, waNumber } from "@/lib/whatsapp";
+import { downloadAndOpenWhatsApp, getPdfVersion, pdfState, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, subscribePdf, waNumber } from "@/lib/whatsapp";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { CalcMeta, Quotation, QuotePage, User } from "@/lib/types";
@@ -44,6 +44,7 @@ function SortHead({ label, k, sort, order, onSort, sub, className }: { label: st
 const iconBtn = "inline-flex size-7 shrink-0 items-center justify-center rounded-md border bg-white transition-colors duration-150 disabled:opacity-40";
 
 export default function CalcQuotes() {
+  useSyncExternalStore(subscribePdf, getPdfVersion);  // re-render when a PDF finishes preparing
   const me = useOutletContext<User>();
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -85,7 +86,7 @@ export default function CalcQuotes() {
                       <div className="flex items-center gap-1">
         {canEdit ? <Link to={`/calculator?id=${x.id}`} title="Edit" data-testid={`${pre}-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-7" />}
         <button type="button" title="Download PDF" data-testid={`${pre}-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `Quotation_${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
-        <button type="button" title={waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]")} onPointerEnter={() => preparePdf(waPath(x), x.number)} onFocus={() => preparePdf(waPath(x), x.number)} onTouchStart={() => preparePdf(waPath(x), x.number)}
+        <button type="button" title={pdfState(waPath(x)) === "preparing" ? "Preparing PDF… tap again when ready" : waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]", pdfState(waPath(x)) === "preparing" && "animate-pulse")} onPointerEnter={() => preparePdf(waPath(x), x.number)} onFocus={() => preparePdf(waPath(x), x.number)} onTouchStart={() => preparePdf(waPath(x), x.number)}
             onClick={() => share(x)}><MessageCircle className="size-4" /></button>
         <button type="button" title={x.verified_by_name ? `Verified by ${x.verified_by_name}` : me.role === "agent" ? "Verification by back office" : "Verify"} data-testid={`${pre}-verify-${x.number}`} disabled={me.role === "agent" || !!x.verified_by_name || verify.isPending}
           className={cn(iconBtn, "border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#EFF6FF]")} onClick={() => verify.mutate(x.id)}><BadgeCheck className="size-4" /></button>

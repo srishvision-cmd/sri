@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
-import { Copy, Eye, EyeOff, ExternalLink, KeyRound, Mail, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronDown, Copy, Eye, EyeOff, ExternalLink, KeyRound, Mail, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -138,47 +138,72 @@ function PortalCard({ p, isAdmin, onEdit }: { p: Portal; isAdmin: boolean; onEdi
     setPw(r.password);
   };
   const copyPw = async () => copy(pw ?? (await reveal.mutateAsync()).password, "Password");
+  const [open, setOpen] = useState(false);
+  const canOpen = safeUrl(p.url);
+  const actions = (where: string) => (
+    <div className="flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+      <Button size="sm" data-testid={`portal-open-${where}${p.id}`} disabled={!canOpen} title={canOpen ? "Open the insurer portal in a new tab" : "Only https:// links can be opened — edit the portal"}
+        className="bg-[#16A34A] text-white transition-colors duration-150 hover:bg-[#15803D]" onClick={() => window.open(p.url, "_blank", "noopener,noreferrer")}><ExternalLink className="size-4" /> Open</Button>
+      <Button size="sm" variant="outline" data-testid={`portal-get-otp-${where}${p.id}`} disabled={getOtp.isPending} className="border-[#3B82F6] text-[#2563EB] transition-colors duration-150 hover:bg-[#3B82F6]/10" onClick={() => getOtp.mutate()}><Mail className="size-4" /> Get OTP</Button>
+      {isAdmin && <>
+        <Button size="sm" variant="outline" data-testid={`portal-edit-${where}${p.id}`} onClick={onEdit}><Pencil className="size-4" /> Edit</Button>
+        <Button size="sm" variant="outline" data-testid={`portal-delete-${where}${p.id}`} className="border-[#EF4444] text-[#DC2626] transition-colors duration-150 hover:bg-[#EF4444]/10" onClick={() => window.confirm(`Remove ${p.insurer} portal?`) && del.mutate()}><Trash2 className="size-4" /> Delete</Button>
+      </>}
+    </div>
+  );
   return (
-    <div data-testid={`portal-card-${p.id}`} className={cn("space-y-3 rounded-xl border border-border bg-card p-4 transition-[border-color] duration-150 hover:border-sky-500/40", !p.active && "opacity-60")}>
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <div className="font-heading text-base font-semibold">{p.insurer}{!p.active && <span className="ml-2 text-xs text-muted-foreground">(hidden from partners)</span>}</div>
-          {safeUrl(p.url) ? <a href={p.url} target="_blank" rel="noreferrer" className="break-all text-xs text-sky-300 hover:underline" data-testid={`portal-url-${p.id}`}>{p.url}</a>
-            : <span className="break-all text-xs text-amber-300" data-testid={`portal-url-${p.id}`} title="Only https:// links can be opened — edit the portal URL">{p.url} (not https)</span>}
+    <div data-testid={`portal-card-${p.id}`} className={cn("overflow-hidden rounded-xl border bg-card transition-[border-color,box-shadow] duration-150", open ? "border-sky-500/60 shadow-sm" : "border-border hover:border-sky-500/40", !p.active && "opacity-60")}>
+      <div role="button" tabIndex={0} aria-expanded={open} data-testid={`portal-row-${p.id}`} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen((o) => !o))}
+        className={cn("flex cursor-pointer flex-wrap items-center gap-3 px-3 py-2.5 sm:px-4", open && "bg-sky-500/5")}>
+        <PortalLogo name={p.insurer} />
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-heading text-base font-semibold" data-testid={`portal-name-${p.id}`}>{p.insurer}{!p.active && <span className="ml-2 text-xs font-normal text-muted-foreground">(hidden from partners)</span>}</div>
         </div>
-        <div className="flex shrink-0 gap-1.5">
-          <Button size="sm" variant="outline" data-testid={`portal-get-otp-${p.id}`} disabled={getOtp.isPending} onClick={() => getOtp.mutate()}><Mail className="size-4" /> Get OTP</Button>
-          {safeUrl(p.url) ? <a href={p.url} target="_blank" rel="noreferrer"><Button size="sm" data-testid={`portal-open-${p.id}`}><ExternalLink className="size-4" /> Open</Button></a>
-            : <Button size="sm" disabled data-testid={`portal-open-${p.id}`} title="Only https:// links can be opened"><ExternalLink className="size-4" /> Open</Button>}
-        </div>
+        {!open && actions("")}
+        <ChevronDown className={cn("size-5 shrink-0 text-muted-foreground transition-transform duration-200", open && "rotate-180")} />
       </div>
-      <div className="grid gap-2 text-sm">
-        <div className="flex items-center gap-2">
-          <span className="w-20 text-xs text-muted-foreground">User ID</span>
-          <span data-testid={`portal-username-${p.id}`} className="flex-1 truncate font-mono">{p.username}</span>
-          <Button size="icon-sm" variant="ghost" aria-label="Copy user ID" data-testid={`portal-copy-user-${p.id}`} onClick={() => copy(p.username, "User ID")}><Copy className="size-4" /></Button>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="w-20 text-xs text-muted-foreground">Password</span>
-          <span data-testid={`portal-password-${p.id}`} className="flex-1 truncate font-mono">{p.has_password ? pw ?? "••••••••" : "—"}</span>
-          {p.has_password && <>
-            <Button size="icon-sm" variant="ghost" aria-label="Show password" data-testid={`portal-show-${p.id}`} disabled={reveal.isPending} onClick={show}>{pw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</Button>
-            <Button size="icon-sm" variant="ghost" aria-label="Copy password" data-testid={`portal-copy-password-${p.id}`} disabled={reveal.isPending} onClick={copyPw}><Copy className="size-4" /></Button>
-          </>}
-        </div>
-      </div>
-      {p.notes && <p className="text-xs text-muted-foreground">{p.notes}</p>}
-      {isAdmin && (
-        <div className="flex items-center justify-between border-t border-border pt-2">
-          <span className="text-xs text-muted-foreground">
-            <span data-testid={`portal-visibility-label-${p.id}`}>{p.all_agents ? "All partners & backoffice" : p.agent_ids.length ? `${p.agent_ids.length} selected user(s)` : "Hidden from everyone"}</span> · OTP: <span data-testid={`portal-mailbox-label-${p.id}`}>{p.mailbox_email ?? "default mailbox"}</span> · filter: {p.otp_filters.length ? p.otp_filters.join(", ") : p.insurer}
-          </span>
-          <div className="flex gap-1">
-            <Button size="icon-sm" variant="ghost" aria-label="Edit" data-testid={`portal-edit-${p.id}`} onClick={onEdit}><Pencil className="size-4" /></Button>
-            <Button size="icon-sm" variant="ghost" aria-label="Delete" data-testid={`portal-delete-${p.id}`} onClick={() => window.confirm(`Remove ${p.insurer} portal?`) && del.mutate()}><Trash2 className="size-4" /></Button>
+      {open && (
+        <div className="space-y-2 border-t border-border px-3 py-3 sm:px-4" data-testid={`portal-details-${p.id}`}>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-[200px] flex-1">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">User ID</span>
+              <div className="flex h-9 items-center rounded-md border border-border bg-muted/40">
+                <span data-testid={`portal-username-${p.id}`} className="flex-1 truncate px-3 font-mono text-sm">{p.username}</span>
+                <Button size="icon-sm" variant="ghost" className="border-l border-border rounded-none h-9 w-10" aria-label="Copy user ID" data-testid={`portal-copy-user-${p.id}`} onClick={() => copy(p.username, "User ID")}><Copy className="size-4" /></Button>
+              </div>
+            </div>
+            <div className="min-w-[200px] flex-1">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">Password</span>
+              <div className="flex h-9 items-center rounded-md border border-border bg-muted/40">
+                <span data-testid={`portal-password-${p.id}`} className="flex-1 truncate px-3 font-mono text-sm">{p.has_password ? pw ?? "••••••••••" : "—"}</span>
+                {p.has_password && <>
+                  <Button size="icon-sm" variant="ghost" className="border-l border-border rounded-none h-9 w-10" aria-label="Show password" data-testid={`portal-show-${p.id}`} disabled={reveal.isPending} onClick={show}>{pw ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</Button>
+                  <Button size="icon-sm" variant="ghost" className="border-l border-border rounded-none h-9 w-10" aria-label="Copy password" data-testid={`portal-copy-password-${p.id}`} disabled={reveal.isPending} onClick={copyPw}><Copy className="size-4" /></Button>
+                </>}
+              </div>
+            </div>
+            <div className="lg:border-l lg:border-border lg:pl-3">{actions("x-")}</div>
           </div>
+          {p.notes && <p className="text-xs text-muted-foreground" data-testid={`portal-notes-${p.id}`}>{p.notes}</p>}
+          {isAdmin && (
+            <p className="text-xs text-muted-foreground">
+              <span data-testid={`portal-visibility-label-${p.id}`}>{p.all_agents ? "All partners & backoffice" : p.agent_ids.length ? `${p.agent_ids.length} selected user(s)` : "Hidden from everyone"}</span> · OTP: <span data-testid={`portal-mailbox-label-${p.id}`}>{p.mailbox_email ?? "default mailbox"}</span> · filter: {p.otp_filters.length ? p.otp_filters.join(", ") : p.insurer}
+            </p>
+          )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Insurer logo from the calculator insurer master ("SBI - Gourav" → "SBI ..."); initials when there is no logo. */
+function PortalLogo({ name }: { name: string }) {
+  const base = name.split(/\s+-\s+/)[0].trim();
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-white">
+      {failed ? <span className="font-heading text-sm font-bold text-[#0F2D63]">{base.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase()}</span>
+        : <img src={`/api/calculator/insurers/${encodeURIComponent(base)}/logo`} alt="" className="size-9 object-contain" onError={() => setFailed(true)} />}
     </div>
   );
 }
@@ -355,8 +380,8 @@ export default function Portals() {
     <div className="space-y-5 animate-rise">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h2 className="font-heading text-2xl font-bold tracking-tight">Insurer portals</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Log in to the insurance company portal and issue the policy without waiting. OTPs arrive below.</p>
+          <h2 className="font-heading text-2xl font-bold tracking-tight">Insurance Portal Credentials</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Manage insurer portal login details. Click on a company to view or edit the credentials. OTPs arrive below.</p>
         </div>
         <div className="flex gap-2">
           <Input data-testid="portal-search-input" placeholder="Search insurer…" value={q} onChange={(e) => setQ(e.target.value)} className="w-56" />
@@ -364,7 +389,7 @@ export default function Portals() {
         </div>
       </div>
       <OtpFeed />
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="space-y-2" data-testid="portal-list">
         {list.map((p) => <PortalCard key={p.id} p={p} isAdmin={isAdmin} onEdit={() => setDialog({ editing: p, key: Date.now() })} />)}
         {!portals.isLoading && list.length === 0 && <p data-testid="portal-empty" className="col-span-full py-8 text-center text-sm text-muted-foreground">No insurer portals yet{isAdmin ? " — click Add portal." : "."}</p>}
       </div>
