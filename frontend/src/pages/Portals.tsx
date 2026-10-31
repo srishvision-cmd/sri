@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useOutletContext } from "react-router-dom";
 import { toast } from "sonner";
-import { ChevronDown, Copy, Eye, EyeOff, ExternalLink, KeyRound, Mail, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronDown, Star, Copy, Eye, EyeOff, ExternalLink, KeyRound, Mail, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -112,8 +112,13 @@ function OtpFeed() {
   );
 }
 
-function PortalCard({ p, isAdmin, onEdit }: { p: Portal; isAdmin: boolean; onEdit: () => void }) {
+function PortalCard({ p, isAdmin, pinned, onEdit }: { p: Portal; isAdmin: boolean; pinned: boolean; onEdit: () => void }) {
   const qc = useQueryClient();
+  const pin = useMutation({
+    mutationFn: () => apiPost<string[]>(`/portals/${p.id}/pin`, {}),
+    onSuccess: (ids) => { qc.setQueryData(["portal-pins"], ids); toast.success(pinned ? `${p.insurer} unpinned` : `${p.insurer} pinned to the top`); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   const [pw, setPw] = useState<string | null>(null);
   const reveal = useMutation({ mutationFn: () => apiPost<PortalSecret>(`/portals/${p.id}/reveal`, {}), onError: (e) => toast.error(errorMessage(e)) });
   const del = useMutation({
@@ -156,6 +161,10 @@ function PortalCard({ p, isAdmin, onEdit }: { p: Portal; isAdmin: boolean; onEdi
     <div data-testid={`portal-card-${p.id}`} className={cn("overflow-hidden rounded-xl border bg-card transition-[border-color,box-shadow] duration-150", open ? "border-sky-500/60 shadow-sm" : "border-border hover:border-sky-500/40", !p.active && "opacity-60")}>
       <div role="button" tabIndex={0} aria-expanded={open} data-testid={`portal-row-${p.id}`} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), setOpen((o) => !o))}
         className={cn("flex cursor-pointer flex-wrap items-center gap-3 px-3 py-2.5 sm:px-4", open && "bg-sky-500/5")}>
+        <button type="button" data-testid={`portal-pin-${p.id}`} aria-pressed={pinned} aria-label={pinned ? "Unpin" : "Pin to top"} title={pinned ? "Unpin" : "Pin to top (only for you)"}
+          disabled={pin.isPending} onClick={(e) => { e.stopPropagation(); pin.mutate(); }}
+          className={cn("rounded-md p-1 transition-[color,transform] duration-150 hover:scale-110", pinned ? "text-[#F59E0B]" : "text-muted-foreground/50 hover:text-[#F59E0B]")}>
+          <Star className={cn("size-5", pinned && "fill-[#F59E0B]")} /></button>
         <PortalLogo name={p.insurer} />
         <div className="min-w-0 flex-1">
           <div className="truncate font-heading text-base font-semibold" data-testid={`portal-name-${p.id}`}>{p.insurer}{!p.active && <span className="ml-2 text-xs font-normal text-muted-foreground">(hidden from partners)</span>}</div>
@@ -377,7 +386,10 @@ export default function Portals() {
   const portals = useQuery({ queryKey: ["portals"], queryFn: () => apiGet<Portal[]>("/portals") });
   const [dialog, setDialog] = useState<{ editing: Portal | null; key: number } | null>(null);
   const [q, setQ] = useState("");
-  const list = (portals.data ?? []).filter((p) => p.insurer.toLowerCase().includes(q.toLowerCase()));
+  const pins = useQuery({ queryKey: ["portal-pins"], queryFn: () => apiGet<string[]>("/portals/pins") });
+  const pinOrder = (id: string) => { const i = (pins.data ?? []).indexOf(id); return i < 0 ? Infinity : i; };
+  const list = (portals.data ?? []).filter((p) => p.insurer.toLowerCase().includes(q.toLowerCase()))
+    .map((p, i) => ({ p, i })).sort((a, b) => pinOrder(a.p.id) - pinOrder(b.p.id) || a.i - b.i).map((x) => x.p);  // pinned first (pin order), then the usual order
   return (
     <div className="space-y-5 animate-rise">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -392,7 +404,7 @@ export default function Portals() {
       </div>
       <OtpFeed />
       <div className="space-y-2" data-testid="portal-list">
-        {list.map((p) => <PortalCard key={p.id} p={p} isAdmin={isAdmin} onEdit={() => setDialog({ editing: p, key: Date.now() })} />)}
+        {list.map((p) => <PortalCard key={p.id} p={p} isAdmin={isAdmin} pinned={(pins.data ?? []).includes(p.id)} onEdit={() => setDialog({ editing: p, key: Date.now() })} />)}
         {!portals.isLoading && list.length === 0 && <p data-testid="portal-empty" className="col-span-full py-8 text-center text-sm text-muted-foreground">No insurer portals yet{isAdmin ? " — click Add portal." : "."}</p>}
       </div>
       {isAdmin && <MailboxCard />}

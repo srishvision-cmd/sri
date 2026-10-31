@@ -70,6 +70,27 @@ async def list_portals(user: User = Depends(current_user)):
     return [_portal(d, user.role == "admin") for d in await db.insurer_portals.find(_scope(user), {"_id": 0}).sort("insurer", 1).to_list(500)]
 
 
+@router.get("/portals/pins", response_model=List[str])
+async def my_pins(user: User = Depends(current_user)):
+    """This user's pinned (favourite) portal ids, in pin order."""
+    d = await db.users.find_one({"id": user.id}, {"_id": 0, "pinned_portals": 1})
+    return (d or {}).get("pinned_portals") or []
+
+
+@router.post("/portals/{id}/pin", response_model=List[str])
+async def toggle_pin(id: str, user: User = Depends(current_user)):
+    """Pin / unpin a portal for the signed-in user only (no change to the portal itself)."""
+    pins = await my_pins(user)
+    if id in pins:
+        pins = [x for x in pins if x != id]
+    else:
+        if not await db.insurer_portals.find_one({"id": id}, {"_id": 1}):
+            raise HTTPException(status_code=404, detail="Portal not found")
+        pins = [*pins, id][-30:]
+    await db.users.update_one({"id": user.id}, {"$set": {"pinned_portals": pins}})
+    return pins
+
+
 @router.post("/portals", response_model=Portal)
 async def create_portal(body: PortalIn, _: User = Depends(admin_only)):
     import uuid
