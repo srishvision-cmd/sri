@@ -2125,3 +2125,63 @@ export interface AiMismatchIn {
   final_premium?: number | null;
   notes?: string | null;
 }
+export interface MemoryAddon {
+  name: string;
+  basis: "rate" | "fixed" | "unknown";
+  rate_percent?: number | null;
+  premium?: number | null;
+}
+export interface RateMemoryIn {
+  insurer: string;
+  product_type: "Private Car" | "Two Wheeler" | "PCV" | "GCV" | "Misc D";
+  product_code: string;
+  policy_type: "Package" | "SAOD" | "SATP";
+  age_slab_min: number;
+  age_slab_max: number;
+  mfg_year?: string | null;
+  age_calc_date?: string | null;
+  ncb_applicable: boolean;
+  ncb_percent: number;
+  zone: "A" | "B" | "C";
+  make: string;
+  model: string;
+  variant?: string | null;
+  fuel: "Petrol" | "Diesel" | "CNG" | "LPG" | "Electric" | "Hybrid";
+  od_discount_percent?: number | null;
+  basic_od_rate_percent?: number | null;
+  loading_details?: string | null;
+  other_discounts?: string | null;
+  basic_tp_premium?: number | null;
+  addons: MemoryAddon[];
+  reg_no?: string | null;
+  idv?: number | null;
+  source_ref?: string | null;
+  rate_source?: string | null;
+  verification_date?: string | null;
+  original_extracted?: Record<string, unknown> | null;
+}
+export interface RateMemoryHistory {
+  at: string;
+  by_name: string;
+  action: string;
+  changes: Record<string, unknown>;
+}
+export interface RateMemory extends RateMemoryIn {
+  id: string;
+  status: "approved";
+  verified_by_name: string;
+  verified_at: string;
+  history: RateMemoryHistory[];
+}
+export interface RateMemoryPage {
+  items: RateMemory[];
+  total: number;
+}
+export interface ExtractOut {
+  doc_kind: string;
+  vehicle: Record<string, unknown>;
+  previous_policy: Record<string, unknown>;
+  quote: Record<string, unknown>;
+  addons: Record<string, unknown>[];
+  file_name: string;
+}

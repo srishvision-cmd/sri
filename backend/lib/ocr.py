@@ -146,3 +146,38 @@ async def _extract(file_path: str, mime: str, session_id: str) -> tuple[dict, di
         if k in PolicyFields.model_fields and isinstance(v, (int, float)) and getattr(fields, k) is not None
     }
     return fields.model_dump(), confidence
+
+
+QUOTE_TIMEOUT_S = 120  # insurer quotations carry more fields than a policy schedule
+QUOTE_SYSTEM = "You are a precise OCR and data-extraction engine for Indian motor insurance documents. You only output strict JSON."
+QUOTE_PROMPT = """Read the attached document (an insurer-generated motor QUOTATION, an RC / registration certificate, or a previous POLICY) and return ONLY JSON:
+{"doc_kind": "insurer_quote" | "rc" | "previous_policy" | "other",
+ "vehicle": {"reg_no", "registration_date", "mfg_year", "make", "model", "variant", "product_category", "product_subcategory", "fuel", "seating_capacity", "gvw", "rto", "zone"},
+ "previous_policy": {"policy_number", "start_date", "expiry_date", "ncb_percent", "insurer"},
+ "quote": {"insurer", "product_category", "product_subcategory", "policy_type", "quote_reference", "quote_date", "idv", "vehicle_age_years",
+           "basic_od_rate_percent", "basic_od_premium", "od_discount_percent", "ncb_percent", "loading_details", "other_discounts", "basic_tp_premium", "total_premium"},
+ "addons": [{"name", "rate_percent", "premium", "basis"}]}
+Rules: null for anything not printed or unclear — never guess. Dates YYYY-MM-DD copied from the document's own printed dates (registration date, policy from / to, quote date) —
+NEVER the upload / print / download timestamp unless it is labelled as that field. mfg_year = 4-digit string. reg_no upper case without spaces.
+fuel one of Petrol, Diesel, CNG, LPG, Electric, Hybrid. policy_type one of Package, Standalone OD, Liability. product_category one of Private Car, Two Wheeler, PCV, GCV, Misc D.
+Numbers plain (no commas / ₹). od_discount_percent / ncb_percent as numbers like 50 / 20. zone only if printed (A / B / C).
+addons: one entry PER add-on cover (Nil Depreciation / Zero Dep, Consumables, Engine Protector, Return to Invoice, Tyre Cover, Key Replacement, Roadside Assistance, etc.) —
+never one combined total. IMT 23, PA covers, legal liability, CNG/LPG kit loading / kit TP and NCB are NOT add-ons (leave them out of addons).
+od_discount_percent only when a % is printed (an OD discount shown only as an amount → put it in other_discounts). basis = "rate" when a % of IDV is printed, "fixed" when only a flat amount is printed, else null."""
+
+
+async def extract_motor_doc(file_path: str, mime: str, session_id: str) -> dict:
+    """Insurer quotation / RC / previous policy extraction (same engine, thread + timeout pattern as policy OCR)."""
+    def run() -> dict:
+        async def go() -> dict:
+            chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=session_id, system_message=QUOTE_SYSTEM).with_model(MODEL_PROVIDER, MODEL_NAME)
+            msg = UserMessage(text=QUOTE_PROMPT, file_contents=[FileContentWithMimeType(mime_type=mime, file_path=file_path)])
+            return _parse_json(await asyncio.wait_for(chat.send_message(msg), timeout=QUOTE_TIMEOUT_S))
+        return asyncio.run(go())
+    last: Exception = RuntimeError("OCR failed")
+    for _ in range(OCR_ATTEMPTS):  # same retry policy as policy OCR — a hung call is retried once
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(run), timeout=QUOTE_TIMEOUT_S + 10)
+        except (asyncio.TimeoutError, TimeoutError) as e:
+            last = e
+    raise RuntimeError(f"OCR timed out ({OCR_ATTEMPTS} attempts)") from last

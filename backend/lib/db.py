@@ -40,6 +40,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     ],
     "ai_sessions": [IndexModel([("user_id", ASCENDING), ("updated_at", DESCENDING)], name="user_updated")],
     "ai_messages": [IndexModel([("session_id", ASCENDING), ("at", ASCENDING)], name="session_at")],
+    "rate_memory": [IndexModel([("product_type", ASCENDING), ("policy_type", ASCENDING), ("zone", ASCENDING)], name="match_keys"),
+                    IndexModel([("id", ASCENDING)], name="id", unique=True)],
     "calc_quotes": [
         IndexModel([("created_at", DESCENDING)], name="created_desc"),
         IndexModel([("reg_norm", ASCENDING)], name="reg_norm"),
