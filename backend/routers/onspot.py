@@ -12,7 +12,7 @@ from lib.db import db
 from lib.onspot_ledger import agent_ledgers, describe, refresh_agent, tracked_agents
 from lib.storage import get_object
 from models.common import now_utc
-from models.policy import NET_OF_COMMISSION, OnSpotCheckIn, OnSpotExcessRow, OnSpotRow, PaymentEntry, PaymentIn, Policy
+from models.policy import NET_OF_COMMISSION, OnSpotCheckIn, OnSpotDepositIn, OnSpotExcessRow, OnSpotRow, PaymentEntry, Policy
 from models.user import User
 from routers.policies import PolicyFilters, history, load_scoped, read_proof, reviewers, store_proof
 
@@ -36,10 +36,13 @@ async def list_onspot(status: Optional[str] = None, _: User = Depends(admin_only
         c = comm.get(p.id)
         pay = c.payable if c else None
         gross = p.fields.gross_premium
+        led = p.onspot_ledger if p.onspot_deposits else None
         rows.append(OnSpotRow(
             policy_id=p.id, policy_number=p.fields.policy_number, insured_name=p.fields.insured_name, reg_no=p.fields.vehicle_reg_no,
             insurer=p.fields.insurer, agent_name=p.agent_name, agent_code=p.agent_code, gross_premium=gross, commission=pay,
             expected_amount=round(gross - (pay or 0), 2) if gross is not None else None, reference=p.onspot_reference,
+            deposited=led.deposited if led else None, outstanding=led.outstanding if led else None, excess=led.excess_balance if led else None,
+            recon_status=led.recon_status if led else None, last_paid_on=led.last_paid_on if led else None,
             has_proof=p.has_onspot_proof, status=p.onspot_status or "pending", checked_by_name=p.onspot_checked_by_name,
             checked_at=p.onspot_checked_at, note=p.onspot_note, uploaded_at=p.created_at,
         ))
@@ -111,7 +114,7 @@ async def _after_change(id: str, agent_id: str, user: User, action: str, note: s
 
 
 @router.post("/policies/{id}/onspot-deposits", response_model=Policy)
-async def add_onspot_deposit(id: str, body: PaymentIn, user: User = Depends(reviewers)):
+async def add_onspot_deposit(id: str, body: OnSpotDepositIn, user: User = Depends(reviewers)):
     """No upper limit: a deposit above the net payable is accepted and the extra is held as the partner's excess."""
     doc = await _onspot_doc(id, user)
     entry = PaymentEntry(amount=round(body.amount, 2), reference=(body.reference or "").strip() or None, paid_on=body.paid_on or today_iso(), recorded_by_name=user.full_name)
@@ -120,7 +123,7 @@ async def add_onspot_deposit(id: str, body: PaymentIn, user: User = Depends(revi
 
 
 @router.put("/policies/{id}/onspot-deposits/{entry_id}", response_model=Policy)
-async def edit_onspot_deposit(id: str, entry_id: str, body: PaymentIn, user: User = Depends(admin_only)):
+async def edit_onspot_deposit(id: str, entry_id: str, body: OnSpotDepositIn, user: User = Depends(admin_only)):
     doc = await _onspot_doc(id, user)
     old = next((p for p in doc.get("onspot_deposits") or [] if p.get("id") == entry_id), None)
     if not old:

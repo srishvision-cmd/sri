@@ -168,6 +168,17 @@ export interface OnSpotLedger {
   outstanding: number;
   adjusted_from: OnSpotLink[];
   adjusted_to: OnSpotLink[];
+  gross_premium: number | null;
+  commission: number | null;
+  last_paid_on: string | null;
+  deposit_count: number;
+  recon_status: OnSpotReconStatus;
+}
+export type OnSpotReconStatus = "FULLY SETTLED" | "PARTIALLY PAID" | "UNPAID" | "OVERPAID";
+export interface OnSpotDepositIn {
+  amount: number;
+  reference?: string | null;
+  paid_on?: string | null;
 }
 export interface OnSpotExcessRow {
   policy_id: string;
@@ -1150,6 +1161,11 @@ export interface OnSpotRow {
   gross_premium: number | null;
   commission: number | null;
   expected_amount: number | null;
+  deposited: number | null;
+  outstanding: number | null;
+  excess: number | null;
+  recon_status: OnSpotReconStatus | null;
+  last_paid_on: string | null;
   reference: string | null;
   has_proof: boolean;
   status: OnSpotStatus;

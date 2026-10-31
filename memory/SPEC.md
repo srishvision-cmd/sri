@@ -546,3 +546,10 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 ## Inspection warning & NCB proof check (Oct 31)
 - Engine: when the previous policy expiry is before the proposed start (any gap) and policy is not SATP → applied.inspection_note = INSPECTION_NOTE (no premium effect). Calculator shows amber banner `calc-inspection-warning`; quotation PDF NCB box adds an "Inspection" row.
 - GET /api/calculator/ncb-proof?reg_no&previous_ncb&previous_policy_expiry (staff, read-only, user's Policy MIS scope via scope_filter): latest non-deleted/non-duplicate Policy MIS policy for the normalized reg no → status match | mismatch | not_found | not_verifiable (Liability Only / NCB not captured) + expiry_mismatch flag. Calculator panel `calc-ncb-proof` (data-status) — flags only, never changes the entered NCB.
+
+## On-Spot partial reconciliation (Oct 31)
+- Root cause (prod policy 0108003126P111883443): the partner's ₹7,000 was typed into the UTR box (onspot_reference="7000"); upload had no amount field for On-Spot, so no onspot_deposits entry → no ledger → no ₹603 outstanding.
+- Upload (On-Spot): new "Amount deposited" input (upload-onspot-amount-input) → stored as onspot_deposits[0]; ledger refreshed once the premium is known (apply_upload_payment hook).
+- OnSpotLedger (stored on the policy = policy-linked ledger entry, recomputed per partner idempotently): + gross_premium, commission (actual on-spot payable, unchanged by deposits), last_paid_on, deposit_count, recon_status FULLY SETTLED | PARTIALLY PAID | UNPAID | OVERPAID. Deposits accept ₹0 (OnSpotDepositIn ge=0) → UNPAID. Excess never makes outstanding negative.
+- On-Spot Bank Check page: Deposited · outstanding column with status, inline "Add" deposit, and "Record ₹X (typed as UTR) as deposit" button when the reference is a bare 1–7 digit number ≤ premium and no deposit exists.
+- MIS export outstanding_only now includes On-Spot ledger shortfalls (same as /outstanding).

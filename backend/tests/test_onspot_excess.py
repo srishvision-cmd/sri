@@ -1,3 +1,4 @@
+import pytest
 """On-Spot excess allocation (pure): AT-05 / AT-05b / AT-05c."""
 from lib.onspot_ledger import allocate
 
@@ -34,3 +35,20 @@ def test_recompute_is_idempotent_never_negative():
     one, two = allocate(cases), allocate(cases)
     assert one == two and len(one["a"].adjusted_to) == 1
     assert all(l.outstanding >= 0 and l.excess_balance >= 0 for l in one.values())
+
+
+# ---- On-Spot partial reconciliation (policy 0108003126P111883443: 16,969 − 9,366 = 7,603 net payable) ----
+from lib.onspot_ledger import allocate as _alloc
+
+
+def _one(dep):
+    return _alloc([{"id": "p", "policy_number": "0108003126P111883443", "net": 7603, "deposited": dep, "gross": 16969, "commission": 9366}])["p"]
+
+
+@pytest.mark.parametrize("dep,out,excess,status", [
+    (7000, 603, 0, "PARTIALLY PAID"), (7603, 0, 0, "FULLY SETTLED"), (0, 7603, 0, "UNPAID"),
+    (7000 + 603, 0, 0, "FULLY SETTLED"), (4000 + 3000, 603, 0, "PARTIALLY PAID"), (8000, 0, 397, "OVERPAID")])
+def test_onspot_partial_recon(dep, out, excess, status):
+    l = _one(dep)
+    assert (l.outstanding, l.excess, l.recon_status) == (out, excess, status)
+    assert l.commission == 9366 and l.gross_premium == 16969 and l.net_payable == 7603  # commission expense never changes with the deposit

@@ -127,6 +127,7 @@ export default function Upload() {
   const [paymentMode, setPaymentMode] = useSessionState(me.id, "paymentMode", isAgent ? "Online" : "");
   const modeChoices = isAgent ? (["Online"] as const) : PAYMENT_MODES; // agents upload Online-paid policies only
   const [amountPaid, setAmountPaid] = useSessionState(me.id, "amountPaid", "");
+  const [onspotAmt, setOnspotAmt] = useState("");
   const [paymentRef, setPaymentRef] = useSessionState(me.id, "paymentRef", "");
   const isPartial = paymentMode === "Partial Payment";
   const [brokerMode, setBrokerMode] = useSessionState(me.id, "brokerMode", "");
@@ -253,6 +254,7 @@ export default function Upload() {
       if (brokerId) form.append("broker_id", brokerId);
       form.append("payment_mode", paymentMode);
       if (!asBatch && agentAmt) form.append("amount_paid", amountPaid);
+      if (!asBatch && paymentMode === "Net of Commission" && onspotAmt.trim() !== "" && Number(onspotAmt) >= 0) form.append("amount_paid", onspotAmt);
       if (paymentRef) form.append("payment_reference", paymentRef);
       if (paymentMode === "Net of Commission" && proofFile) form.append("onspot_proof", proofFile);
       if (brokerId && brokerMode) {
@@ -386,6 +388,8 @@ export default function Upload() {
           </div>
           {paymentMode === "Net of Commission" && (
             <div className="grid gap-2 sm:grid-cols-2" data-testid="upload-onspot-proof">
+              <Input data-testid="upload-onspot-amount-input" type="number" step="any" min="0" placeholder="Amount deposited by partner (₹)" value={onspotAmt}
+                onChange={(e) => setOnspotAmt(e.target.value)} className="font-mono sm:col-span-2" title="Actual amount deposited — the shortfall vs premium − commission goes to Partner Outstanding" />
               <Input data-testid="upload-onspot-reference-input" placeholder="UTR / cash deposit receipt no." value={paymentRef} onChange={(e) => setPaymentRef(e.target.value.toUpperCase())} className="font-mono" />
               <label className={cn("flex h-9 cursor-pointer items-center justify-between gap-2 rounded-md border border-dashed px-3 text-xs transition-colors duration-150", proofFile ? "border-emerald-500/60 text-emerald-200" : "border-border text-muted-foreground hover:text-foreground")}>
                 <span className="truncate">{proofFile ? proofFile.name : "Attach payment screenshot"}</span>

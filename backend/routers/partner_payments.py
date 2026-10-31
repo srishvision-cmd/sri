@@ -7,7 +7,7 @@ from lib.auth import require_roles
 from lib.db import db
 from lib.history import history
 from models.common import now_utc
-from models.policy import PaymentEntry, Policy
+from models.policy import NET_OF_COMMISSION, PaymentEntry, Policy
 from models.recon import Allocation, PartnerPaymentIn, Settlement, UploadPaymentAction
 from models.user import User
 from routers.recon import _party_name, _policies, _row
@@ -67,6 +67,10 @@ async def partner_payment_log(agent_id: str, _: User = Depends(admin_only)):
 # ---------- payment typed at upload ----------
 async def apply_upload_payment(policy_id: str) -> None:
     """Once the premium is known: apply the held upload payment if it is within the premium, else ask the admin to approve."""
+    onspot = await db.policies.find_one({"id": policy_id, "payment_mode": NET_OF_COMMISSION, "onspot_deposits.0": {"$exists": True}}, {"_id": 0, "agent_id": 1})
+    if onspot:  # On-Spot deposit typed at upload → partner ledger (idempotent full recompute) as soon as the premium is known
+        from lib.onspot_ledger import refresh_agent
+        await refresh_agent(onspot["agent_id"])
     doc = await db.policies.find_one({"id": policy_id, "upload_payment.status": "waiting"}, {"_id": 0})
     if not doc or doc.get("is_deleted") or doc.get("status") in PENDING:
         return

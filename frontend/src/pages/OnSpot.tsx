@@ -7,10 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ONSPOT_LABEL, ONSPOT_TONE } from "@/components/OnSpotProof";
-import { apiGet, apiPut } from "@/lib/api";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { RECON_TONE } from "@/components/OnSpotDeposits";
 import { errorMessage, fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { OnSpotCheckIn, OnSpotRow, OnSpotStatus, Policy } from "@/lib/types";
+import type { OnSpotCheckIn, OnSpotDepositIn, OnSpotRow, OnSpotStatus, Policy } from "@/lib/types";
+
+/** A bare 1–7 digit "reference" not above the premium is almost certainly the deposited amount typed in the UTR box. */
+const amountLike = (r: OnSpotRow) => (r.reference && /^\d{1,7}(\.\d{1,2})?$/.test(r.reference) && r.gross_premium != null && Number(r.reference) <= r.gross_premium ? r.reference : null);
 
 const TABS: { id: string; label: string }[] = [
   { id: "pending", label: "Pending bank check" },
@@ -31,6 +35,18 @@ export default function OnSpot() {
       qc.invalidateQueries({ queryKey: ["onspot"] });
       qc.invalidateQueries({ queryKey: ["policy", m.id] });
       toast.success(ONSPOT_LABEL[m.status]);
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const [amts, setAmts] = useState<Record<string, string>>({});
+  const deposit = useMutation({
+    mutationFn: (m: { id: string; amount: number; fromRef: boolean }) => apiPost<Policy>(`/policies/${m.id}/onspot-deposits`, { amount: m.amount, reference: null } satisfies OnSpotDepositIn),
+    onSuccess: (p, m) => {
+      setAmts((a) => ({ ...a, [m.id]: "" }));
+      for (const k of ["onspot", "outstanding", "onspot-excess", "policies"]) qc.invalidateQueries({ queryKey: [k] });
+      qc.invalidateQueries({ queryKey: ["policy", m.id] });
+      const l = p.onspot_ledger;
+      toast.success(l ? `Deposit recorded · ${l.recon_status} · outstanding ${money(l.outstanding)}` : "Deposit recorded");
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -65,6 +81,7 @@ export default function OnSpot() {
             <TableRow className="hover:bg-transparent">
               <TableHead>Policy / partner</TableHead>
               <TableHead className="text-right">Premium − commission = expected</TableHead>
+              <TableHead className="text-right">Deposited · outstanding</TableHead>
               <TableHead>UTR / proof</TableHead>
               <TableHead>Status / bank check</TableHead>
             </TableRow>
@@ -82,6 +99,27 @@ export default function OnSpot() {
                   <div data-testid={`onspot-premium-${r.policy_id}`}>{r.gross_premium != null ? money(r.gross_premium) : "—"}</div>
                   <div data-testid={`onspot-commission-${r.policy_id}`} className="text-amber-300">{r.commission != null ? `− ${money(r.commission)}` : "—"}</div>
                   <div data-testid={`onspot-expected-${r.policy_id}`} className="mt-0.5 border-t border-border/60 pt-0.5 text-base font-bold text-emerald-300">{r.expected_amount != null ? money(r.expected_amount) : "—"}</div>
+                </TableCell>
+                <TableCell className="min-w-44 text-right text-sm">
+                  {r.recon_status ? (
+                    <>
+                      <span data-testid={`onspot-recon-status-${r.policy_id}`} className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", RECON_TONE[r.recon_status])}>{r.recon_status}</span>
+                      <div data-testid={`onspot-deposited-${r.policy_id}`} className="mt-1 font-mono">{money(r.deposited)}</div>
+                      <div data-testid={`onspot-outstanding-${r.policy_id}`} className={cn("font-mono font-bold", (r.outstanding ?? 0) > 0 ? "text-orange-300" : "text-muted-foreground")}>Outstanding {money(r.outstanding)}</div>
+                      {(r.excess ?? 0) > 0 && <div data-testid={`onspot-excess-${r.policy_id}`} className="font-mono text-[11px] text-sky-300">Excess {money(r.excess)} (review)</div>}
+                      {r.last_paid_on && <div className="text-[10px] text-muted-foreground">last paid {fmtDate(r.last_paid_on)}</div>}
+                    </>
+                  ) : <div data-testid={`onspot-no-deposit-${r.policy_id}`} className="text-[11px] text-amber-300">No deposit amount recorded</div>}
+                  {amountLike(r) && !r.recon_status && (
+                    <Button size="sm" variant="outline" className="mt-1 h-7 border-amber-500/40 text-[11px] text-amber-200" data-testid={`onspot-ref-as-deposit-${r.policy_id}`} disabled={deposit.isPending}
+                      onClick={() => deposit.mutate({ id: r.policy_id, amount: Number(amountLike(r)), fromRef: true })}>Record ₹{amountLike(r)} (typed as UTR) as deposit</Button>
+                  )}
+                  <div className="mt-1 flex justify-end gap-1">
+                    <Input data-testid={`onspot-deposit-input-${r.policy_id}`} type="number" step="any" min="0" placeholder="Deposit ₹" value={amts[r.policy_id] ?? ""}
+                      onChange={(e) => setAmts((a) => ({ ...a, [r.policy_id]: e.target.value }))} className="h-7 w-24 font-mono text-xs" />
+                    <Button size="sm" className="h-7 text-xs" data-testid={`onspot-deposit-add-${r.policy_id}`} disabled={!(amts[r.policy_id] ?? "").trim() || !(Number(amts[r.policy_id]) >= 0) || deposit.isPending || r.gross_premium == null}
+                      onClick={() => deposit.mutate({ id: r.policy_id, amount: Number(amts[r.policy_id]), fromRef: false })}>Add</Button>
+                  </div>
                 </TableCell>
                 <TableCell className="max-w-44 whitespace-normal text-sm">
                   <div data-testid={`onspot-ref-${r.policy_id}`} className="break-words font-mono font-semibold">{r.reference ?? <span className="text-red-300">No UTR</span>}</div>
@@ -130,7 +168,7 @@ export default function OnSpot() {
               </TableRow>
             ))}
             {!list.isLoading && rows.length === 0 && (
-              <TableRow className="hover:bg-transparent"><TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">No On-Spot cases here.</TableCell></TableRow>
+              <TableRow className="hover:bg-transparent"><TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">No On-Spot cases here.</TableCell></TableRow>
             )}
           </TableBody>
         </Table>

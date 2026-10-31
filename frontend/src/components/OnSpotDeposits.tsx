@@ -6,13 +6,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiDelete, apiPost, apiPut } from "@/lib/api";
 import { errorMessage, fmtDate, money } from "@/lib/fields";
-import type { PaymentIn, Policy, User } from "@/lib/types";
+import type { OnSpotDepositIn, Policy, User } from "@/lib/types";
 
 interface Props {
   policy: Policy;
   me: User;
   onUpdated: (p: Policy) => void;
 }
+
+export const RECON_TONE: Record<string, string> = {
+  "FULLY SETTLED": "bg-emerald-500/15 text-emerald-300", "PARTIALLY PAID": "bg-orange-500/15 text-orange-300",
+  UNPAID: "bg-red-500/15 text-red-300", OVERPAID: "bg-sky-500/15 text-sky-300",
+};
 
 /** On-Spot deposits: any amount is accepted — above the net payable the extra is held as the partner's excess. */
 export function OnSpotDeposits({ policy, me, onUpdated }: Props) {
@@ -30,13 +35,13 @@ export function OnSpotDeposits({ policy, me, onUpdated }: Props) {
   };
   const onError = (err: unknown) => toast.error(errorMessage(err));
   const add = useMutation({
-    mutationFn: () => apiPost<Policy>(`/policies/${policy.id}/onspot-deposits`, { amount: Number(amount), reference: reference || null } satisfies PaymentIn),
+    mutationFn: () => apiPost<Policy>(`/policies/${policy.id}/onspot-deposits`, { amount: Number(amount), reference: reference || null } satisfies OnSpotDepositIn),
     onSuccess: (p) => { setAmount(""); setReference(""); done("Deposit recorded")(p); },
     onError,
   });
   const edit = useMutation({
     mutationFn: (e: { id: string; amount: number; reference: string | null }) =>
-      apiPut<Policy>(`/policies/${policy.id}/onspot-deposits/${e.id}`, { amount: e.amount, reference: e.reference } satisfies PaymentIn),
+      apiPut<Policy>(`/policies/${policy.id}/onspot-deposits/${e.id}`, { amount: e.amount, reference: e.reference } satisfies OnSpotDepositIn),
     onSuccess: (p) => { setEditing(null); done("Deposit updated — outstanding and excess recalculated")(p); },
     onError,
   });
@@ -58,6 +63,13 @@ export function OnSpotDeposits({ policy, me, onUpdated }: Props) {
           ))}
         </div>
       )}
+      {led && (
+        <p data-testid="onspot-recon-summary" className="text-[11px] text-muted-foreground">
+          <span data-testid="onspot-recon-status" className={`mr-2 rounded px-1.5 py-0.5 font-semibold ${RECON_TONE[led.recon_status]}`}>{led.recon_status}</span>
+          Premium {money(led.gross_premium)} − partner commission {money(led.commission)} = net payable {money(led.net_payable)} · deposited {money(led.deposited)}
+          {led.last_paid_on ? ` (last ${fmtDate(led.last_paid_on)})` : ""} · outstanding {money(led.outstanding)}
+        </p>
+      )}
       {led && led.excess > 0 && (
         <p data-testid="onspot-excess-note" className="text-[11px] text-sky-200">
           Excess payment received {money(led.excess)}
@@ -77,7 +89,7 @@ export function OnSpotDeposits({ policy, me, onUpdated }: Props) {
             {editing?.id === d.id ? (
               <>
                 <Input data-testid="onspot-deposit-edit-input" type="number" step="any" min="0" value={editing.amount} onChange={(e) => setEditing({ id: d.id, amount: e.target.value })} className="h-7 w-32 font-mono" />
-                <button data-testid="onspot-deposit-edit-save" aria-label="Save" disabled={!(Number(editing.amount) > 0) || edit.isPending}
+                <button data-testid="onspot-deposit-edit-save" aria-label="Save" disabled={editing.amount.trim() === "" || !(Number(editing.amount) >= 0) || edit.isPending}
                   className="rounded p-1 text-emerald-300 transition-colors duration-150 hover:bg-emerald-500/10 disabled:opacity-40"
                   onClick={() => edit.mutate({ id: d.id, amount: Number(editing.amount), reference: d.reference })}><Check className="size-3.5" /></button>
                 <button data-testid="onspot-deposit-edit-cancel" aria-label="Cancel" className="rounded p-1 text-muted-foreground hover:bg-accent/40" onClick={() => setEditing(null)}><X className="size-3.5" /></button>
@@ -101,7 +113,7 @@ export function OnSpotDeposits({ policy, me, onUpdated }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <Input data-testid="onspot-deposit-amount-input" type="number" step="any" min="0" placeholder="Deposit amount" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-40 font-mono" />
           <Input data-testid="onspot-deposit-reference-input" placeholder="UTR / receipt no. (optional)" value={reference} onChange={(e) => setReference(e.target.value.toUpperCase())} className="min-w-44 flex-1" />
-          <Button size="sm" data-testid="onspot-deposit-record-button" disabled={!(Number(amount) > 0) || add.isPending} onClick={() => add.mutate()}>
+          <Button size="sm" data-testid="onspot-deposit-record-button" disabled={amount.trim() === "" || !(Number(amount) >= 0) || add.isPending} onClick={() => add.mutate()}>
             <Plus className="size-4" /> Record deposit
           </Button>
         </div>

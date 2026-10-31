@@ -436,6 +436,16 @@ class OnSpotLink(BaseModel):
     amount: float
 
 
+OnSpotReconStatus = Literal["FULLY SETTLED", "PARTIALLY PAID", "UNPAID", "OVERPAID"]
+
+
+class OnSpotDepositIn(BaseModel):
+    """On-Spot deposit: ₹0 is allowed (records the case as UNPAID — whole net payable outstanding)."""
+    amount: float = Field(ge=0)
+    reference: Optional[str] = None
+    paid_on: Optional[str] = None
+
+
 class OnSpotLedger(BaseModel):
     """On-Spot (Net of Commission) deposit position — fully recomputed per partner on every deposit change (never appended)."""
     net_payable: float  # gross − commission the partner kept
@@ -445,6 +455,11 @@ class OnSpotLedger(BaseModel):
     outstanding: float = 0.0  # never negative
     adjusted_from: List[OnSpotLink] = []  # excess of other cases that cleared this case's shortfall
     adjusted_to: List[OnSpotLink] = []  # cases this case's excess was used against
+    gross_premium: Optional[float] = None  # total premium (unchanged policy value)
+    commission: Optional[float] = None  # partner's actual On-Spot commission (expense stays this amount whatever is deposited)
+    last_paid_on: Optional[str] = None  # latest deposit date
+    deposit_count: int = 0
+    recon_status: OnSpotReconStatus = "UNPAID"
 
 
 def onspot_tracked(doc: dict) -> bool:
@@ -732,6 +747,11 @@ class OnSpotRow(BaseModel):
     gross_premium: Optional[float] = None
     commission: Optional[float] = None  # payable deducted on the spot
     expected_amount: Optional[float] = None  # gross − commission = what should be in the bank
+    deposited: Optional[float] = None  # None = no deposit recorded yet
+    outstanding: Optional[float] = None
+    excess: Optional[float] = None
+    recon_status: Optional[OnSpotReconStatus] = None
+    last_paid_on: Optional[str] = None
     reference: Optional[str] = None
     has_proof: bool = False
     status: OnSpotStatus = "pending"

@@ -20,7 +20,8 @@ def allocate(cases: List[dict]) -> Dict[str, OnSpotLedger]:
     for c in cases:
         net, dep = float(c["net"]), float(c["deposited"])
         over = _r(max(dep - net, 0))
-        led[c["id"]] = OnSpotLedger(net_payable=_r(net), deposited=_r(dep), excess=over, excess_balance=over, outstanding=_r(max(net - dep, 0)))
+        led[c["id"]] = OnSpotLedger(net_payable=_r(net), deposited=_r(dep), excess=over, excess_balance=over, outstanding=_r(max(net - dep, 0)),
+                                    gross_premium=c.get("gross"), commission=c.get("commission"), last_paid_on=c.get("last_paid_on"), deposit_count=c.get("count", 0))
     nums = {c["id"]: c.get("policy_number") for c in cases}
     donors = [c["id"] for c in cases if led[c["id"]].excess > 0]
     for c in cases:
@@ -36,7 +37,18 @@ def allocate(cases: List[dict]) -> Dict[str, OnSpotLedger]:
             short.outstanding = _r(short.outstanding - amt)
             src.adjusted_to.append(OnSpotLink(policy_id=c["id"], policy_number=nums[c["id"]], amount=amt))
             short.adjusted_from.append(OnSpotLink(policy_id=d, policy_number=nums[d], amount=amt))
+    for l in led.values():
+        l.recon_status = recon_status(l)
     return led
+
+
+def recon_status(l: OnSpotLedger) -> str:
+    """Deposited = net → FULLY SETTLED · above → OVERPAID · nothing → UNPAID · short → PARTIALLY PAID (FULLY SETTLED once cleared by own excess elsewhere)."""
+    if l.excess > 0:
+        return "OVERPAID"
+    if l.outstanding <= 0:
+        return "FULLY SETTLED"
+    return "UNPAID" if l.deposited <= 0 and not l.adjusted_from else "PARTIALLY PAID"
 
 
 def _tracked_query(agent_id: str) -> dict:
@@ -53,8 +65,11 @@ async def agent_ledgers(agent_id: str) -> Tuple[List[dict], Dict[str, OnSpotLedg
         if gross is None:
             continue
         c = comm.get(d["id"])
-        cases.append({"id": d["id"], "policy_number": (d.get("fields") or {}).get("policy_number"), "net": float(gross) - float((c.payable if c else None) or 0),
-                      "deposited": sum(float(p["amount"]) for p in d.get("onspot_deposits") or [])})
+        kept = round(float((c.payable if c else None) or 0), 2)  # actual On-Spot commission recorded against the policy
+        deps = d.get("onspot_deposits") or []
+        cases.append({"id": d["id"], "policy_number": (d.get("fields") or {}).get("policy_number"), "net": float(gross) - kept,
+                      "deposited": sum(float(p["amount"]) for p in deps), "gross": round(float(gross), 2), "commission": kept,
+                      "last_paid_on": max((p.get("paid_on") or "" for p in deps), default="") or None, "count": len(deps)})
     return docs, allocate(cases)
 
 
@@ -76,7 +91,7 @@ async def tracked_agents(query: dict) -> List[str]:
 
 
 def describe(l: OnSpotLedger) -> str:
-    parts = [f"net payable ₹{l.net_payable:,.2f}", f"deposited ₹{l.deposited:,.2f}", f"outstanding ₹{l.outstanding:,.2f}"]
+    parts = [l.recon_status, f"net payable ₹{l.net_payable:,.2f}", f"deposited ₹{l.deposited:,.2f}", f"outstanding ₹{l.outstanding:,.2f}"]
     if l.excess:
         parts.append(f"excess ₹{l.excess:,.2f} (balance ₹{l.excess_balance:,.2f})")
     parts += [f"₹{a.amount:,.2f} adjusted from excess of {a.policy_number or a.policy_id[:8]}" for a in l.adjusted_from]

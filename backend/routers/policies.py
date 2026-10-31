@@ -46,6 +46,7 @@ from models.policy import (
     partial_label,
     effective_broker_mode,
     NET_OF_COMMISSION,
+    onspot_tracked,
     OUTSTANDING_MODES,
     PAYMENT_MODES,
     PRODUCT_CATEGORIES,
@@ -573,6 +574,9 @@ async def upload_policy(
         payment_mode=payment_mode,
         onspot_reference=(payment_reference or "").strip().upper() or None if payment_mode == NET_OF_COMMISSION else None,
         onspot_status="pending" if payment_mode == NET_OF_COMMISSION else None,
+        # On-Spot: the amount the partner actually deposited is a structured deposit (never only free text) → ledger once the premium is read
+        onspot_deposits=([PaymentEntry(amount=round(amount_paid, 2), reference=(payment_reference or "").strip().upper() or None, paid_on=today_iso(), recorded_by_name=user.full_name)]
+                         if payment_mode == NET_OF_COMMISSION and amount_paid is not None else []),
         has_onspot_proof=bool(proof),
         # held until OCR reads the premium — applied then, or sent for admin approval if it is above the premium
         upload_payment=(
@@ -1345,7 +1349,8 @@ async def export_mis(
         raise HTTPException(status_code=404, detail=f"This export has {parts} part{'s' if parts > 1 else ''}")
     docs = await db.policies.find(q, {"_id": 0, "history": 0}).sort("created_at", -1).skip((part - 1) * EXPORT_CAP).to_list(EXPORT_CAP)
     if outstanding_only:
-        docs = [d for d in docs if (payment_totals(d.get("payment_mode"), d.get("payments") or [], (d.get("fields") or {}).get("gross_premium"))[1] or 0) > 0]
+        docs = [d for d in docs if ((d["onspot_ledger"].get("outstanding") or 0) if onspot_tracked(d)  # On-Spot shortfall = same ledger as the Outstanding report
+                                    else (payment_totals(d.get("payment_mode"), d.get("payments") or [], (d.get("fields") or {}).get("gross_premium"))[1] or 0)) > 0]
     # read-only: no commission lock write-back from an export
     comm = await commissions_for(docs, lock=False) if user.role == "admin" else {}
     headers, rows, derived = await run_in_threadpool(_export_rows, docs, user.role, comm)
