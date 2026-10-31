@@ -558,3 +558,7 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - Net Premium (display only) = final_premium − gst (= Net OD incl. add-ons/IMT + Net TP incl. PA/LL/kit TP − TPPD). Calculator row `calc-net_premium-<insurer>`; PDF row "Net Premium (Net OD + Net TP)" in detail + comparison pages.
 - Eligible NCB and IDV: bold blue accent in calculator (`calc-eligible-ncb`, `calc-idv`, summary `calc-summary-idv`, `calc-summary-eligible-ncb`) and PDF (Vehicle Details IDV, Policy Details Eligible NCB).
 - Customer Discount: InsurerInputs.customer_discount (₹, ge=0, default None) — internal concession saved only with the quotation; never used in rating/GST/NCB/commission/accounting. Back office/admin only (agent change → 403); > Final Premium → 422. Calculator rows `calc-customer-discount-<insurer>` + `calc-total-payable-row` (only when > 0). PDF shows "Customer Discount (-)" and "Total Payable by Customer" only when > 0.
+
+## OD Discount rule NCB class (Oct 31)
+- OD rule matching (calculator `od_rule_of` and Rule Tester) uses CURRENT eligible NCB from ncb_check (progression/claim/90-day/name transfer), never Previous Year NCB: eligible 0% → Without NCB, > 0% → With NCB.
+- Rule Tester shows "previous X% → current eligible NCB Y% → With/Without NCB" (`rule-test-ncb-class`); failure text "Current eligible NCB is Y% (With NCB), rule needs Without NCB". Sample vehicle for a Without-NCB rule now pre-fills Claim last year = Yes (eligible 0%).

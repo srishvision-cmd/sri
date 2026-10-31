@@ -78,7 +78,7 @@ function RuleTest({ rule, onClose }: { rule: MasterRow; onClose: () => void }) {
     product_type: pt, product_code: firstOf(d.products) ?? null, customer_name: "Rule test", reg_no: `${firstOf(d.rtos) ?? "TN09"}AB1234`,
     manufacture_year: new Date().getFullYear() - 3, fuel: firstOf(d.fuel_types), make: firstOf(d.makes), model: (d.model as string) ?? null,
     cc: pt === "GCV" || pt === "Misc D" ? null : mid(d.cc_min, d.cc_max, pt === "Two Wheeler" ? 110 : 1197), gvw: pt === "GCV" ? mid(d.gvw_min, d.gvw_max, 7500) : null,
-    seating: pt === "PCV" ? mid(d.seating_min, d.seating_max, 5) : null, idv: 500000, previous_ncb: d.ncb === "with" ? 20 : 0, claim_last_year: false,
+    seating: pt === "PCV" ? mid(d.seating_min, d.seating_max, 5) : null, idv: 500000, previous_ncb: d.ncb === "with" ? 20 : 0, claim_last_year: d.ncb === "without",
     customer_type: "Individual", policy_type: "Package", electric: false, pcv_kind: "Taxi", gcv_carrier: "Public",
   } as VehicleDetails);
   const set = <K extends keyof VehicleDetails>(k: K, x: VehicleDetails[K]) => setV((p) => ({ ...p, [k]: x }));
@@ -111,7 +111,8 @@ function RuleTest({ rule, onClose }: { rule: MasterRow; onClose: () => void }) {
           <div data-testid="rule-test-result" className={r.matched ? "rounded-md border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-900" : "rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800"}>
             <p className="font-semibold">{r.matched ? `MATCH — ${r.discount_percent}% OD discount applies` : "NO MATCH — failed condition(s):"}</p>
             {!r.matched && <ul className="ml-4 list-disc">{r.failures.map((f) => <li key={f}>{f}</li>)}</ul>}
-            <p className="mt-1 text-slate-600">Vehicle: {r.product_code} · {r.policy_type} · age {r.vehicle_age} yrs · NCB {r.ncb_percent}% ({r.ncb_note})</p>
+            <p className="mt-1 text-slate-600">Vehicle: {r.product_code} · {r.policy_type} · age {r.vehicle_age} yrs</p>
+            <p className="text-slate-600" data-testid="rule-test-ncb-class">NCB used for rule matching: previous {v.previous_ncb}%{v.claim_last_year ? " + claim" : ", no claim"} → <b>current eligible NCB {r.ncb_percent}%</b> → <b data-testid="rule-test-ncb-class-label" className={r.ncb_percent > 0 ? "text-emerald-700" : "text-slate-800"}>{r.ncb_percent > 0 ? "With NCB" : "Without NCB"}</b> ({r.ncb_note})</p>
             <p className="text-slate-600" data-testid="rule-test-winner">A real quote would use: {r.winning_rule ? <b>{r.winning_rule}</b> : "no rule (manual insurer % needed)"}{r.matched && r.winning_rule && r.winning_rule !== String(d.name ?? "") ? " — a more specific / newer rule wins over this one" : ""}</p>
           </div>
         )}
