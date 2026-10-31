@@ -1614,3 +1614,34 @@ async def test_od_rule(id: str, body: RuleTestIn, user: User = Depends(admin_onl
     return RuleTestOut(matched=not fails, failures=fails, discount_percent=row["data"].get("discount_percent"), ncb_percent=ncb, ncb_note=note, vehicle_age=round(age, 1),
                        product_code=v.product_code, policy_type=v.policy_type,
                        winning_rule=(win["data"].get("name") or f"{win['data'].get('discount_percent')}% rule") if win else None)
+
+
+from models.calculator import NcbProof  # noqa: E402
+
+
+@router.get("/ncb-proof", response_model=NcbProof)
+async def ncb_proof(reg_no: str, previous_ncb: float = 0, previous_policy_expiry: Optional[str] = None, user: User = Depends(staff)):
+    """Read-only: compare the entered Previous Year NCB with the latest uploaded Policy MIS policy for this registration number (user's own scope).
+    Never changes the quote's NCB — it only flags discrepancies for review."""
+    from lib.quote_match import _reg_rx
+    from routers.policies import scope_filter
+    reg = reg_norm(reg_no)
+    if len(reg) < 6:
+        return NcbProof(status="not_found", message="Enter the registration number to check the previous policy NCB")
+    q = {"$and": [scope_filter(user), {"fields.vehicle_reg_no": {"$regex": _reg_rx(reg), "$options": "i"}, "is_deleted": {"$ne": True}, "status": {"$nin": ["duplicate", "failed"]}}]}
+    pols = await db.policies.find(q, {"_id": 0, "id": 1, "fields.policy_number": 1, "fields.insurer": 1, "fields.end_date": 1, "fields.start_date": 1,
+                                      "fields.ncb_percent": 1, "fields.cover_type": 1}).to_list(50)
+    if not pols:
+        return NcbProof(status="not_found", message="No uploaded previous policy found in Policy MIS for this registration number — verify the NCB from the policy copy")
+    p = max(pols, key=lambda d: (d["fields"].get("end_date") or d["fields"].get("start_date") or ""))
+    f = p["fields"]
+    base = dict(policy_id=p["id"], policy_number=f.get("policy_number"), insurer=f.get("insurer"), end_date=f.get("end_date"), policy_ncb=f.get("ncb_percent"))
+    exp_mis = bool(previous_policy_expiry and f.get("end_date") and previous_policy_expiry[:10] != f["end_date"][:10])
+    tail = f" Previous Policy Expiry entered {previous_policy_expiry[:10]} but the policy shows {f['end_date'][:10]}." if exp_mis else ""
+    if f.get("cover_type") == "Liability Only" or f.get("ncb_percent") is None:
+        why = "it is a Liability Only policy (no NCB)" if f.get("cover_type") == "Liability Only" else "its NCB % was not captured"
+        return NcbProof(status="not_verifiable", message=f"Previous policy {f.get('policy_number') or ''} found but {why} — verify the NCB manually.{tail}", expiry_mismatch=exp_mis, **base)
+    if abs(float(f["ncb_percent"]) - previous_ncb) < 0.01:
+        return NcbProof(status="match", message=f"Previous NCB {previous_ncb:g}% matches the uploaded policy {f.get('policy_number') or ''}.{tail}", expiry_mismatch=exp_mis, **base)
+    return NcbProof(status="mismatch", expiry_mismatch=exp_mis, **base,
+                    message=f"NCB mismatch: entered {previous_ncb:g}% but the uploaded policy {f.get('policy_number') or ''} shows {float(f['ncb_percent']):g}% — verify before finalising.{tail}")

@@ -183,6 +183,8 @@ def _ncb_rows(q: Quotation, x: Optional[InsurerQuote]) -> list:
         rows.append(("Proposed Policy Start", _d(g["policy_start"])))
         if g["expired"]:
             rows.append(("Coverage Gap", f"{g['days']} day(s) after expiry — vehicle NOT insured until the new policy starts"))
+            if a.get("inspection_note"):
+                rows.append(("Inspection", "Vehicle inspection may be required by the insurer before the policy is issued"))
     note = a.get("ncb_note")
     if note in (NCB_RETAINED, NCB_LAPSED, NCB_CLAIM):
         rows.append(("NCB Status", note))

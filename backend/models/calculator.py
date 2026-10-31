@@ -523,6 +523,19 @@ class RuleTestIn(BaseModel):
     insurer: Optional[str] = None  # defaults to the rule's insurer
 
 
+class NcbProof(BaseModel):
+    """Read-only check of the entered Previous Year NCB against the latest Policy MIS policy for the same registration number."""
+    status: Literal["match", "mismatch", "not_found", "not_verifiable"]
+    message: str
+    policy_id: Optional[str] = None
+    policy_number: Optional[str] = None
+    insurer: Optional[str] = None
+    end_date: Optional[str] = None
+    policy_ncb: Optional[float] = None
+    claim_noted: Optional[bool] = None
+    expiry_mismatch: bool = False
+
+
 class RuleTestOut(BaseModel):
     matched: bool
     failures: List[str] = []  # each failed condition, e.g. "GVW is 12000, rule needs 0–2000"

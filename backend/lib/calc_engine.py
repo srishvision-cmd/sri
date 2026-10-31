@@ -244,6 +244,7 @@ def tp_rate_row(rows: List[dict], v: VehicleDetails, years: int = 1) -> Optional
 NCB_RETAINED = "Previous NCB retained, subject to insurer eligibility."
 NCB_LAPSED = "Previous NCB has lapsed because renewal is beyond 90 days. Eligible NCB: 0%."
 NCB_CLAIM = "NCB is not applicable because a claim was made during the previous policy year."
+INSPECTION_NOTE = "Previous policy has expired — the insurer may require a vehicle inspection before the policy is issued."
 
 
 def renewal_gap(v: VehicleDetails, today: Optional[date] = None) -> Optional[dict]:
@@ -501,6 +502,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
         gap = renewal_gap(v, today)
         if gap:
             applied["renewal_gap"] = gap
+            if gap["expired"] and v.policy_type != "SATP":  # break-in renewal (any gap) → inspection notice; no premium effect
+                applied["inspection_note"] = INSPECTION_NOTE
         if ncb_review:
             incomplete.append(f"NCB needs review: {ncb_note}")
         if disc_pct is not None:

@@ -13,7 +13,7 @@ import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
-import type { Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
+import type { Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 
 const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
@@ -297,6 +297,14 @@ export default function Calculator() {
   const lapseBy = gap ? new Date(new Date(`${gap.previous_expiry}T00:00:00`).getTime() + 90 * 864e5).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
   // fields the premium engine needs — highlighted once insurers are being compared
   const hasOD = v.policy_type !== "SATP";
+  const inspectionNote = quotes.find((q) => q.applied?.inspection_note)?.applied.inspection_note as string | undefined;
+  const regKey = (v.reg_no ?? "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const proof = useQuery({
+    queryKey: ["ncb-proof", regKey, v.previous_ncb, v.previous_policy_expiry ?? ""],
+    queryFn: () => apiGet<NcbProof>(`/calculator/ncb-proof?${new URLSearchParams({ reg_no: regKey, previous_ncb: String(v.previous_ncb ?? 0), ...(v.previous_policy_expiry ? { previous_policy_expiry: v.previous_policy_expiry } : {}) })}`),
+    enabled: hasOD && regKey.length >= 6,
+    staleTime: 60_000,
+  });
   const is3w = v.product_type === "PCV" && v.pcv_kind === "3W";
   const kitFuel = v.fuel === "CNG" || v.fuel === "LPG";
   const kitMismatch = !is3w || v.electric ? "" : kitFuel && !v.cng_kit ? `Fuel is ${v.fuel} but CNG/LPG Kit = No — please verify (the compulsory ₹${meta.data?.settings.kit_tp_liability ?? 60} kit TP liability applies to CNG/LPG).`
@@ -467,6 +475,19 @@ export default function Calculator() {
             </div>)}
           {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → eligible <b className="text-[#1D4ED8]">{q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</b>{ncbNote ? ` · ${ncbNote}` : ""}
             {gap?.expired && <span data-testid="calc-ncb-gap" className="ml-1 font-semibold text-[#B45309]">· Renewal {gap.days} day(s) after expiry ({gap.within_90 ? "within" : "beyond"} 90 days) — vehicle NOT insured during the gap; insurer may require inspection.</span>}</p>}
+          {hasOD && inspectionNote && (
+            <div data-testid="calc-inspection-warning" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#FDBA74] bg-[#FFF7ED] px-3 py-2 text-[12px] text-[#9A3412]">
+              <span className="font-bold">Inspection may be required:</span><span>{inspectionNote} Vehicle is not insured from the day after expiry until the new policy starts.</span>
+            </div>)}
+          {hasOD && proof.data && proof.data.status !== "not_found" && (
+            <div data-testid="calc-ncb-proof" data-status={proof.data.status} role={proof.data.status === "mismatch" || proof.data.expiry_mismatch ? "alert" : undefined}
+              className={cn("mt-2 flex items-start gap-2 rounded-lg border px-3 py-2 text-[12px] transition-colors duration-200",
+                proof.data.status === "match" && !proof.data.expiry_mismatch ? "border-[#86EFAC] bg-[#F0FDF4] text-[#166534]"
+                  : proof.data.status === "mismatch" || proof.data.expiry_mismatch ? "border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]" : "border-[#CBD5E1] bg-[#F8FAFC] text-[#334155]")}>
+              <span className="font-bold">NCB proof check:</span>
+              <span data-testid="calc-ncb-proof-message">{proof.data.message}{proof.data.insurer ? ` (${proof.data.insurer}${proof.data.end_date ? `, expiry ${proof.data.end_date}` : ""})` : ""}</span>
+            </div>)}
+          {hasOD && proof.data?.status === "not_found" && <p data-testid="calc-ncb-proof-none" className="mt-1 text-[11px] text-[#64748B]">NCB proof check: {proof.data.message}</p>}
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-end gap-x-3 gap-y-2.5 border-t border-[#F1F5F9] pt-2.5">
             <div className="col-span-1">
               <p className="mb-1.5 text-[12px] text-[#334155]">Customer Type <span className="text-[#DC2626]">*</span></p>

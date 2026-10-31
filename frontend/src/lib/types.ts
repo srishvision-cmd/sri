@@ -2071,6 +2071,18 @@ export interface TpBand {
   term_years?: number;
 }
 
+export interface NcbProof {
+  status: "match" | "mismatch" | "not_found" | "not_verifiable";
+  message: string;
+  policy_id: string | null;
+  policy_number: string | null;
+  insurer: string | null;
+  end_date: string | null;
+  policy_ncb: number | null;
+  claim_noted: boolean | null;
+  expiry_mismatch: boolean;
+}
+
 export interface RuleTestOut {
   matched: boolean;
   failures: string[];
