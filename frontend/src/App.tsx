@@ -11,6 +11,7 @@ const Policies = lazy(() => import("@/pages/Policies"));
 const PolicyDetail = lazy(() => import("@/pages/PolicyDetail"));
 const Users = lazy(() => import("@/pages/Users"));
 const LoginActivity = lazy(() => import("@/pages/LoginActivity"));
+const MonthExtension = lazy(() => import("@/pages/MonthExtension"));
 const AiAssistant = lazy(() => import("@/pages/AiAssistant"));
 const RateMemoryPage = lazy(() => import("@/pages/RateMemory"));
 const Outstanding = lazy(() => import("@/pages/Outstanding"));
@@ -55,6 +56,7 @@ export default function App() {
         <Route path="/rate-memory" element={<Page><RateMemoryPage /></Page>} />
         <Route path="/ai" element={<Page><AiAssistant /></Page>} />
         <Route path="/login-activity" element={<AdminOnly><Page><LoginActivity /></Page></AdminOnly>} />
+        <Route path="/month-extension" element={<AdminOnly><Page><MonthExtension /></Page></AdminOnly>} />
         <Route path="/usage" element={<AdminOnly><Page><UsagePage /></Page></AdminOnly>} />
         <Route path="/portals" element={<Page><Portals /></Page>} />
         <Route path="/recon" element={<AdminOnly><Page><Recon /></Page></AdminOnly>} />

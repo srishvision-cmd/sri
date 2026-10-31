@@ -92,8 +92,8 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
     await refresh_agent(body.agent_id)  # On-Spot excess / adjustments as of now
 
     docs = await db.policies.find(
-        {**LIVE, "agent_id": body.agent_id, "created_at": {"$gte": start, "$lt": end},
-         "$or": [{"commission_statement_id": None}, {"commission_statement_id": {"$exists": False}}]},
+        {**LIVE, "agent_id": body.agent_id, "commission_statement_id": None,
+         "$or": [{"mis_at": {"$gte": start, "$lt": end}}, {"mis_at": None, "created_at": {"$gte": start, "$lt": end}}]},  # Month Extension → allocated month
         {"_id": 0},
     ).sort("created_at", 1).to_list(5000)
     comm = await commissions_for(docs)

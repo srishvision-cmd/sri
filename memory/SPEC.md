@@ -563,3 +563,10 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - OD rule matching (calculator `od_rule_of` and Rule Tester) uses CURRENT eligible NCB from ncb_check (progression/claim/90-day/name transfer), never Previous Year NCB: eligible 0% → Without NCB, > 0% → With NCB.
 - Rule Tester shows "previous X% → current eligible NCB Y% → With/Without NCB" (`rule-test-ncb-class`); failure text "Current eligible NCB is Y% (With NCB), rule needs Without NCB". Sample vehicle for a Without-NCB rule now pre-fills Claim last year = Yes (eligible 0%).
 - OdDiscountRow.ncb_exact (optional 20/25/35/45/50; blank = any): matches only when CURRENT eligible NCB equals it; not allowed with ncb="without" (400). Counts toward specificity, so an exact-NCB rule beats a generic With-NCB rule. Form field "Exact NCB % (blank = any)" (`master-od_discounts-ncb_exact`); Rule Tester pre-fills previous NCB one slab below.
+
+## Month Extension (Oct 31) — Administration → Month Extension (/month-extension, admin only)
+- Config in app_settings{key:"month_extension"}: accounting_month YYYY-MM, deadline IST "YYYY-MM-DDTHH:MM", active. Upload window = 00:00 IST day after month-end → deadline (≤31 days).
+- Both checks: upload created_at inside window AND fields.start_date (policy issue/start date from OCR) inside the full month. Evaluated automatically for every upload (all partners + back office) after OCR and after manual field edit (routers/month_ext.evaluate) → policies.month_ext {status pending | needs_verification (no date) | not_eligible | approved | rejected, issue_date, uploaded_at, original_month, approved_by_name/at, reason, history[]}.
+- Approve (admin, reason required, atomic, refused if commission_statement_id set) sets policies.mis_at = last second of the month (IST) + mis_month; created_at and start_date never change. Reject keeps upload month; Revoke (only if not in a statement) clears mis_at.
+- PolicyFilters date filter and commission statement period use mis_at when set, else created_at → policy counts in exactly one month.
+- Endpoints: GET /api/month-extension, PUT /config, POST /recheck, /approve, /reject, /revoke.

@@ -499,6 +499,10 @@ class Policy(BaseModel):
     verified_by_name: Optional[str] = None
     verified_at: Optional[UtcDatetime] = None
     created_at: UtcDatetime = Field(default_factory=now_utc)
+    # Month Extension: MIS / commission-cycle allocation instant (None = created_at). Never changes created_at or fields.start_date.
+    mis_at: Optional[UtcDatetime] = None
+    mis_month: Optional[str] = None  # YYYY-MM approved previous-month allocation
+    month_ext: Optional[dict] = None  # see models/month_ext.MonthExtInfo
     updated_at: UtcDatetime = Field(default_factory=now_utc)
     history: List[HistoryEntry] = []
     payment_mode: Optional[PaymentMode] = None

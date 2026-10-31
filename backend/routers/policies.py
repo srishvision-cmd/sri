@@ -210,7 +210,7 @@ class PolicyFilters:
                 rng["$lt"] = datetime.fromisoformat(self.date_to).replace(tzinfo=timezone.utc) + timedelta(days=1)
         except ValueError:
             raise HTTPException(status_code=400, detail="Dates must be YYYY-MM-DD")
-        return {"created_at": rng} if rng else None
+        return {"$or": [{"mis_at": rng}, {"mis_at": None, "created_at": rng}]} if rng else None  # Month Extension allocation wins over upload time
 
     def query(self, user: User) -> dict:
         # rejected duplicates never count in MIS, stats or outstanding — shown only when filtered explicitly
@@ -424,6 +424,8 @@ async def _run_ocr_job(policy_id: str, storage_path: str, mime: str, original: O
         from routers.partner_payments import apply_upload_payment
         await apply_upload_payment(policy_id)
         await allocate_pending_batches(policy_id)
+        from routers.month_ext import evaluate as month_ext_evaluate
+        await month_ext_evaluate(policy_id)  # issue date read → previous-month MIS eligibility (if extension active & uploaded in window)
     except Exception:
         logger.exception("Batch payment allocation failed for %s", policy_id)
 
@@ -753,6 +755,8 @@ async def update_policy(id: str, body: PolicyUpdate, user: User = Depends(curren
     for r in {(doc.get("fields") or {}).get("vehicle_reg_no"), new.get("vehicle_reg_no")}:
         await auto_match_reg(r)  # corrected reg / insurer / product → re-match the quotations
     from routers.partner_payments import apply_upload_payment
+    from routers.month_ext import evaluate as month_ext_evaluate
+    await month_ext_evaluate(id)  # corrected issue date → re-check Month Extension eligibility (decided ones untouched)
     await apply_upload_payment(id)  # premium typed / corrected by hand → the payment held from upload can now be checked
     return Policy(**await load_scoped(id, user))
 
