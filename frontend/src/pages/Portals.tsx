@@ -138,6 +138,7 @@ function PortalCard({ p, isAdmin, onEdit }: { p: Portal; isAdmin: boolean; onEdi
     setPw(r.password);
   };
   const copyPw = async () => copy(pw ?? (await reveal.mutateAsync()).password, "Password");
+  const copyLogin = async () => copy(`User ID: ${p.username}\nPassword: ${pw ?? (await reveal.mutateAsync()).password}`, "Login (User ID + password)");  // same audited reveal as Copy password
   const [open, setOpen] = useState(false);
   const canOpen = safeUrl(p.url);
   const actions = (where: string) => (
@@ -182,6 +183,7 @@ function PortalCard({ p, isAdmin, onEdit }: { p: Portal; isAdmin: boolean; onEdi
                 </>}
               </div>
             </div>
+            {p.has_password && <Button size="sm" variant="outline" data-testid={`portal-copy-login-${p.id}`} disabled={reveal.isPending} className="h-9" onClick={copyLogin} title="Copy User ID and password together"><KeyRound className="size-4" /> Copy login</Button>}
             <div className="lg:border-l lg:border-border lg:pl-3">{actions("x-")}</div>
           </div>
           {p.notes && <p className="text-xs text-muted-foreground" data-testid={`portal-notes-${p.id}`}>{p.notes}</p>}
