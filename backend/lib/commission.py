@@ -128,6 +128,8 @@ CONDITIONS = [
     _list_cond("business_types", "business_type", "Business type"),
     (lambda r, c: None if _NCB(r) == "any" else ((c["ncb"] or 0) > 0) == (_NCB(r) == "with"),
      lambda r, c, _b: f"Current eligible NCB is {c['ncb'] or 0:g}% ({'With' if (c['ncb'] or 0) > 0 else 'Without'} NCB), rule needs {'With' if _NCB(r) == 'with' else 'Without'} NCB", True),
+    (lambda r, c: None if r.get("ncb_exact") in (None, "") else abs(float(c["ncb"] or 0) - float(r["ncb_exact"])) < 0.01,  # OD Discount rules only (optional)
+     lambda r, c, _b: f"Current eligible NCB is {c['ncb'] or 0:g}%, rule needs exactly {float(r['ncb_exact']):g}%", True),
     (lambda r, c: None if _COVER(r) == "any" else c["cover"] == _COVER(r),
      lambda r, c, _b: f"Cover is {c['cover'].upper()}, rule needs {_COVER(r).upper()} only", True),
     _range_cond("gvw", "GVW"),

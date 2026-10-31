@@ -24,6 +24,7 @@ type Kind = Exclude<MasterKind, "rto_declines" | "unnamed_pa_rates">;  // Unname
 const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
   od_discounts: { title: "OD Discount", fields: [insF, { ...prod, label: "Product (blank = all)", options: ["", ...P] }, { key: "name", label: "Rule name", type: "text" },
     { key: "products", label: "Grid products (blank = all)", type: "multi", src: "subcats" }, { key: "rtos", label: "RTOs (TN / TN09, comma)", type: "list" }, { key: "ncb", label: "NCB", type: "select", options: ["any", "with", "without"] },
+    { key: "ncb_exact", label: "Exact NCB % (blank = any)", type: "select", options: ["", "20", "25", "35", "45", "50"], show: (f) => f.ncb !== "without" },
     { key: "makes", label: "Makes (blank = all)", type: "multi", src: "makes" }, { key: "model", label: "Model (blank = all)", type: "select", src: "models" }, { key: "fuel_types", label: "Fuel (blank = all)", type: "multi", src: "fuels" },
     { key: "vehicle_ages", label: "Age bands (blank = all)", type: "multi", src: "ages" }, { key: "cover", label: "Cover", type: "select", options: ["any", "package", "saod", "satp"] },
     { key: "cc_min", label: "CC from", type: "number" }, { key: "cc_max", label: "CC to", type: "number" }, { key: "gvw_min", label: "GVW from", type: "number" }, { key: "gvw_max", label: "GVW to", type: "number" },
@@ -78,7 +79,7 @@ function RuleTest({ rule, onClose }: { rule: MasterRow; onClose: () => void }) {
     product_type: pt, product_code: firstOf(d.products) ?? null, customer_name: "Rule test", reg_no: `${firstOf(d.rtos) ?? "TN09"}AB1234`,
     manufacture_year: new Date().getFullYear() - 3, fuel: firstOf(d.fuel_types), make: firstOf(d.makes), model: (d.model as string) ?? null,
     cc: pt === "GCV" || pt === "Misc D" ? null : mid(d.cc_min, d.cc_max, pt === "Two Wheeler" ? 110 : 1197), gvw: pt === "GCV" ? mid(d.gvw_min, d.gvw_max, 7500) : null,
-    seating: pt === "PCV" ? mid(d.seating_min, d.seating_max, 5) : null, idv: 500000, previous_ncb: d.ncb === "with" ? 20 : 0, claim_last_year: d.ncb === "without",
+    seating: pt === "PCV" ? mid(d.seating_min, d.seating_max, 5) : null, idv: 500000, previous_ncb: d.ncb_exact != null && d.ncb_exact !== "" ? ({ 20: 0, 25: 20, 35: 25, 45: 35, 50: 45 } as Record<number, number>)[Number(d.ncb_exact)] ?? 0 : d.ncb === "with" ? 20 : 0, claim_last_year: d.ncb === "without",
     customer_type: "Individual", policy_type: "Package", electric: false, pcv_kind: "Taxi", gcv_carrier: "Public",
   } as VehicleDetails);
   const set = <K extends keyof VehicleDetails>(k: K, x: VehicleDetails[K]) => setV((p) => ({ ...p, [k]: x }));

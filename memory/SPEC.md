@@ -562,3 +562,4 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 ## OD Discount rule NCB class (Oct 31)
 - OD rule matching (calculator `od_rule_of` and Rule Tester) uses CURRENT eligible NCB from ncb_check (progression/claim/90-day/name transfer), never Previous Year NCB: eligible 0% → Without NCB, > 0% → With NCB.
 - Rule Tester shows "previous X% → current eligible NCB Y% → With/Without NCB" (`rule-test-ncb-class`); failure text "Current eligible NCB is Y% (With NCB), rule needs Without NCB". Sample vehicle for a Without-NCB rule now pre-fills Claim last year = Yes (eligible 0%).
+- OdDiscountRow.ncb_exact (optional 20/25/35/45/50; blank = any): matches only when CURRENT eligible NCB equals it; not allowed with ncb="without" (400). Counts toward specificity, so an exact-NCB rule beats a generic With-NCB rule. Form field "Exact NCB % (blank = any)" (`master-od_discounts-ncb_exact`); Rule Tester pre-fills previous NCB one slab below.

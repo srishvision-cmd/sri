@@ -107,6 +107,7 @@ class OdDiscountRow(BaseModel):
     products: List[str] = []
     rtos: List[str] = []
     ncb: Literal["any", "with", "without"] = "any"
+    ncb_exact: Optional[float] = None  # optional exact CURRENT eligible NCB % (e.g. only 25%); None = any % within the NCB class
     cover: Literal["any", "package", "satp", "saod"] = "any"
     makes: List[str] = []
     model: Optional[str] = None
@@ -135,6 +136,21 @@ class OdDiscountRow(BaseModel):
         if bad:
             raise ValueError(f"{', '.join(bad)} is not an age band — pick from: {', '.join(AGE_BANDS)}")
         return v
+
+    @field_validator("ncb_exact", mode="before")
+    @classmethod
+    def _ncb_exact(cls, v):
+        if v in (None, "", "any"):
+            return None
+        if float(v) not in (20, 25, 35, 45, 50):
+            raise ValueError("Exact NCB % must be one of 20, 25, 35, 45 or 50")
+        return float(v)
+
+    @model_validator(mode="after")
+    def _ncb_exact_class(self):
+        if self.ncb_exact is not None and self.ncb == "without":
+            raise ValueError("Exact NCB % cannot be combined with 'Without NCB' — choose NCB = with or any")
+        return self
 
 
 class PaOwnerRateRow(BaseModel):
