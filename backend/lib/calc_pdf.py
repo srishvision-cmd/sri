@@ -130,6 +130,45 @@ def _net_premium(b) -> float:
     return b.final_premium - b.gst  # = Net OD (incl. add-ons & IMT) + Net TP (TP + PA / LL + kit TP − TPPD), existing values
 
 
+def SATP_NOTE() -> Paragraph:  # noqa: N802 — fresh flowable per build pass
+    return Paragraph("<b>Note:</b> Own Damage (OD) to the insured vehicle is <b>NOT covered</b> under this Liability Only (SATP) policy — it covers third-party liability "
+                     "and the selected PA / legal liability covers only.", _s("satp", fontSize=8, leading=10, textColor=colors.HexColor("#9A3412")))
+
+
+def tariff_card_pdf(tp_rows: List[dict], kit: dict, as_of: str) -> bytes:
+    """One-page reference: active IRDAI TP rates (Calculator Masters → TP Rates) + fixed CNG/LPG kit values. Read-only, generated on demand."""
+    def band(d):
+        parts = []
+        if d.get("min_cc") or (d.get("max_cc") or 999999) < 999999:
+            parts.append(f"{'kW' if d.get('electric') else 'CC'} {d['min_cc']:g}–{d['max_cc']:g}" if d["max_cc"] < 999999 else f"{'kW' if d.get('electric') else 'CC'} > {d['min_cc']:g}")
+        if d.get("min_gvw") or (d.get("max_gvw") or 9999999) < 9999999:
+            parts.append(f"GVW {d['min_gvw']:g}–{d['max_gvw']:g} kg" if d["max_gvw"] < 9999999 else f"GVW > {d['min_gvw']:g} kg")
+        if d.get("min_seats") or (d.get("max_seats") or 999) < 999:
+            parts.append(f"{d['min_seats']}–{d['max_seats']} pax" if d["max_seats"] < 999 else f"> {d['min_seats'] - 1} pax")
+        return ", ".join(parts) or "All"
+    order = {"Private Car": 0, "Two Wheeler": 1, "PCV": 2, "GCV": 3, "Misc D": 4}
+    rows = sorted(tp_rows, key=lambda d: (order.get(d["product_type"], 9), int(d.get("term_years") or 1), bool(d.get("electric")), d.get("segment") or "",
+                                          d.get("min_cc") or 0, d.get("min_gvw") or 0, d.get("min_seats") or 0))
+    S7 = _s("t7", fontSize=6.6, leading=7.6)
+    body = [["Product", "Type", "Fuel", "Band", "Term", "Basic TP (Rs)", "Per passenger (Rs)"]] + [
+        [d["product_type"], Paragraph(d.get("segment") or d.get("label") or "-", S7), "Electric" if d.get("electric") else "Non-EV", Paragraph(band(d), S7),
+         f"{int(d.get('term_years') or 1)} yr", _rs(d["premium"]), _rs(d["per_passenger"]) if d.get("per_passenger") else "-"] for d in rows]
+    t = _grid(body, [22 * mm, 34 * mm, 15 * mm, 46 * mm, 12 * mm, 26 * mm, 26 * mm], zebra=True)
+    t.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 6.6), ("TOPPADDING", (0, 0), (-1, -1), 0.6), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.6),
+                           ("ALIGN", (4, 0), (-1, -1), "RIGHT")]))
+    kt = _grid([["CNG / LPG kit (IRDA tariff — fixed, not editable)", "Value"],
+                ["Kit OD — % of declared kit IDV / value", f"{kit['kit_external_od_rate_percent']:g}%"],
+                ["Kit OD loading — % of vehicle Basic OD (no kit value; PCV 3W internal kit)", f"{kit['kit_undeclared_od_loading_percent']:g}%"],
+                ["CNG/LPG kit TP liability per year (compulsory, all insurers)", f"Rs {kit['kit_tp_liability']:g}"]], [W - 30 * mm, 30 * mm])
+    head = Paragraph(f"<b>IRDAI Motor TP Tariff — Reference Card</b> <font size=8 color='#64748B'>&nbsp; active rates as on {as_of} · PCV TP = Basic + per passenger × licensed passengers (seating − driver)</font>",
+                     _s("tc", fontSize=12, leading=15, textColor=colors.HexColor("#0B2A5B")))
+    out = io.BytesIO()
+    SimpleDocTemplate(out, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=8 * mm, bottomMargin=8 * mm, title="IRDAI TP tariff reference card").build(
+        [head, Spacer(1, 2 * mm), KeepInFrame(W, 222 * mm, [t], mode="shrink"), Spacer(1, 2 * mm), kt,
+         Spacer(1, 1.5 * mm), Paragraph("Internal reference for back office — figures come from Calculator Masters → TP Rates; GST extra.", P7G)])
+    return out.getvalue()
+
+
 def _kv(rows, widths) -> Table:
     t = Table([[Paragraph(k, P8), ":", Paragraph(str(v if v not in (None, "") else "-"), P8)] for k, v in rows], colWidths=widths)
     t.setStyle(TableStyle([("FONTSIZE", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 0.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.5)]))
@@ -351,7 +390,8 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     left = Table([[_box("4.  Premium Breakup", prem, lw)], [Spacer(1, 1.5 * mm)], [_box("5.  Additional Details" if satp else "7.  Additional Details", ext, lw)]],
                  colWidths=[lw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
     if satp:
-        return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, _assist(contact, 54 * mm), lw, rw)]
+        return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, _assist(contact, 54 * mm), lw, rw),
+                Spacer(1, 2 * mm), SATP_NOTE()]
     return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, right, lw, rw), Spacer(1, 1.5 * mm),
             _side(_box("8.  Important Terms &amp; Conditions (incl. NCB)", _terms(W - 58 * mm), W - 58 * mm), _assist(contact, 54 * mm), W - 58 * mm, 54 * mm)]
 
@@ -429,7 +469,8 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     ben = Paragraph(" &nbsp;&nbsp; ".join(f"<font color='#1D4ED8'>&#9679;</font> {t}" for t, _ in BENEFITS), P8)
     if q.vehicle.policy_type == "SATP":  # TP-only sheet: no Key Benefits, Add-on Availability or OD / NCB terms
         return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
-                _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Additional Details", ext, W), Spacer(1, 1.5 * mm), _assist(contact, 54 * mm)]
+                _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Additional Details", ext, W), Spacer(1, 1.5 * mm), _assist(contact, 54 * mm),
+                Spacer(1, 2 * mm), SATP_NOTE()]
     return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
             _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Key Benefits", ben, W), Spacer(1, 1.5 * mm),
             _box("6.  Add-on Coverage Availability", Table([[add], [_legend()]], colWidths=[W], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), W),

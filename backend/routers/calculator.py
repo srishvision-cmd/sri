@@ -1706,3 +1706,20 @@ async def ncb_proof(reg_no: str, previous_ncb: float = 0, previous_policy_expiry
         return NcbProof(status="match", message=f"Previous NCB {previous_ncb:g}% matches the uploaded policy {f.get('policy_number') or ''}.{tail}", expiry_mismatch=exp_mis, **base)
     return NcbProof(status="mismatch", expiry_mismatch=exp_mis, **base,
                     message=f"NCB mismatch: entered {previous_ncb:g}% but the uploaded policy {f.get('policy_number') or ''} shows {float(f['ncb_percent']):g}% — verify before finalising.{tail}")
+
+
+@router.get("/tariff-card.pdf")
+async def tariff_card(user: User = Depends(require_roles("admin", "backoffice"))):
+    """Printable one-page IRDAI TP rates + fixed kit values (generated on demand, never stored)."""
+    from lib.calc_pdf import tariff_card_pdf
+    from models.calculator import IRDA_KIT
+    await _ensure_seed()
+    rows = [r["data"] for r in (await _masters_today()).get("tp_rates", [])]
+    seen, uniq = set(), []
+    for d in rows:  # identical copies print once
+        k = (d["product_type"], d.get("segment"), bool(d.get("electric")), d.get("label"), d.get("term_years"), d.get("premium"), d.get("per_passenger"))
+        if k not in seen:
+            seen.add(k)
+            uniq.append(d)
+    pdf = tariff_card_pdf(uniq, IRDA_KIT, today_iso())
+    return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="IRDAI-TP-Tariff-Card-{today_iso()}.pdf"'})

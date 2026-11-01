@@ -9,7 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { apiDelete, apiGet, apiGetDownload, apiPost, apiPut, apiUpload } from "@/lib/api";
+import { apiDelete, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
@@ -501,6 +501,10 @@ export default function CalcMasters() {
       <div>
         <h2 className="font-heading text-2xl font-bold tracking-tight text-blue-900">Calculator Masters</h2>
         <p className="text-sm text-slate-500">Insurance companies (enable / restrict, logo), rates, eligibility, declined RTOs and tax rules for the Motor Insurance Calculator. Every change is audited; saved quotations never change silently.</p>
+      </div>
+      <div className="flex justify-end">
+        <Button size="sm" variant="outline" data-testid="tariff-card-button" className="transition-colors duration-150"
+          onClick={() => apiGetOpen("/calculator/tariff-card.pdf", "IRDAI-TP-Tariff-Card.pdf").catch((e) => toast.error(errorMessage(e)))}>IRDAI Tariff Reference Card (PDF)</Button>
       </div>
       <BulkRates unmapped={meta.data?.unmapped_products ?? []} />
       <Tabs defaultValue="insurers">
