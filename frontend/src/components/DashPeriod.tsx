@@ -37,71 +37,63 @@ export function Delta({ cur, prev, good = "up", isMoney, vs, testId, compact }: 
 
 const VIEWS: { value: DashView; label: string }[] = [{ value: "day", label: "Day-wise" }, { value: "month", label: "Month-wise" }, { value: "quarter", label: "Quarter-wise" }];
 
-/** Month / year picker with previous / next, Current Month and All Time, plus the comparison view and trend length. */
-export function PeriodBar({ month, setMonth, view, setView, trend, setTrend, nowMonth }: {
-  month: string; setMonth: (m: string) => void; view: DashView; setView: (v: DashView) => void; trend: number; setTrend: (n: number) => void; nowMonth: string;
-}) {
-  const all = month === "all";
-  const ym = month === "current" || all ? nowMonth : month;
-  const go = (m: string) => setMonth(m === nowMonth ? "current" : m);
-  const y = Number(ym.slice(0, 4));
-  const years = Array.from({ length: Number(nowMonth.slice(0, 4)) - 2019 }, (_, i) => String(2020 + i)).reverse();
-  const atNow = ym >= nowMonth;
-  const trends = view === "quarter" ? [4, 8] : [6, 12];
+function Labeled({ label, children, below }: { label: string; children: React.ReactNode; below?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end gap-2" data-testid="dashboard-period-bar">
-      <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-medium text-[#64748B]">Month</span>
-        <div className={cn("flex h-10 items-center rounded-lg border bg-white", all ? "border-[#E2E8F0] opacity-60" : "border-[#16A34A]/50")}>
-          <button type="button" aria-label="Previous month" data-testid="period-prev" onClick={() => go(addMonth(ym, -1))} className="grid h-full w-8 place-items-center text-[#0F2747] transition-colors duration-150 hover:text-[#16A34A]"><ChevronLeft className="size-4" /></button>
-          <SimpleSelect testId="period-month" searchable={false} className="h-8 w-32 border-0 px-1 text-[13px] font-semibold shadow-none" value={ym.slice(5, 7)} placeholder="Month"
-            onChange={(v) => v && go(`${y}-${v}`)} options={MONTHS.map((n, i) => ({ value: String(i + 1).padStart(2, "0"), label: n }))} />
-          <button type="button" aria-label="Next month" data-testid="period-next" disabled={atNow && !all} onClick={() => go(addMonth(ym, 1))} className="grid h-full w-8 place-items-center text-[#0F2747] transition-colors duration-150 hover:text-[#16A34A] disabled:opacity-30"><ChevronRight className="size-4" /></button>
-        </div>
-      </div>
-      <div className="flex flex-col gap-1">
-        <span className="text-[11px] font-medium text-[#64748B]">Year</span>
-        <SimpleSelect testId="period-year" searchable={false} className="h-10 w-24 rounded-lg bg-white text-[13px]" value={String(y)} placeholder="Year" onChange={(v) => v && go(`${v}-${ym.slice(5, 7)}`)} options={years.map((v) => ({ value: v, label: v }))} />
-      </div>
-      <div className="flex h-10 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1" role="group">
-        <button type="button" data-testid="period-current" onClick={() => setMonth("current")}
-          className={cn("rounded-md px-2.5 py-1 text-xs transition-colors duration-150", month === "current" ? "bg-[#DCFCE7] font-semibold text-[#166534]" : "text-[#0F2747] hover:bg-[#F0FDF4]")}>Current Month</button>
-        <button type="button" data-testid="period-all-time" onClick={() => { setMonth("all"); if (view === "day") setView("month"); }}
-          className={cn("rounded-md px-2.5 py-1 text-xs transition-colors duration-150", all ? "bg-[#DCFCE7] font-semibold text-[#166534]" : "text-[#0F2747] hover:bg-[#F0FDF4]")}>All Time</button>
-      </div>
-      <div className="flex h-10 items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white p-1" role="tablist" data-testid="period-view">
-        {VIEWS.map((v) => (
-          <button key={v.value} type="button" role="tab" aria-selected={view === v.value} data-testid={`period-view-${v.value}`} disabled={all && v.value === "day"}
-            title={all && v.value === "day" ? "Pick a month to compare day by day" : undefined} onClick={() => { setView(v.value); setTrend(v.value === "quarter" ? 4 : 6); }}
-            className={cn("rounded-md px-2.5 py-1 text-xs transition-colors duration-150 disabled:opacity-40", view === v.value ? "bg-[#0F2747] font-semibold text-white" : "text-[#0F2747] hover:bg-[#F1F5F9]")}>{v.label}</button>
-        ))}
-      </div>
-      {view !== "day" && (
-        <SimpleSelect testId="period-trend" searchable={false} className="h-10 w-36 rounded-lg bg-white text-[13px]" value={String(trend)} placeholder="Trend" onChange={(v) => v && setTrend(Number(v))}
-          options={trends.map((n) => ({ value: String(n), label: `Last ${n} ${view === "quarter" ? "quarters" : "months"}` }))} />
-      )}
+    <div className="relative flex flex-col gap-1">
+      <span className="text-[12px] font-medium text-[#475569]">{label}</span>
+      {children}
+      {below && <div className="absolute left-1/2 top-full mt-1 -translate-x-1/2 whitespace-nowrap">{below}</div>}
     </div>
   );
 }
+export { Labeled };
 
-/** "Showing … · Compared with …" strip + notes (MTD, month-length differences). */
-export function PeriodStrip({ d }: { d: DashboardCompare | undefined }) {
-  if (!d) return null;
+/** Month box: ‹ November 2026 › (click the name for the month list / All Time), with the "Current Month" pill under it. */
+export function MonthPicker({ month, setMonth, nowMonth, onAllTime }: { month: string; setMonth: (m: string) => void; nowMonth: string; onAllTime: () => void }) {
+  const all = month === "all";
+  const ym = month === "current" || all ? nowMonth : month;
+  const go = (m: string) => setMonth(m >= nowMonth ? "current" : m);
+  const y = ym.slice(0, 4);
+  const pill = all ? <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-medium text-[#2563EB]" data-testid="period-pill">All Time</span>
+    : month === "current" ? <span className="rounded-full bg-[#DCFCE7] px-2.5 py-0.5 text-[11px] font-medium text-[#166534]" data-testid="period-pill">Current Month</span>
+    : <button type="button" onClick={() => setMonth("current")} className="rounded-full bg-[#F1F5F9] px-2.5 py-0.5 text-[11px] font-medium text-[#2563EB] transition-colors duration-150 hover:bg-[#DCFCE7] hover:text-[#166534]" data-testid="period-current">Back to Current Month</button>;
   return (
-    <div className="card-soft flex flex-wrap items-center gap-x-5 gap-y-1.5 px-4 py-2.5 text-[13px]" data-testid="dashboard-period-strip">
-      <span><span className="text-[#64748B]">Showing:</span> <b className="text-[#0F2747]" data-testid="period-selected-label">{d.period.label}</b>
-        {d.in_progress && <span className="ml-1.5 rounded bg-[#DCFCE7] px-1.5 py-0.5 text-[10px] font-semibold text-[#166534]">In progress</span>}</span>
-      <span><span className="text-[#64748B]">Compared with:</span> <b className="text-[#0F2747]" data-testid="period-compare-label">{d.compare?.label ?? "No comparison for All Time"}</b></span>
-      <span className="text-[11px] text-[#64748B]">{VIEWS.find((v) => v.value === d.view)?.label} · policies by upload date (Month Extension month when approved)</span>
-      {d.notes.map((n, i) => <span key={i} className="w-full text-xs text-[#B45309]" data-testid={`period-note-${i}`}>{n}</span>)}
-    </div>
+    <Labeled label="Month" below={pill}>
+      <div className={cn("flex h-10 w-full items-center rounded-lg border bg-white sm:w-56", all ? "border-[#E2E8F0]" : "border-[#16A34A]")} data-testid="period-month-box">
+        <button type="button" aria-label="Previous month" data-testid="period-prev" onClick={() => go(addMonth(ym, -1))} className="grid h-full w-9 shrink-0 place-items-center text-[#0F2747] transition-colors duration-150 hover:text-[#16A34A]"><ChevronLeft className="size-4" /></button>
+        <SimpleSelect testId="period-month" searchable={false} className="h-9 min-w-0 flex-1 justify-center border-0 px-0 text-[14px] font-semibold text-[#0F2747] shadow-none [&>svg]:hidden" value={all ? "all" : ym} placeholder="Month"
+          onChange={(v) => (v === "all" ? onAllTime() : v && go(v))}
+          options={[...Array.from({ length: 12 }, (_, i) => addMonth(`${y}-01`, i)).filter((x) => x <= nowMonth).reverse().map((x) => ({ value: x, label: `${MONTHS[Number(x.slice(5, 7)) - 1]} ${x.slice(0, 4)}` })), { value: "all", label: "All Time" }]} />
+        <button type="button" aria-label="Next month" data-testid="period-next" disabled={!all && ym >= nowMonth} onClick={() => go(all ? nowMonth : addMonth(ym, 1))} className="grid h-full w-9 shrink-0 place-items-center text-[#0F2747] transition-colors duration-150 hover:text-[#16A34A] disabled:opacity-30"><ChevronRight className="size-4" /></button>
+      </div>
+    </Labeled>
+  );
+}
+
+export function YearSelect({ month, setMonth, nowMonth, className }: { month: string; setMonth: (m: string) => void; nowMonth: string; className?: string }) {
+  const ym = month === "current" || month === "all" ? nowMonth : month;
+  const years = Array.from({ length: Number(nowMonth.slice(0, 4)) - 2019 }, (_, i) => String(2020 + i)).reverse();
+  return (
+    <Labeled label="Year">
+      <SimpleSelect testId="period-year" searchable={false} className={className} value={ym.slice(0, 4)} placeholder="Year"
+        onChange={(v) => { if (!v) return; const m = `${v}-${ym.slice(5, 7)}`; setMonth(m >= nowMonth ? "current" : m); }} options={years.map((v) => ({ value: v, label: v }))} />
+    </Labeled>
+  );
+}
+
+export function CompareSelect({ view, setView, allTime, className }: { view: DashView; setView: (v: DashView) => void; allTime: boolean; className?: string }) {
+  return (
+    <Labeled label="Compare">
+      <SimpleSelect testId="period-view" searchable={false} className={className} value={view} placeholder="Compare" onChange={(v) => v && setView(v as DashView)}
+        options={VIEWS.filter((v) => !(allTime && v.value === "day")).map((v) => ({ value: v.value, label: v.label }))} />
+    </Labeled>
   );
 }
 
 const growth = (c: number | null, p: number | null) => (c == null || p == null ? null : p === 0 ? (c === 0 ? "0.0%" : "New") : `${c >= p ? "+" : ""}${(((c - p) / Math.abs(p)) * 100).toFixed(1)}%`);
 
 /** Day-wise: this month vs the same day of last month. Month / quarter: trend bars with growth vs the previous bucket. */
-export function TrendCard({ d }: { d: DashboardCompare | undefined }) {
+export function TrendCard({ d, trend, setTrend }: { d: DashboardCompare | undefined; trend: number; setTrend: (n: number) => void }) {
   const [metric, setMetric] = useState<"net_premium" | "policies">("net_premium");
   const series = d?.series ?? [];
   const isMoney = metric === "net_premium";
@@ -118,8 +110,12 @@ export function TrendCard({ d }: { d: DashboardCompare | undefined }) {
           <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">{title}</h3>
           <p className="text-xs text-[#64748B]">{day ? `${d?.period.label} vs ${d?.compare?.label} — same day of the month (“—” = no such date)` : `Each ${d?.view === "quarter" ? "quarter" : "month"} vs the one before it`}</p>
         </div>
+        <div className="flex gap-2">
+        {!day && <SimpleSelect testId="period-trend" searchable={false} className="h-8 w-36 text-xs" value={String(trend)} placeholder="Trend" onChange={(v) => v && setTrend(Number(v))}
+          options={(d?.view === "quarter" ? [4, 8] : [6, 12]).map((n) => ({ value: String(n), label: `Last ${n} ${d?.view === "quarter" ? "quarters" : "months"}` }))} />}
         <SimpleSelect testId="trend-metric" searchable={false} className="h-8 w-36 text-xs" value={metric} placeholder="Metric" onChange={(v) => setMetric(v === "policies" ? "policies" : "net_premium")}
           options={[{ value: "net_premium", label: "Net premium" }, { value: "policies", label: "Policies" }]} />
+        </div>
       </div>
       {empty ? <div className="grid h-48 place-items-center text-sm text-muted-foreground" data-testid="trend-empty">No business in this period</div> : (
         <div className="h-60" data-testid="trend-plot">

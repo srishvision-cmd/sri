@@ -13,7 +13,7 @@ import { useMeta } from "@/lib/auth";
 import { compactInr, filterQuery, fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { AgentRateCard, DashboardCompare, DashView, GroupStat, Policy, Role, Stats, User } from "@/lib/types";
-import { Delta, PeriodBar, PeriodStrip, TrendCard, istToday } from "@/components/DashPeriod";
+import { CompareSelect, Delta, Labeled, MonthPicker, TrendCard, YearSelect, istToday } from "@/components/DashPeriod";
 import { RateAlerts } from "@/components/RateAlerts";
 import { HoldNotice } from "@/components/HoldNotice";
 import { MissingPayablesAlert } from "@/components/MissingPayablesAlert";
@@ -44,11 +44,14 @@ function useIstDay(): string {
 }
 
 /* ---------- small building blocks ---------- */
-function Card({ title, action, children, testId, className }: { title: string; action?: React.ReactNode; children: React.ReactNode; testId: string; className?: string }) {
+function Card({ title, subtitle, action, children, testId, className }: { title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode; testId: string; className?: string }) {
   return (
     <section data-testid={testId} className={cn("card-soft min-w-0 p-4 sm:p-5", className)}>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">{title}</h3>
+      <div className="mb-3 flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">{title}</h3>
+          {subtitle && <p className="mt-0.5 truncate text-xs text-[#64748B]" data-testid={`${testId}-subtitle`}>{subtitle}</p>}
+        </div>
         {action}
       </div>
       {children}
@@ -70,17 +73,17 @@ const ICON_TONES = {
 } as const;
 type Tone = keyof typeof ICON_TONES;
 
-function Kpi({ label, value, sub, icon: Icon, tone, testId, delta }: { label: string; value: string; sub?: string; icon: typeof FileStack; tone: Tone; testId: string; delta?: React.ReactNode }) {
+function Kpi({ label, value, sub, icon: Icon, tone, testId, delta, vsLine }: { label: string; value: string; sub?: string; icon: typeof FileStack; tone: Tone; testId: string; delta?: React.ReactNode; vsLine?: string }) {
   return (
     <div className="card-soft flex items-start gap-3.5 p-4 transition-transform duration-150 hover:-translate-y-0.5" data-testid={`${testId}-card`}>
       <div className={cn("grid size-11 shrink-0 place-items-center rounded-xl", ICON_TONES[tone])}><Icon className="size-5" /></div>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-[#64748B]">{label}</span>
-          <BarChart3 className="size-3.5 shrink-0 text-[#2563EB]/70" />
+        <span className="block truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-[#64748B]">{label}</span>
+        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2">
+          <span data-testid={testId} className="font-heading text-[22px] font-bold tracking-tight text-[#0F2747] tabular">{value}</span>
+          {delta}
         </div>
-        <div data-testid={testId} className="mt-1 font-heading text-[22px] font-bold tracking-tight text-[#0F2747] tabular">{value}</div>
-        {delta && <div className="mb-0.5">{delta}</div>}
+        {vsLine && <div className="text-right text-[11px] text-[#64748B]" data-testid={`${testId}-vs`}>{vsLine}</div>}
         {sub && <div className="truncate text-xs text-[#64748B]">{sub}</div>}
       </div>
     </div>
@@ -192,12 +195,13 @@ function StatusDonut({ s, p, vs }: { s: Stats | undefined; p?: Stats | null; vs?
       </div>
       <ul className="min-w-40 flex-1 space-y-3 text-[13px]" data-testid="status-legend">
         {parts.map((x) => (
-          <li key={x.key} className="flex items-center gap-2.5" data-testid={`status-legend-${x.key}`}>
-            <span className="size-2.5 rounded-full" style={{ background: x.color }} />
+          <li key={x.key} className="flex items-start gap-2.5" data-testid={`status-legend-${x.key}`}>
+            <span className="mt-1 size-2.5 shrink-0 rounded-full" style={{ background: x.color }} />
             <span className="flex-1 text-[#0F2747]">{x.label}</span>
-            <span className="text-right">
+            <span className="min-w-24">
               <span className="block font-mono text-xs text-[#0F2747] tabular">{x.value} ({pct(x.value, total)}%)</span>
-              <Delta cur={x.value} prev={x.before} good={x.good} compact vs={vs} testId={`status-delta-${x.key}`} />
+              <Delta cur={x.value} prev={x.before} good={x.good} compact testId={`status-delta-${x.key}`} />
+              {vs && x.before != null && <span className="block text-[11px] text-[#64748B]">vs {vs}</span>}
             </span>
           </li>
         ))}
@@ -277,6 +281,15 @@ export default function Dashboard() {
   const recentRows = recent.isError ? [] : recent.data ?? [];
   const m = meta.data;
   const sel = "h-10 w-full rounded-lg border-[#E2E8F0] bg-white text-[13px] font-medium text-[#0F2747] sm:w-40";
+  const nowMonth = istDay.slice(0, 7);
+  const short = (l?: string) => l?.split(" · ")[0];
+  const pLabel = short(cmp?.period.label);
+  const vsLine = (prev: number | undefined, cur: number, isMoney?: boolean) => {
+    if (prev == null || !vs) return undefined;
+    const d = cur - prev;
+    const f = (n: number) => (isMoney ? compactInr(n) : n.toLocaleString("en-IN"));
+    return `vs ${vs} · ${f(prev)} (${d > 0 ? "+" : d < 0 ? "−" : "±"}${f(Math.abs(d))})`;
+  };
   const tabs: { key: TabKey; label: string; count?: number }[] = [
     { key: "", label: "All", count: s?.total }, { key: "extracted", label: "Pending Review", count: s?.extracted }, { key: "failed", label: "OCR Failed", count: s?.failed },
   ];
@@ -288,23 +301,76 @@ export default function Dashboard() {
           <h2 className="font-heading text-[30px] font-extrabold leading-tight tracking-tight text-[#0F2747]">Dashboard</h2>
           <p data-testid="dashboard-greeting" className="text-[15px] text-[#64748B]">Good to see you, {me.full_name.split(" ")[0]}</p>
         </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto" data-testid="dashboard-filters">
+        <div className="flex w-full flex-wrap items-start gap-x-3 gap-y-2 pb-6 sm:w-auto" data-testid="dashboard-filters">
           {me.role !== "agent" && (
-            <SimpleSelect value={draft.branch} onChange={(v) => setDraft({ ...draft, branch: v })} allLabel="All Branches" placeholder="All Branches" testId="dashboard-filter-branch" className={sel}
-              options={(m?.branches ?? []).map((b) => ({ value: b, label: b }))} />
+            <Labeled label="Branch">
+              <SimpleSelect value={draft.branch} onChange={(v) => setDraft({ ...draft, branch: v })} allLabel="All Branches" placeholder="All Branches" testId="dashboard-filter-branch" className={sel}
+                options={(m?.branches ?? []).map((b) => ({ value: b, label: b }))} />
+            </Labeled>
           )}
-          <SimpleSelect value={draft.product} onChange={(v) => setDraft({ ...draft, product: v })} allLabel="All Products" placeholder="All Products" testId="dashboard-filter-product" className={sel}
-            options={(m?.product_categories ?? []).map((p) => ({ value: p, label: p }))} />
-          <SimpleSelect value={draft.insurer} onChange={(v) => setDraft({ ...draft, insurer: v })} allLabel="All Insurers" placeholder="All Insurers" testId="dashboard-filter-insurer" className={sel}
-            options={(m?.insurers ?? []).map((p) => ({ value: p, label: p }))} />
-          <Button onClick={() => setApplied(draft)} className="h-10 rounded-lg bg-[#16A34A] px-6 text-[14px] font-semibold text-white shadow-sm hover:bg-[#15803D]" data-testid="dashboard-filter-apply">Apply</Button>
+          <MonthPicker month={month} setMonth={setMonth} nowMonth={nowMonth} onAllTime={() => { setMonth("all"); if (view === "day") setView("month"); }} />
+          <YearSelect month={month} setMonth={setMonth} nowMonth={nowMonth} className={cn(sel, "sm:w-24")} />
+          <CompareSelect view={view} setView={(v) => { setView(v); setTrend(v === "quarter" ? 4 : 6); }} allTime={month === "all"} className={cn(sel, "sm:w-36")} />
+          <Labeled label="Product">
+            <SimpleSelect value={draft.product} onChange={(v) => setDraft({ ...draft, product: v })} allLabel="All Products" placeholder="All Products" testId="dashboard-filter-product" className={sel}
+              options={(m?.product_categories ?? []).map((p) => ({ value: p, label: p }))} />
+          </Labeled>
+          <Labeled label="Insurer">
+            <SimpleSelect value={draft.insurer} onChange={(v) => setDraft({ ...draft, insurer: v })} allLabel="All Insurers" placeholder="All Insurers" testId="dashboard-filter-insurer" className={sel}
+              options={(m?.insurers ?? []).map((p) => ({ value: p, label: p }))} />
+          </Labeled>
+          <Button onClick={() => setApplied(draft)} className="mt-[22px] h-10 rounded-lg bg-[#16A34A] px-6 text-[14px] font-semibold text-white shadow-sm hover:bg-[#15803D]" data-testid="dashboard-filter-apply">Apply</Button>
         </div>
       </div>
+      {cmp && (cmp.notes.length > 0 || cmp.view !== "month") && (
+        <p className="-mt-2 text-xs text-[#64748B]" data-testid="dashboard-period-strip">
+          <b className="text-[#0F2747]" data-testid="period-selected-label">{cmp.period.label}</b>{cmp.compare && <> vs <b className="text-[#0F2747]" data-testid="period-compare-label">{cmp.compare.label}</b></>}
+          {cmp.notes.map((n, i) => <span key={i} className="ml-2 text-[#B45309]" data-testid={`period-note-${i}`}>{n}</span>)}
+        </p>
+      )}
 
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <PeriodBar month={month} setMonth={setMonth} view={view} setView={setView} trend={trend} setTrend={setTrend} nowMonth={istDay.slice(0, 7)} />
+
+      {me.role === "agent" && <HoldNotice />}
+      {me.role === "admin" && <ApprovalAlert />}
+      {me.role === "admin" && <MissingPayablesAlert />}
+      {myRates.data && <RateAlerts rates={myRates.data.rates} today={myRates.data.as_of} link max={4} />}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <Kpi label="Policies" value={s ? String(s.total) : "—"} sub={s ? `${s.processing} in OCR` : undefined} icon={FileText} tone="blue" testId="kpi-total-policies" delta={s && <Delta cur={s.total} prev={p?.total} compact testId="kpi-total-policies-delta" />} vsLine={s && vsLine(p?.total, s.total)} />
+        <Kpi label="Net premium" value={s ? compactInr(s.net_premium) : "—"} sub="OD + TP, before GST" icon={IndianRupee} tone="green" testId="kpi-net-premium" delta={s && <Delta cur={s.net_premium} prev={p?.net_premium} isMoney compact testId="kpi-net-premium-delta" />} vsLine={s && vsLine(p?.net_premium, s.net_premium, true)} />
+        <Kpi label="Pending review" value={s ? String(pending) : "—"} sub={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} icon={AlertTriangle} tone="orange" testId="kpi-pending-review" delta={s && <Delta cur={pendingOf(s)} prev={p ? pendingOf(p) : null} good="down" compact testId="kpi-pending-review-delta" />} vsLine={s && vsLine(p ? pendingOf(p) : undefined, pendingOf(s))} />
+        <Kpi label="Verified" value={s ? String(s.verified) : "—"} sub={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of book` : undefined} icon={CheckCircle2} tone="green" testId="kpi-verified" delta={s && <Delta cur={s.verified} prev={p?.verified} compact testId="kpi-verified-delta" />} vsLine={s && vsLine(p?.verified, s.verified)} />
+        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub={cmp && !cmp.all_time ? `Carried forward to ${span?.date_to ? fmtDate(span.date_to) : "period end"}` : "Cash + partial-payment balances"} icon={Wallet} tone="purple" testId="kpi-agent-outstanding" delta={s && <Delta cur={s.outstanding} prev={p?.outstanding} isMoney good="down" compact testId="kpi-agent-outstanding-delta" />} vsLine={s && vsLine(p?.outstanding, s.outstanding, true)} />
       </div>
-      <PeriodStrip d={cmp} />
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
+        <Card title="Policy Status" subtitle={pLabel && `Policies for ${pLabel}`} testId="chart-policy-status" action={<ViewLink to="/policies" testId="policy-status-view" />}>
+          <StatusDonut s={s} p={p} vs={vs} />
+        </Card>
+        <Card title="Product Wise Performance" subtitle={pLabel && `Net Premium for ${pLabel}`} testId={productBy === "product" ? "chart-by-product" : "chart-by-lob"}
+          action={
+            <SimpleSelect value={productBy} onChange={(v) => setProductBy(v === "lob" ? "lob" : "product")} placeholder="By Product" testId="product-wise-by" searchable={false}
+              className="h-7 w-36 rounded-md text-xs" options={[{ value: "product", label: "By Product" }, { value: "lob", label: "By Line of Business" }]} />
+          }>
+          <HBars data={(productBy === "product" ? s?.by_product : s?.by_lob) ?? []} value="share" testId="product-wise-bars" prev={p ? (productBy === "product" ? p.by_product : p.by_lob) : undefined} />
+        </Card>
+        {me.role !== "agent" && (
+          <Card title="Partner Performance" subtitle={pLabel && `Net Premium for ${pLabel}`} testId="chart-all-agents" action={<span className="shrink-0 text-[11px] text-[#64748B]" title={`Red bars: below ${compactInr(LOW_NET)} net premium`}>By Net Premium</span>}>
+            <HBars data={s?.by_agent ?? []} value="premium" testId="partner-wise-bars" lowBelow={LOW_NET} prev={p?.by_agent} />
+          </Card>
+        )}
+        <Card title="Vehicle Age (Motor)" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-vehicle-age" action={<span className="text-[11px] text-[#64748B]">Net premium</span>}>
+          <AgeChart data={s?.by_age ?? []} />
+        </Card>
+        <Card title="Top Insurers by Premium" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-insurer" action={<ViewLink to="/policies" testId="insurers-view" />}>
+          <HBars data={s?.by_insurer ?? []} value="premium" testId="insurer-bars" />
+        </Card>
+        <Card title="Recent Activity" testId="recent-activity" action={<ViewLink to="/policies" testId="recent-activity-view" label="View all" />}>
+          <RecentActivity items={activity.isError ? [] : activity.data ?? []} />
+        </Card>
+      </div>
+
+      <TrendCard d={cmp} trend={trend} setTrend={setTrend} />
 
       <nav className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7" data-testid="dashboard-quick-actions">
         {QUICK.filter((q) => q.roles.includes(me.role)).map((q) => (
@@ -315,48 +381,6 @@ export default function Dashboard() {
           </Link>
         ))}
       </nav>
-
-      {me.role === "agent" && <HoldNotice />}
-      {me.role === "admin" && <ApprovalAlert />}
-      {me.role === "admin" && <MissingPayablesAlert />}
-      {myRates.data && <RateAlerts rates={myRates.data.rates} today={myRates.data.as_of} link max={4} />}
-
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
-        <Kpi label="Policies" value={s ? String(s.total) : "—"} sub={s ? `${s.processing} in OCR` : undefined} icon={FileText} tone="blue" testId="kpi-total-policies" delta={s && <Delta cur={s.total} prev={p?.total} vs={vs} testId="kpi-total-policies-delta" />} />
-        <Kpi label="Net premium" value={s ? compactInr(s.net_premium) : "—"} sub="OD + TP, before GST" icon={IndianRupee} tone="green" testId="kpi-net-premium" delta={s && <Delta cur={s.net_premium} prev={p?.net_premium} isMoney vs={vs} testId="kpi-net-premium-delta" />} />
-        <Kpi label="Pending review" value={s ? String(pending) : "—"} sub={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} icon={AlertTriangle} tone="orange" testId="kpi-pending-review" delta={s && <Delta cur={pendingOf(s)} prev={p ? pendingOf(p) : null} good="down" vs={vs} testId="kpi-pending-review-delta" />} />
-        <Kpi label="Verified" value={s ? String(s.verified) : "—"} sub={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of book` : undefined} icon={CheckCircle2} tone="green" testId="kpi-verified" delta={s && <Delta cur={s.verified} prev={p?.verified} vs={vs} testId="kpi-verified-delta" />} />
-        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub={cmp && !cmp.all_time ? `Carried forward to ${span?.date_to ? fmtDate(span.date_to) : "period end"}` : "Cash + partial-payment balances"} icon={Wallet} tone="purple" testId="kpi-agent-outstanding" delta={s && <Delta cur={s.outstanding} prev={p?.outstanding} isMoney good="down" vs={vs} testId="kpi-agent-outstanding-delta" />} />
-      </div>
-
-      <TrendCard d={cmp} />
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <Card title="Policy Status" testId="chart-policy-status" action={<ViewLink to="/policies" testId="policy-status-view" />}>
-          <StatusDonut s={s} p={p} vs={vs} />
-        </Card>
-        <Card title="Product Wise" testId={productBy === "product" ? "chart-by-product" : "chart-by-lob"}
-          action={
-            <SimpleSelect value={productBy} onChange={(v) => setProductBy(v === "lob" ? "lob" : "product")} placeholder="By Product" testId="product-wise-by" searchable={false}
-              className="h-7 w-36 rounded-md text-xs" options={[{ value: "product", label: "By Product" }, { value: "lob", label: "By Line of Business" }]} />
-          }>
-          <HBars data={(productBy === "product" ? s?.by_product : s?.by_lob) ?? []} value="share" testId="product-wise-bars" prev={p ? (productBy === "product" ? p.by_product : p.by_lob) : undefined} />
-        </Card>
-        {me.role !== "agent" && (
-          <Card title="Partner Performance" testId="chart-all-agents" action={<span className="shrink-0 text-[11px] text-[#64748B]" title={`Red bars: below ${compactInr(LOW_NET)} net premium`}>By Net Premium</span>}>
-            <HBars data={s?.by_agent ?? []} value="premium" testId="partner-wise-bars" lowBelow={LOW_NET} prev={p?.by_agent} />
-          </Card>
-        )}
-        <Card title="Vehicle Age (Motor)" testId="chart-by-vehicle-age" action={<span className="text-[11px] text-[#64748B]">Net premium</span>}>
-          <AgeChart data={s?.by_age ?? []} />
-        </Card>
-        <Card title="Top Insurers by Premium" testId="chart-by-insurer" action={<ViewLink to="/policies" testId="insurers-view" />}>
-          <HBars data={s?.by_insurer ?? []} value="premium" testId="insurer-bars" />
-        </Card>
-        <Card title="Recent Activity" testId="recent-activity" action={<ViewLink to="/policies" testId="recent-activity-view" label="View all" />}>
-          <RecentActivity items={activity.isError ? [] : activity.data ?? []} />
-        </Card>
-      </div>
 
       <section className="card-soft overflow-hidden" data-testid="recent-policies">
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">
