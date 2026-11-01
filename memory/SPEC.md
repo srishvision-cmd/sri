@@ -616,3 +616,9 @@ Reuses PolicyFilters (role scope_filter + MIS date rule: Month Extension `mis_at
 ## Retired PCV subcategories (selection lists only)
 "PCV - Maxi Cab" and "PCV - Others" are hidden from every selection list (policy/OCR review Common product, rule/hold/margin/declined/rate-matrix product pickers, calculator sub category, Excel template dropdowns).
 Frontend `activeProducts()` / backend `active_products()` (lib/productNames.ts, lib/product_names.py). Master lists (PRODUCT_TYPES / PRODUCT_CATEGORIES), validation, "All PCV" rule expansion, imports, OCR derivation and report filters are unchanged, so existing records/rules keep them; a record already on a retired value still shows it.
+
+## Calculator top section & Vehicle Type
+Order for every product category: Product Category → row [Quote Issued for Partner | Product Sub Category | Vehicle Type] → row [Registration No. | RTO Code / Zone] → product-specific fields.
+`VehicleDetails.vehicle_status`: "New" (default for new quotes) | "Registered" | null (quotes saved before; loaded as Registered when a reg. no. exists, else New).
+New Vehicle: RTO Code required, Reg. No. optional. Registered Vehicle: Reg. No. or RTO Code. Enforced in the UI (inline error, preview not run, Save blocked) and by a VehicleDetails validator (422) when vehicle_status is set.
+Partners can type the RTO Code when there is no reg. no. (New Vehicle); the zone override stays admin / back office only. Partners see their own name read-only in "Quote Issued for Partner".

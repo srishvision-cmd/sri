@@ -22,8 +22,15 @@ const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: stri
   { key: "PCV", label: "PCV (Bus/Taxi)", icon: Bus, color: "text-[#475569]" }, { key: "GCV", label: "GCV (Truck)", icon: Truck, color: "text-[#EA580C]" },
   { key: "Misc D", label: "MISC-D / Tractor", icon: Tractor, color: "text-[#15803D]" },
 ];
-const BLANK: VehicleDetails = { product_type: "Private Car", policy_type: "Package", customer_type: "Individual", customer_name: "", electric: false, pcv_kind: "Taxi",
+const BLANK: VehicleDetails = { product_type: "Private Car", vehicle_status: "New", policy_type: "Package", customer_type: "Individual", customer_name: "", electric: false, pcv_kind: "Taxi",
   gcv_carrier: "Public", previous_ncb: 0, claim_last_year: false, name_transfer: false };
+/** New Vehicle: RTO Code required (Reg. No. optional). Registered Vehicle: Reg. No. or RTO Code — not both. */
+const vehicleIdError = (v: VehicleDetails): string | null => {
+  const rto = (v.rto_code ?? "").trim(), reg = (v.reg_no ?? "").trim();
+  if (v.vehicle_status === "New" && !rto) return "New Vehicle: enter the RTO Code (Registration No. is optional)";
+  if (v.vehicle_status === "Registered" && !rto && !reg) return "Registered Vehicle: enter the Registration No. or the RTO Code";
+  return null;
+};
 const newInputs = (insurer: string): InsurerInputs => ({ insurer, addon_premiums: {}, addon_availability: {}, selected_addons: [], pa_owner: false, pa_owner_si: 1500000, unnamed_pa: false,
   unnamed_pa_si: 100000, tppd_restricted: false, ll_paid_driver: true, imt23: false, ll_employees: 0, override_decline: false });
 const STATUS_LABEL: Record<string, string> = { declined: "DECLINED", restricted: "RESTRICTED", ineligible: "NOT ELIGIBLE", incomplete: "INCOMPLETE" };
@@ -118,7 +125,7 @@ export default function Calculator() {
 
   useEffect(() => {
     if (existing.data) {
-      setV(existing.data.vehicle);
+      setV({ ...existing.data.vehicle, vehicle_status: existing.data.vehicle.vehicle_status ?? ((existing.data.vehicle.reg_no ?? "").trim() ? "Registered" : "New") });
       setIns(existing.data.quotes.map((q) => q.inputs));
       setAgentId(existing.data.agent_id ?? "");
       setSavedId(existing.data.id);
@@ -126,13 +133,14 @@ export default function Calculator() {
   }, [existing.data]);
 
   const set = <K extends keyof VehicleDetails>(k: K, val: VehicleDetails[K]) => setV((p) => ({ ...p, [k]: val }));
+  const idErr = vehicleIdError(v);
   // Product change = clean quotation: only customer / registration / NCB history carries over; vehicle, sub category,
   // cover and every insurer's portal values, add-ons, bundles and PA/LL choices are reset (selected insurers stay ticked).
   const switchProduct = (pt: VehicleDetails["product_type"]) => {
     if (pt === v.product_type) return;
-    const { customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
+    const { vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
       previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no } = v;
-    setV({ ...BLANK, product_type: pt, product_code: null, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
+    setV({ ...BLANK, product_type: pt, product_code: null, vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
       registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no });
     setIns((p) => p.map((i) => newInputs(i.insurer)));
     setPdfPick([]);
@@ -149,7 +157,7 @@ export default function Calculator() {
   const preview = useQuery({
     queryKey: ["calc-preview", JSON.stringify(debounced)],
     queryFn: () => apiPost<PreviewOut>("/calculator/preview", debounced),
-    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2,
+    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2 && !vehicleIdError(debounced.vehicle),
     placeholderData: (p, pq) => {
       const pv = pq ? (JSON.parse(String(pq.queryKey[1])) as QuoteIn).vehicle : null;
       return pv && pv.product_type === debounced.vehicle.product_type && pv.product_code === debounced.vehicle.product_code ? p : undefined;
@@ -197,6 +205,10 @@ export default function Calculator() {
   const doSave = () => {
     if (!v.product_code) {
       toast.error("Select the Product Sub Category before calculating premiums");
+      return;
+    }
+    if (idErr) {
+      toast.error(idErr);
       return;
     }
     if (me.role !== "agent" && !agentId) {
@@ -294,6 +306,7 @@ export default function Calculator() {
   const engineZone = quotes.find((q) => typeof q.applied?.zone === "string")?.applied.zone as string | undefined;  // RTO Zone Master result from the engine
   const zoneShown = v.zone ?? (!v.rto_code ? "—" : engineZone ? engineZone : largePcv ? (inList(st?.pcv_large_zone_a_rtos) ? "A" : inList(st?.pcv_large_zone_b_rtos) ? "B" : "C") : inList(st?.zone_a_rtos) ? "A" : "B");
   const canFixRto = me.role !== "agent";
+  const rtoEditable = canFixRto || v.vehicle_status === "New" || !(v.reg_no ?? "").trim();  // partners type the RTO when there is no reg. no. to read it from
   const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
   const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
   const gap = quotes.find((q) => q.applied?.renewal_gap)?.applied.renewal_gap as { days: number; expired: boolean; within_90: boolean; previous_expiry: string } | undefined;
@@ -402,17 +415,9 @@ export default function Calculator() {
         <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card" className="lg:row-span-2 2xl:row-span-1"
           right={<div className="flex items-center gap-3">
             <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={() => setV({ ...BLANK, product_type: v.product_type })}>Clear All</Button></div>}>
-          {me.role !== "agent" && (
-            <div className="mb-3 flex flex-wrap items-end gap-3 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-2" data-testid="calc-partner-box">
-              <Field label="Quote Issued for Partner" req className="min-w-64 flex-1"><SimpleSelect testId="calc-agent" searchable className="w-full" value={agentId} onChange={setAgentId} placeholder="Select partner"
-                options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} (${a.username})` }))} /></Field>
-              <p className="pb-2 text-[11px] text-[#1E40AF]">Partner contact is printed under "For Assistance" on the PDF and the quote counts in that partner's conversion.</p>
-            </div>
-          )}
-          <div className="grid gap-x-4 gap-y-2 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-            <div className="min-w-0">
-              <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
-              <div className="grid grid-cols-5 gap-1.5">
+          <div className="min-w-0">
+            <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
+                <div className="grid max-w-[620px] grid-cols-5 gap-1.5">
                 {PRODUCTS.map((p) => (
                   <button key={p.key} type="button" data-testid={`calc-product-${slug(p.key)}`} onClick={() => switchProduct(p.key)}
                     className={cn("flex min-w-0 flex-col items-center gap-0.5 rounded-md border px-1 py-1.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-150",
@@ -421,8 +426,18 @@ export default function Calculator() {
                   </button>
                 ))}
               </div>
+          </div>
+          {/* common top section — same order and positions for every product category */}
+          <div className="mt-3 grid items-start gap-x-4 gap-y-3 md:grid-cols-3" data-testid="calc-top-row">
+            <div className="min-w-0">
+              <Field label="Quote Issued for Partner" req err={chk && me.role !== "agent" && !agentId}>
+                {me.role !== "agent" ? <SimpleSelect testId="calc-agent" searchable className="w-full" value={agentId} onChange={setAgentId} placeholder="Select partner"
+                  options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} (${a.username})` }))} />
+                  : <Input data-testid="calc-agent-self" readOnly className="h-9 bg-[#F1F5F9]" value={`${me.full_name} (${me.username})`} />}
+              </Field>
+              <p className="mt-1.5 flex gap-1.5 rounded-md bg-[#EFF6FF] px-2 py-1.5 text-[11px] leading-snug text-[#1E40AF]" data-testid="calc-partner-note"><Info className="mt-px size-3.5 shrink-0" />Partner contact is printed under "For Assistance" on the PDF and the quote counts in that partner's conversion.</p>
             </div>
-            <div className="min-w-0 self-end">
+            <div className="min-w-0">
               <Field label="Product Sub Category" req err={miss.sub}>
                 {subcats.length ? <SimpleSelect testId="calc-product-subcategory" searchable className="w-full" value={v.product_code ?? ""} onChange={pickSub} placeholder="Select product"
                   options={activeProducts(subcats, v.product_code).map((c) => ({ value: c, label: c }))} />
@@ -430,24 +445,48 @@ export default function Calculator() {
               </Field>
               {subcats.length > 0 && !v.product_code && <p data-testid="calc-subcategory-required" className="mt-1 text-[11px] text-[#DC2626]">Select the Product Sub Category to calculate premiums.</p>}
             </div>
+            <div className="min-w-0">
+              <Field label="Vehicle Type" req>
+                <div role="radiogroup" className="grid h-9 grid-cols-2 overflow-hidden rounded-md border border-[#2563EB]/50" data-testid="calc-vehicle-type">
+                  {(["New", "Registered"] as const).map((k) => (
+                    <button key={k} type="button" role="radio" aria-checked={v.vehicle_status === k} data-testid={`calc-vehicle-type-${k.toLowerCase()}`} onClick={() => set("vehicle_status", k)}
+                      className={cn("text-[13px] transition-colors duration-150", v.vehicle_status === k ? "bg-[#1D4ED8] font-semibold text-white" : "bg-white text-[#1E293B] hover:bg-[#EFF6FF]")}>{k} Vehicle</button>
+                  ))}
+                </div>
+              </Field>
+              <div className="mt-1.5 flex gap-1.5 rounded-md bg-[#EFF6FF] px-2 py-1.5 text-[11px] leading-snug text-[#1E40AF]" data-testid="calc-vehicle-type-note"><Info className="mt-px size-3.5 shrink-0" />
+                <div><p className={cn(v.vehicle_status === "New" && "font-semibold")}>New Vehicle: RTO Code is required. Registration No. is optional.</p>
+                  <p className={cn("mt-0.5", v.vehicle_status === "Registered" && "font-semibold")}>Registered Vehicle: Either Registration No. or RTO Code is required.</p></div>
+              </div>
+            </div>
           </div>
-          <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-start gap-x-3 gap-y-2.5">
-            <Field label="Registration No.">
-              <div className="flex h-9 overflow-hidden rounded-md border border-input focus-within:ring-2 focus-within:ring-[#93C5FD]">
-                <input data-testid="calc-reg-no" className="min-w-0 flex-1 px-3 text-sm outline-none" placeholder="TN09AB1234" value={v.reg_no ?? ""} onChange={(e) => setReg(e.target.value)} />
+          <div className="mt-3 grid items-start gap-x-4 gap-y-2 md:grid-cols-2" data-testid="calc-id-row">
+            <div className="min-w-0">
+              <Field label="Registration No." req={v.vehicle_status === "Registered" && !(v.rto_code ?? "").trim()} err={chk && !!idErr && v.vehicle_status === "Registered"}>
+                <div className="flex h-9 overflow-hidden rounded-md border border-input focus-within:ring-2 focus-within:ring-[#93C5FD]">
+                  <input data-testid="calc-reg-no" className="min-w-0 flex-1 px-3 text-sm outline-none" placeholder="TN09AB1234" value={v.reg_no ?? ""} onChange={(e) => setReg(e.target.value)} />
                 {v.rto_code && <span data-testid="calc-rto-auto" title={`RTO ${v.rto_code}${v.rto_location ? ` · ${v.rto_location}` : ""} · Zone ${zoneShown}`} className="flex items-center border-l bg-[#EFF6FF] px-2 text-xs font-semibold text-[#1D4ED8]">{v.rto_code} · {zoneShown}</span>}
               </div>
-            </Field>
-            <Field label="RTO / Zone">
-              {canFixRto ? (
-                <div className="flex gap-1">
-                  <Input data-testid="calc-rto-edit" className="h-9 w-[68px] shrink-0 px-2 uppercase" placeholder="TN09" value={v.rto_code ?? ""} title="Correct the RTO if the lookup is wrong"
-                    onChange={(e) => { const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); setV((p) => ({ ...p, rto_code: c || null, rto_location: c.length === 4 ? meta.data?.rto_locations?.[c] ?? meta.data?.rto_states?.[c.slice(0, 2)] ?? null : null })); }} />
-                  <SimpleSelect testId="calc-zone" className="min-w-0 flex-1" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto ${zoneShown}`} placeholder="Zone" options={(v.product_type === "Private Car" || v.product_type === "Two Wheeler" ? ["A", "B"] : ["A", "B", "C"]).map((z) => ({ value: z, label: z }))} />
-                </div>
-              ) : <Input data-testid="calc-rto-readonly" readOnly className="h-9 bg-[#F1F5F9]" value={v.rto_code ? `${v.rto_code} · Zone ${zoneShown}` : "From registration no."} />}
-              <span data-testid="calc-rto-location" className="block truncate text-[10px] text-[#64748B]">{v.rto_code ? v.rto_location ?? "Location not in RTO master" : (v.reg_no ?? "").length > 3 ? "Enter the full registration no. to detect the RTO" : "\u00a0"}</span>
-            </Field>
+              </Field>
+              <span className="mt-1 block text-[11px] text-[#64748B]" data-testid="calc-reg-hint">{v.vehicle_status === "New" ? "Optional for new vehicles." : "Registration No. or RTO Code is required."}</span>
+            </div>
+            <div className="min-w-0">
+              <Field label="RTO Code / Zone" req={v.vehicle_status === "New" || !(v.reg_no ?? "").trim()} err={chk && !!idErr}>
+                {rtoEditable ? (
+                  <div className="flex gap-2">
+                    <Input data-testid="calc-rto-edit" className="h-9 min-w-0 flex-1 uppercase" placeholder="TN09" value={v.rto_code ?? ""} title="RTO Code (correct it if the lookup is wrong)"
+                      onChange={(e) => { const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); setV((p) => ({ ...p, rto_code: c || null, rto_location: c.length === 4 ? meta.data?.rto_locations?.[c] ?? meta.data?.rto_states?.[c.slice(0, 2)] ?? null : null })); }} />
+                    {canFixRto ? <SimpleSelect testId="calc-zone" className="min-w-0 flex-1" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto ${zoneShown}`} placeholder="Zone" options={(v.product_type === "Private Car" || v.product_type === "Two Wheeler" ? ["A", "B"] : ["A", "B", "C"]).map((z) => ({ value: z, label: z }))} />
+                      : <Input data-testid="calc-zone-readonly" readOnly className="h-9 min-w-0 flex-1 bg-[#F1F5F9]" value={`Zone ${zoneShown}`} />}
+                  </div>
+                ) : <Input data-testid="calc-rto-readonly" readOnly className="h-9 bg-[#F1F5F9]" value={v.rto_code ? `${v.rto_code} · Zone ${zoneShown}` : "From registration no."} />}
+              </Field>
+              <span data-testid="calc-rto-location" className="mt-1 block truncate text-[11px] text-[#64748B]">{v.rto_code ? v.rto_location ?? "Location not in RTO master" : (v.reg_no ?? "").length > 3 && !v.rto_code ? "Enter the full registration no. to detect the RTO" : "\u00a0"}</span>
+              {chk && idErr ? <p className="mt-0.5 text-[11px] font-medium text-[#DC2626]" data-testid="calc-vehicle-id-error">{idErr}</p>
+                : <span className="mt-0.5 block text-[11px] text-[#64748B]">Required for new vehicles. For registered vehicles, provide either Registration No. or RTO Code.</span>}
+            </div>
+          </div>
+          <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-start gap-x-3 gap-y-2.5">
             <Field label="Registration Date" err={miss.year}><Input data-testid="calc-reg-date" type="date" className="h-9" value={v.registration_date ?? ""} onChange={(e) => set("registration_date", e.target.value || null)} /></Field>
             <Field label="Manufacturing Year" err={miss.year}><Input data-testid="calc-year" type="number" className="h-9" placeholder="or Reg. date" value={v.manufacture_year ?? ""} onChange={(e) => set("manufacture_year", num(e.target.value))} /></Field>
             {ccShown && (

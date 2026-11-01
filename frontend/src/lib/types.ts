@@ -1854,6 +1854,7 @@ export interface BulkRateResult {
 }
 export interface VehicleDetails {
   product_type: CalcProduct;
+  vehicle_status?: "New" | "Registered" | null; // New: RTO Code required · Registered: Reg. No. or RTO Code
   product_code?: string | null;
   policy_type: CalcPolicyType;
   customer_type: "Individual" | "Corporate";

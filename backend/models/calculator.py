@@ -403,6 +403,17 @@ class VehicleDetails(BaseModel):
     cng_kit: bool = False  # PCV 3W Auto (non-electric): CNG / LPG kit fitted
     kit_type: Optional[Literal["Internal", "External"]] = None  # Internal = factory-fitted, External = retrofitted
     kit_idv: Optional[float] = Field(default=None, ge=0)  # External kit only: separately declared kit IDV (added to the total IDV)
+    # New Vehicle: RTO Code required (Reg. No. optional) · Registered Vehicle: Reg. No. or RTO Code. None = quotes saved before this field (unchecked)
+    vehicle_status: Optional[Literal["New", "Registered"]] = None
+
+    @model_validator(mode="after")
+    def _vehicle_id(self):
+        rto, reg = (self.rto_code or "").strip(), (self.reg_no or "").strip()
+        if self.vehicle_status == "New" and not rto:
+            raise ValueError("New Vehicle: RTO Code is required")
+        if self.vehicle_status == "Registered" and not rto and not reg:
+            raise ValueError("Registered Vehicle: enter the Registration No. or the RTO Code")
+        return self
 
 
 class InsurerInputs(BaseModel):
