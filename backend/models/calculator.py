@@ -12,8 +12,8 @@ CalcPolicyType = Literal["Package", "SAOD", "SATP"]
 Availability = Literal["available", "not_available", "unknown"]
 ADDON_COVERS = ["Nil Depreciation", "Consumables", "Engine Protector", "Tyre Cover", "Return to Invoice", "Key Replacement", "Roadside Assistance"]
 QuoteStatus = Literal["ok", "declined", "incomplete", "ineligible", "restricted"]
-MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings", "rto_zones"]
-MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings", "rto_zones"]
+MASTER_KINDS = ["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings", "rto_zones", "gcv_insurer_rules"]
+MasterKind = Literal["od_rates", "tp_rates", "od_discounts", "addon_rates", "addon_bundles", "rto_declines", "make_models", "eligibility", "pa_owner_rates", "unnamed_pa_rates", "tppd_discounts", "gvw_loadings", "pcv_capacity_loadings", "rto_zones", "gcv_insurer_rules"]
 RtoProduct = Literal["Private Car", "Two Wheeler", "GCV", "GCV 3W", "PCV", "Misc D", "Tractor"]
 RTO_PRODUCTS = ["Private Car", "Two Wheeler", "GCV", "GCV 3W", "PCV", "Misc D", "Tractor"]
 
@@ -51,6 +51,32 @@ class PcvCapacityLoadingRow(BaseModel):
     max_passengers: int = Field(ge=1)
     amount: float = Field(ge=0)
     note: Optional[str] = None
+
+
+class GcvInsurerRuleRow(BaseModel):
+    """Insurer-specific GCV rule (from the insurer's worksheet) — matched on actual GVW + conditions; display / review only.
+    Ranges inclusive as written. source_percent / remarks are preserved verbatim and NOT applied to any premium."""
+    insurer: str = Field(min_length=1)
+    rto_condition: List[str] = []  # state codes (TN) or RTO codes (TN01); blank = any
+    gcv_class: Optional[Literal["LCV", "MCV", "HCV"]] = None
+    min_gvw: float = Field(default=0, ge=0)
+    max_gvw: Optional[float] = Field(default=None, ge=0)  # None = no upper limit ("above 50,000")
+    min_age: Optional[float] = Field(default=None, ge=0)
+    max_age: Optional[float] = Field(default=None, ge=0)
+    makes: List[str] = []
+    ncb: Literal["any", "with", "without"] = "any"
+    hazardous: Literal["any", "yes", "no"] = "any"
+    source_percent: Optional[str] = None  # e.g. "DIS % 35" — preserved, not applied
+    remarks: Optional[str] = None  # e.g. "PO will be 5% less" — preserved, not applied
+    source: Optional[str] = None  # sheet name / version
+
+    @model_validator(mode="after")
+    def _range(self):
+        if self.max_gvw is not None and self.max_gvw < self.min_gvw:
+            raise ValueError("GVW max must be ≥ GVW min")
+        if self.min_age is not None and self.max_age is not None and self.max_age < self.min_age:
+            raise ValueError("Age max must be ≥ age min")
+        return self
 
 
 class GvwLoadingRow(BaseModel):
@@ -240,7 +266,7 @@ class EligibilityRow(BaseModel):
 
 MASTER_MODELS = {"od_rates": OdRateRow, "tp_rates": TpRateRow, "od_discounts": OdDiscountRow, "addon_rates": AddonRateRow,
                  "addon_bundles": AddonBundleRow, "rto_declines": RtoDeclineRow, "make_models": MakeModelRow, "eligibility": EligibilityRow,
-                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow, "pcv_capacity_loadings": PcvCapacityLoadingRow, "rto_zones": RtoZoneRow}
+                 "pa_owner_rates": PaOwnerRateRow, "unnamed_pa_rates": UnnamedPaRateRow, "tppd_discounts": TppdDiscountRow, "gvw_loadings": GvwLoadingRow, "pcv_capacity_loadings": PcvCapacityLoadingRow, "rto_zones": RtoZoneRow, "gcv_insurer_rules": GcvInsurerRuleRow}
 
 
 class MasterIn(BaseModel):
@@ -356,6 +382,9 @@ class VehicleDetails(BaseModel):
     cc: Optional[float] = None  # CC, or kW for electric
     seating: Optional[int] = None
     gvw: Optional[float] = None
+    gvw_actual: Optional[float] = Field(default=None, ge=0)  # GCV: actual GVW (kg) from RC — insurer-specific GCV rule matching only
+    gcv_class: Optional[Literal["LCV", "MCV", "HCV"]] = None  # GCV: as per RC / insurer sheet (never inferred)
+    hazardous: Optional[bool] = None  # GCV: hazardous goods carrier
     pcv_kind: Literal["Taxi", "Bus", "School Bus", "3W"] = "Taxi"
     gcv_carrier: Literal["Public", "Private"] = "Public"
     manufacture_year: Optional[int] = None

@@ -1801,7 +1801,7 @@ export type CalcProduct = "Two Wheeler" | "Private Car" | "PCV" | "GCV" | "Misc 
 export type CalcPolicyType = "Package" | "SAOD" | "SATP";
 export type Availability = "available" | "not_available" | "unknown";
 export type CalcQuoteStatus = "ok" | "declined" | "incomplete" | "ineligible" | "restricted";
-export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility" | "pa_owner_rates" | "unnamed_pa_rates" | "tppd_discounts" | "gvw_loadings" | "pcv_capacity_loadings" | "rto_zones";
+export type MasterKind = "od_rates" | "tp_rates" | "od_discounts" | "addon_rates" | "addon_bundles" | "rto_declines" | "make_models" | "eligibility" | "pa_owner_rates" | "unnamed_pa_rates" | "tppd_discounts" | "gvw_loadings" | "pcv_capacity_loadings" | "rto_zones" | "gcv_insurer_rules";
 export interface BulkRateError {
   sheet: string;
   row: number;
@@ -1841,6 +1841,9 @@ export interface VehicleDetails {
   cc?: number | null;
   seating?: number | null;
   gvw?: number | null;
+  gvw_actual?: number | null;  // GCV: actual GVW (kg) from RC — insurer-specific GCV rule matching
+  gcv_class?: "LCV" | "MCV" | "HCV" | null;
+  hazardous?: boolean | null;
   pcv_kind: "Taxi" | "Bus" | "School Bus" | "3W";
   gcv_carrier: "Public" | "Private";
   manufacture_year?: number | null;
@@ -2234,3 +2237,9 @@ export interface MonthExtOverview { config: MonthExtConfig | null; window_open: 
 export interface MonthExtActionIn { policy_ids: string[]; reason: string }
 export interface MonthExtActionOut { done: number; skipped: string[] }
 export interface MonthExtBanner { open: boolean; accounting_month: string | null; deadline: string | null; deadline_at: string | null; issue_from: string | null; issue_to: string | null }
+
+// ---- Insurer-specific GCV rules (backend lib/gcv_rules.py) ----
+export interface GcvRuleInfo { status: "matched" | "ambiguous" | "none" | "need_gvw"; message: string; band?: string; bands?: string[]; source_percent?: string | null; remarks?: string | null; source?: string | null }
+export interface GcvRuleFlag { type: "overlap" | "gap"; insurer: string; rule_ids: string[]; message: string }
+export interface GcvRuleImportRow { row: number; data: Record<string, unknown> | null; error: string | null }
+export interface GcvRuleImportOut { rows: GcvRuleImportRow[]; inserted: number; flags: GcvRuleFlag[] }

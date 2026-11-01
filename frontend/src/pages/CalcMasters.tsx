@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiDelete, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import type { GcvRuleFlag, GcvRuleImportOut, BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 
 type Src = "ages" | "fuels" | "makes" | "subcats" | "covers" | "models";
 type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select" | "multi"; options?: string[]; src?: Src; allowNew?: boolean; show?: (form: Record<string, unknown>) => boolean };
@@ -55,6 +55,12 @@ const FIELDS: Record<Kind, { title: string; fields: F[] }> = {
     { key: "amount", label: "Loading ₹", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
   gvw_loadings: { title: "GVW Loading (GCV OD)", fields: [{ ...insF, label: "Insurer (blank = all)" }, { key: "threshold_kg", label: "Free up to GVW (kg)", type: "number" },
     { key: "step_kg", label: "Per every (kg) or part", type: "number" }, { key: "amount_per_step", label: "Loading ₹ per step", type: "number" }, { key: "note", label: "Note / source", type: "text" }] },
+  gcv_insurer_rules: { title: "GCV Insurer Rules", fields: [insF, { key: "gcv_class", label: "GCV class (blank = any)", type: "select", options: ["", "LCV", "MCV", "HCV"] },
+    { key: "min_gvw", label: "GVW min kg (incl.)", type: "number" }, { key: "max_gvw", label: "GVW max kg (incl., blank = no limit)", type: "number" },
+    { key: "rto_condition", label: "State / RTO (blank = any)", type: "list" }, { key: "min_age", label: "Age min yrs", type: "number" }, { key: "max_age", label: "Age max yrs", type: "number" },
+    { key: "makes", label: "Makes (blank = any)", type: "list" }, { key: "ncb", label: "NCB", type: "select", options: ["any", "with", "without"] },
+    { key: "hazardous", label: "Hazardous use", type: "select", options: ["any", "yes", "no"] }, { key: "source_percent", label: "Sheet % (e.g. DIS %) — not applied", type: "text" },
+    { key: "remarks", label: "Remarks (as in sheet) — not applied", type: "text" }, { key: "source", label: "Source sheet / version", type: "text" }] },
   tp_rates: { title: "TP / Statutory Rates", fields: [prod, { key: "label", label: "Label", type: "text" }, { key: "segment", label: "Segment", type: "text" }, { key: "electric", label: "Electric", type: "bool" },
     { key: "min_cc", label: "CC/kW >", type: "number" }, { key: "max_cc", label: "CC/kW ≤", type: "number" }, { key: "min_gvw", label: "GVW >", type: "number" }, { key: "max_gvw", label: "GVW ≤", type: "number" },
     { key: "min_seats", label: "Seats ≥", type: "number" }, { key: "max_seats", label: "Seats ≤", type: "number" }, { key: "premium", label: "TP ₹", type: "number" }, { key: "per_passenger", label: "Per passenger ₹", type: "number" },
@@ -523,7 +529,7 @@ export default function CalcMasters() {
               <TableBody>{(meta.data?.insurers ?? []).map((i) => <InsurerRow key={`${i.name}-${i.modified_at}`} i={i} />)}</TableBody></Table>
           </div>
         </TabsContent>
-        {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}><MasterTable kind={k} insurers={names} /></TabsContent>)}
+        {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}>{k === "gcv_insurer_rules" && <GcvRuleTools />}<MasterTable kind={k} insurers={names} /></TabsContent>)}
         <TabsContent value="coverage"><RateCoverage /></TabsContent>
         <TabsContent value="pcv-matrix"><PcvMatrix /></TabsContent>
         <TabsContent value="settings">{meta.data && <SettingsForm key={meta.data.settings.version} meta={meta.data} />}</TabsContent>
@@ -584,6 +590,36 @@ function PcvMatrix() {
               <TableCell className="text-right text-xs tabular-nums">₹{Number(r.data.amount).toLocaleString("en-IN")}</TableCell><TableCell className="text-xs">{r.effective_from}</TableCell></TableRow>))}</TableBody></Table>
       </div>
       <p className="text-xs text-slate-500">Zones are picked from the RTO lists in GST / PA / TPPD Rules (PCV above 6 passengers: A / B State Capitals / C; up to 6: A metros / B). Exactly 5 and exactly 7 years fall in the 5–7 years slab. Every change is versioned and listed in the Audit Log.</p>
+    </div>
+  );
+}
+
+/** Admin: import the insurer GCV worksheet (preview → commit, source values kept verbatim) and review overlaps / gaps (never auto-filled). */
+function GcvRuleTools() {
+  const qc = useQueryClient();
+  const [file, setFile] = useState<File | null>(null);
+  const [res, setRes] = useState<GcvRuleImportOut | null>(null);
+  const review = useQuery({ queryKey: ["gcv-rule-review"], queryFn: () => apiGet<GcvRuleFlag[]>("/calculator/gcv-rules/review") });
+  const run = useMutation({
+    mutationFn: (commit: boolean) => { const f = new FormData(); f.append("file", file as File); return apiUpload<GcvRuleImportOut>(`/calculator/gcv-rules/import?commit=${commit}`, f); },
+    onSuccess: (r, commit) => { setRes(r); if (commit) { toast.success(`${r.inserted} GCV rule(s) imported`); qc.invalidateQueries(); } },
+    onError,
+  });
+  const bad = res?.rows.filter((r) => r.error) ?? [];
+  return (
+    <div className="mb-3 space-y-2 rounded-lg border border-blue-100 bg-white p-3 text-sm" data-testid="gcv-rule-tools">
+      <p className="text-slate-600">Import the complete insurer GCV worksheet (.xlsx / .csv). Columns: <span className="font-mono text-[11px]">Insurer, State/RTO, GCV Class, GVW Min, GVW Max, Age Min, Age Max, Make, NCB, Hazardous, DIS %, Remarks, Source</span>. Ranges are inclusive as written; DIS % and remarks are stored for review only and never applied to premiums.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input data-testid="gcv-rule-file" type="file" accept=".xlsx,.csv" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setRes(null); }} />
+        <Button size="sm" variant="outline" data-testid="gcv-rule-preview" disabled={!file || run.isPending} onClick={() => run.mutate(false)}>Preview</Button>
+        <Button size="sm" data-testid="gcv-rule-commit" disabled={!file || !res || bad.length > 0 || run.isPending} onClick={() => run.mutate(true)}>Import {res ? res.rows.length : ""} rule(s)</Button>
+      </div>
+      {res && <p data-testid="gcv-rule-preview-result" className={bad.length ? "text-red-600" : "text-emerald-700"}>{res.rows.length} row(s) read{bad.length ? ` · ${bad.length} error(s): ${bad.slice(0, 5).map((r) => `row ${r.row}: ${r.error}`).join("; ")}` : " · no errors"}{res.inserted ? ` · ${res.inserted} imported` : ""}</p>}
+      <div data-testid="gcv-rule-review">
+        <b className="text-blue-900">Admin review — overlapping / missing GVW ranges:</b>{" "}
+        {!review.data?.length ? <span className="text-emerald-700" data-testid="gcv-rule-review-ok">none found</span>
+          : <ul className="ml-4 list-disc text-[12px] text-red-700">{review.data.map((f, i) => <li key={i} data-testid={`gcv-rule-flag-${i}`}><b>{f.type}</b> — {f.message}</li>)}</ul>}
+      </div>
     </div>
   );
 }

@@ -692,6 +692,10 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
     b.gst_od, b.gst_tp, b.gst = _f(gst_od), _f(gst_tp), _f(gst_od + gst_tp)
     b.final_premium = _f(od_side + basic_tp + extras + gst_od + gst_tp)
     q.breakdown, q.applied = b, applied
+    if v.product_type == "GCV" and not is_gcv_3w(v):  # insurer-specific GCV rule — this insurer's own rows only; no premium effect
+        from lib.gcv_rules import match as gcv_match
+        _, info = gcv_match(m.get("gcv_insurer_rules", []), inp.insurer, v, age, float(applied.get("ncb_percent") or 0))
+        applied["gcv_rule"] = info
     q.reasons = incomplete + reasons
     q.status = "incomplete" if incomplete else "ok"
     if incomplete:  # never present a partial total as a final premium

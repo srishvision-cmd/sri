@@ -13,7 +13,7 @@ import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
-import type { Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
+import type { GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 
 const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
@@ -185,7 +185,7 @@ export default function Calculator() {
     const r = modelList.find((x) => x.data.model === model);
     setV((p) => ({ ...p, model, ...(r ? { variant: (r.data.variant as string) ?? p.variant, cc: (r.data.cc as number) ?? p.cc, fuel: (r.data.fuel as string) ?? p.fuel,
       seating: (r.data.seating as number) ?? p.seating, idv: (r.data.default_idv as number) ?? p.idv,
-      ...(p.product_type === "GCV" && r.data.gvw != null ? { gvw: Number(r.data.gvw) } : {}) } : {}) }));  // GVW from Make & Model → GVW band auto-selected
+      ...(p.product_type === "GCV" && r.data.gvw != null ? { gvw: Number(r.data.gvw), gvw_actual: p.gvw_actual ?? Number(r.data.gvw) } : {}) } : {}) }));  // GVW from Make & Model → GVW band auto-selected
   };
 
   const save = useMutation({
@@ -457,6 +457,9 @@ export default function Calculator() {
             )}
             {isGCV && <Field label="GVW (kg)" req err={miss.gvw}><SimpleSelect testId="calc-gvw-band" className="w-full" value={gvwBand?.id ?? ""} onChange={(id) => { const r = gvwBands.find((x) => x.id === id); set("gvw", r ? rep(r.min_gvw, r.max_gvw) : null); }} placeholder="Select GVW band"
               options={gvwBands.map((r) => ({ value: r.id, label: r.label }))} /></Field>}
+            {isGCV && !gvw3w && <Field label="Actual GVW (kg) — from RC"><Input data-testid="calc-gvw-actual" type="number" min={0} className="h-9" placeholder="e.g. 16200" value={v.gvw_actual ?? ""} onChange={(e) => set("gvw_actual", num(e.target.value))} /></Field>}
+            {isGCV && !gvw3w && <Field label="GCV Class (insurer sheet)"><SimpleSelect testId="calc-gcv-class" className="w-full" value={v.gcv_class ?? ""} onChange={(x) => set("gcv_class", (x || null) as VehicleDetails["gcv_class"])} placeholder="LCV / MCV / HCV" options={[{ value: "", label: "Not specified" }, ...["LCV", "MCV", "HCV"].map((k) => ({ value: k, label: k }))]} /></Field>}
+            {isGCV && !gvw3w && <Field label="Hazardous goods"><SimpleSelect testId="calc-gcv-hazardous" className="w-full" value={v.hazardous == null ? "" : v.hazardous ? "yes" : "no"} onChange={(x) => set("hazardous", x === "" ? null : x === "yes")} placeholder="Not specified" options={[{ value: "", label: "Not specified" }, { value: "no", label: "No" }, { value: "yes", label: "Yes" }]} /></Field>}
             {isGCV && <Field label="Carrier"><SimpleSelect testId="calc-gcv-carrier" className="w-full" value={v.gcv_carrier} onChange={(x) => set("gcv_carrier", x as VehicleDetails["gcv_carrier"])} placeholder="Carrier" options={[{ value: "Public", label: "Public carrier" }, { value: "Private", label: "Private carrier" }]} /></Field>}
             {v.product_type === "PCV" && <Field label="PCV Type" req>{pcvFixed ? <Input data-testid="calc-pcv-kind-fixed" readOnly className="h-9 bg-[#F1F5F9]" value={v.pcv_kind} title="Set by the Product Sub Category" />
               : <SimpleSelect testId="calc-pcv-kind" className="w-full" value={v.pcv_kind} onChange={(x) => setV((p) => ({ ...p, pcv_kind: x as VehicleDetails["pcv_kind"], cc: null }))} placeholder="Type" options={["Taxi", "Bus", "School Bus", "3W"].map((k) => ({ value: k, label: k }))} />}</Field>}
@@ -747,6 +750,17 @@ export default function Calculator() {
                       {cols.map((n) => { const rb = qOf(n)?.applied?.rating_basis as Record<string, unknown> | undefined; return (
                         <td key={n} className="border-l border-[#E2E8F0] px-2 py-1 text-center text-[#334155]" data-testid={`calc-rating-basis-${slug(n)}`}>
                           {rb ? <><span className={rb.zone === "REVIEW_REQUIRED" ? "font-bold text-[#B91C1C]" : ""}>Zone <b>{String(rb.zone)}</b></span> · {String(rb.age_slab ?? "—")}{rb.passengers != null ? ` · ${String(rb.passengers)} pax (${String(rb.passenger_slab ?? "—")})` : ""} · OD <b>{rb.od_rate != null ? `${Number(rb.od_rate).toFixed(3)}%` : "—"}</b> · Basic OD ₹{inr(Number(rb.base_od ?? 0))}{Number(rb.loading ?? 0) > 0 ? ` · loading ₹${inr(Number(rb.loading))}` : ""}<div className="text-[10.5px] text-[#64748B]">{String(rb.zone_rule ?? "")}</div></> : "—"}
+                        </td>); })}
+                    </tr>
+                  )}
+                  {isGCV && !gvw3w && (
+                    <tr className="border-b border-[#F1F5F9] text-[11.5px]" data-testid="calc-gcv-rule-row">
+                      <td className="px-2 py-1 text-[#1E3A8A]">Insurer GCV rule (actual GVW){v.gvw_actual ? ` — ${inr(v.gvw_actual)} kg` : ""}</td>
+                      {cols.map((n) => { const g = qOf(n)?.applied?.gcv_rule as GcvRuleInfo | undefined; return (
+                        <td key={n} data-testid={`calc-gcv-rule-${slug(n)}`} data-status={g?.status} className={cn("border-l border-[#E2E8F0] px-2 py-1 text-center",
+                          g?.status === "matched" ? "text-[#166534]" : g?.status === "ambiguous" ? "font-semibold text-[#B91C1C]" : "text-[#B45309]")}>
+                          {!g ? "—" : g.status === "matched" ? <><b>{g.band}</b>{g.source_percent ? <div className="text-[10.5px] text-[#475569]">Sheet: {g.source_percent} (not applied)</div> : null}{g.remarks ? <div className="text-[10.5px] text-[#475569]">Remarks: {g.remarks}</div> : null}</>
+                            : <>{g.message}{g.bands?.length ? <div className="text-[10.5px]">{g.bands.join(" | ")}</div> : null}</>}
                         </td>); })}
                     </tr>
                   )}

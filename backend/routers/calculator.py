@@ -18,7 +18,7 @@ from lib.db import db
 from lib.insurer_names import same_family
 from lib.quote_match import apply_match, reg_norm
 from lib.storage import get_object, put_object
-from models.calculator import (ADDON_COVERS, CALC_PRODUCTS, TpRateRow, QuotePage, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
+from models.calculator import (GcvInsurerRuleRow, ADDON_COVERS, CALC_PRODUCTS, TpRateRow, QuotePage, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
                                SettingsDoc)
 from models.common import now_utc
@@ -1723,3 +1723,63 @@ async def tariff_card(user: User = Depends(require_roles("admin", "backoffice"))
             uniq.append(d)
     pdf = tariff_card_pdf(uniq, IRDA_KIT, today_iso())
     return Response(pdf, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="IRDAI-TP-Tariff-Card-{today_iso()}.pdf"'})
+
+
+_GCV_COLS = {"insurer": "insurer", "state/rto": "rto_condition", "state": "rto_condition", "rto": "rto_condition", "gcv class": "gcv_class", "class": "gcv_class",
+             "gvw min": "min_gvw", "gvw max": "max_gvw", "age min": "min_age", "age max": "max_age", "make": "makes", "ncb": "ncb", "hazardous": "hazardous",
+             "dis %": "source_percent", "dis%": "source_percent", "remarks": "remarks", "source": "source"}
+
+
+def _gcv_val(k: str, v):
+    import math
+    if v is None or (isinstance(v, float) and math.isnan(v)) or str(v).strip() == "":
+        return None
+    s = str(v).strip()
+    if k in ("min_gvw", "max_gvw", "min_age", "max_age"):
+        return float(s.replace(",", ""))
+    if k in ("rto_condition", "makes"):
+        return [t.strip() for t in s.replace(";", ",").split(",") if t.strip()]
+    if k == "gcv_class":
+        return s.upper()
+    if k in ("ncb", "hazardous"):
+        return s.lower()
+    return s
+
+
+@router.post("/gcv-rules/import")
+async def gcv_rules_import(file: UploadFile = File(...), commit: bool = False, user: User = Depends(admin_only)):
+    """Insurer GCV worksheet → gcv_insurer_rules master rows. Preview first; commit only when every row is valid. Values kept verbatim."""
+    import io as _io
+    import pandas as pd
+    from lib.gcv_rules import review
+    raw = await file.read()
+    df = pd.read_csv(_io.BytesIO(raw), dtype=str) if (file.filename or "").lower().endswith(".csv") else pd.read_excel(_io.BytesIO(raw), dtype=str)
+    cols = {c: _GCV_COLS.get(str(c).strip().lower()) for c in df.columns}
+    if "insurer" not in cols.values() or "min_gvw" not in cols.values():
+        raise HTTPException(status_code=400, detail="Sheet needs at least 'Insurer' and 'GVW Min' columns")
+    out, rows = [], []
+    for i, rec in enumerate(df.to_dict("records"), start=2):
+        data = {cols[c]: _gcv_val(cols[c], v) for c, v in rec.items() if cols.get(c)}
+        data = {k: v for k, v in data.items() if v is not None}
+        try:
+            row = GcvInsurerRuleRow(**data).model_dump()
+            out.append({"row": i, "data": row, "error": None})
+            rows.append(row)
+        except Exception as e:  # noqa: BLE001 — row-level validation message for the admin
+            out.append({"row": i, "data": data, "error": str(e).split("\n")[-1][:160]})
+    flags = review([{"id": f"row-{o['row']}", "data": o["data"]} for o in out if not o["error"]])
+    inserted = 0
+    if commit:
+        if any(o["error"] for o in out):
+            raise HTTPException(status_code=400, detail="Fix the rows with errors before importing")
+        docs = [MasterRow(kind="gcv_insurer_rules", data=r, effective_from=today_iso(), updated_by_name=user.full_name).model_dump() for r in rows]
+        if docs:
+            await db.calc_masters.insert_many(docs)
+        inserted = len(docs)
+    return {"rows": out, "inserted": inserted, "flags": flags}
+
+
+@router.get("/gcv-rules/review")
+async def gcv_rules_review(_: User = Depends(admin_only)):
+    from lib.gcv_rules import review
+    return review((await _masters_today()).get("gcv_insurer_rules", []))
