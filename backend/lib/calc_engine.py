@@ -74,10 +74,10 @@ TP_DEFAULTS = [
 EV_TAXI_TP = [_tp("PCV", "EV Taxi ≤30 kW", 5134, True, (0, 30), seats=(0, 6), per=988, segment="Taxi"),
               _tp("PCV", "EV Taxi 30–65 kW", 6749, True, (30, 65), seats=(0, 6), per=831, segment="Taxi"),
               _tp("PCV", "EV Taxi >65 kW", 8945, True, (65, 999999), seats=(0, 6), per=949, segment="Taxi")]
-# Electric buses (MV TP Base Premium Rules 2022): educational institution bus; other buses C3a (> 6, ≤ 17 passengers) / C3b (> 17 passengers)
-EV_BUS_TP = [_tp("PCV", "EV School / educational bus", 10363, True, per=633, segment="School Bus"),
-             _tp("PCV", "EV Bus 7–17 passengers", 5749, True, seats=(7, 17), per=1147, segment="Bus"),
-             _tp("PCV", "EV Bus >17 passengers", 13177, True, seats=(18, 999), per=806, segment="Bus")]
+# Electric buses (IRDAI, supplied rate sheet): educational institution bus / commercial bus (staff / public transport) — any seating
+EV_BUS_TP = [_tp("PCV", "EV Educational institution bus", 11670, True, per=713, segment="School Bus"),
+             _tp("PCV", "EV Commercial bus (staff / public)", 12192, True, per=745, segment="Bus")]
+EV_BUS_OLD_LABELS = ["EV School / educational bus", "EV Bus 7–17 passengers", "EV Bus >17 passengers"]  # superseded seed rows
 
 # long-term (bundled) TP — same IRDAI schedule as the 1-year rows above; seeded once, editable in Calculator Masters → TP Rates
 TP_LONG_TERM_DEFAULTS = [
