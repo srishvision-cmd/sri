@@ -34,6 +34,7 @@ from routers import calculator as calculator_router
 from routers import ai as ai_router
 from routers import rate_memory as rate_memory_router
 from routers import month_ext as month_ext_router
+from routers import dashboard as dashboard_router
 from routers import rule_tools as rule_tools_router
 from routers import payable_duplicates as payable_duplicates_router
 from routers import product_remap as product_remap_router
@@ -167,6 +168,7 @@ api_router.include_router(calculator_router.router)
 api_router.include_router(ai_router.router)
 api_router.include_router(rate_memory_router.router)
 api_router.include_router(month_ext_router.router)
+api_router.include_router(dashboard_router.router)
 
 # Include the router in the main app
 app.include_router(api_router)

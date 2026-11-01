@@ -603,3 +603,12 @@ Stored product values are unchanged ("PCV - School Bus", "PCV - Bus") so records
 Shown everywhere as: PCV - School Bus → "PCV - Educational Bus", PCV - Bus → "PCV - Bus Incl above 7 Seater" (Staff Bus, Taxi unchanged).
 Frontend: `src/lib/productNames.ts` (productLabel / pcvKindLabel) applied in SimpleSelect, MultiSelect/ComboBox and text renders.
 Backend: `lib/product_names.py` display_product() in MIS/recon/statement/grid exports & quote PDFs; to_internal() accepts the new names on commission-grid and margin-grid imports.
+
+## Dashboard periods & growth comparison (read-only)
+`GET /api/dashboard/compare?month=current|YYYY-MM|all&view=day|month|quarter&trend=6|12 (month) / 4|8 (quarter)` + the usual MIS filters (branch/product/insurer).
+Reuses PolicyFilters (role scope_filter + MIS date rule: Month Extension `mis_at` month, else upload `created_at`) and the /stats aggregation (`aggregate_stats`), so numbers equal /stats for the same range.
+- Default "current" follows the IST calendar (frontend re-checks every minute → rolls into the new month).
+- Day-wise: selected month vs same days of previous month; in-progress month = month-to-date vs same elapsed days; days not existing in the shorter month are null ("—"), not zero.
+- Month-wise: month (to date if in progress) vs full previous month + trend of last 6/12 months. Quarter-wise: calendar quarter vs previous quarter + last 4/8 quarters.
+- Partner outstanding = balance carried forward to the period end (Cash/Partial policies dated ≤ end, minus payments paid_on ≤ end). All Time = current balances, no comparison.
+- UI: components/DashPeriod.tsx (PeriodBar, PeriodStrip, Delta, TrendCard). Delta colours: policies/net premium/verified up = green; pending review, OCR failed, outstanding up = red; base 0 shows "New" (no %).

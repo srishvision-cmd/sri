@@ -266,6 +266,38 @@ export interface GroupStat {
   premium: number;
 }
 
+export type DashView = "day" | "month" | "quarter";
+
+export interface PeriodSpan {
+  label: string;
+  date_from: string | null;
+  date_to: string | null;
+}
+
+export interface TrendPoint {
+  key: string;
+  label: string;
+  policies: number | null; // null = date not reached yet
+  net_premium: number | null;
+  prev_label: string | null;
+  prev_policies: number | null; // null = no matching date / period
+  prev_net_premium: number | null;
+}
+
+export interface DashboardCompare {
+  view: DashView;
+  all_time: boolean;
+  today: string;
+  month: string;
+  in_progress: boolean;
+  period: PeriodSpan;
+  compare: PeriodSpan | null;
+  current: Stats;
+  previous: Stats | null;
+  notes: string[];
+  series: TrendPoint[];
+}
+
 export interface Stats {
   total: number;
   processing: number;

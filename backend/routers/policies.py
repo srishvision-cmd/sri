@@ -1005,9 +1005,17 @@ async def agent_outstanding(filters: PolicyFilters = Depends(), user: User = Dep
     return sorted(agg.values(), key=lambda a: a.outstanding, reverse=True)
 
 
+STATS_PROJECTION = {"_id": 0, "status": 1, "fields": 1, "agent_name": 1, "payment_mode": 1, "payments": 1}
+
+
 @router.get("/stats", response_model=Stats)
 async def stats(filters: PolicyFilters = Depends(), user: User = Depends(current_user)):
-    docs = await db.policies.find(filters.query(user), {"_id": 0, "status": 1, "fields": 1, "agent_name": 1, "payment_mode": 1, "payments": 1}).to_list(20000)
+    docs = await db.policies.find(filters.query(user), STATS_PROJECTION).to_list(20000)
+    return aggregate_stats(docs)
+
+
+def aggregate_stats(docs: list) -> Stats:
+    """Dashboard totals for a list of policy docs (same figures /stats has always returned)."""
     counts: dict = defaultdict(int)
     groups: dict = {k: defaultdict(lambda: [0, 0.0]) for k in ("lob", "insurer", "agent", "age", "product")}
     gross = net = owed = 0.0
