@@ -69,6 +69,11 @@ TP_DEFAULTS = [
     _tp("Misc D", "Misc / special type", 7267),
 ]
 
+# Electric passenger-carrying TP (IRDAI): C1a 4-wheeled hire/reward ≤ 6 passengers by battery kW; C1b e-rickshaw is the 3W seed (W3_TP).
+# Seeded once into tp_rates (Calculator Masters → TP Rates, effective-dated, admin-editable) — never read from here at quote time.
+EV_TAXI_TP = [_tp("PCV", "EV Taxi ≤30 kW", 5134, True, (0, 30), seats=(0, 6), per=988, segment="Taxi"),
+              _tp("PCV", "EV Taxi 30–65 kW", 6749, True, (30, 65), seats=(0, 6), per=831, segment="Taxi"),
+              _tp("PCV", "EV Taxi >65 kW", 8945, True, (65, 999999), seats=(0, 6), per=949, segment="Taxi")]
 
 # long-term (bundled) TP — same IRDAI schedule as the 1-year rows above; seeded once, editable in Calculator Masters → TP Rates
 TP_LONG_TERM_DEFAULTS = [
@@ -612,7 +617,18 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
 
     if has_tp:
         tr = tp_rate_row(m.get("tp_rates", []), v, tp_years)
-        if not tr:
+        if not tr and v.electric and v.product_type == "PCV":  # never borrow another category's rates
+            pool = [r for r in m.get("tp_rates", []) if (d := r["data"])["product_type"] == "PCV" and bool(d.get("electric")) and _seg_ok(d, v)
+                    and int(d.get("term_years") or 1) == tp_years]
+            if not pool:
+                incomplete.append(f"No electric TP tariff configured for PCV {v.pcv_kind} — an Admin must add it in Calculator Masters → TP Rates before quoting")
+            elif v.pcv_kind == "Taxi" and v.cc is None:
+                incomplete.append("Select the Battery (kW) band")
+            else:
+                cap = max(r["data"]["max_seats"] for r in pool)
+                incomplete.append(f"Licensed passengers {passengers_of(v)} (seating {v.seating or 0} incl. driver) exceed the electric tariff limit of {cap} passengers"
+                                  if passengers_of(v) > cap else "No electric TP tariff row matches this Battery (kW) band / passenger count")
+        elif not tr:
             incomplete.append(f"No {tp_years}-year TP rate in the TP / statutory master for this vehicle" if tp_years > 1 else "No TP rate in the TP / statutory master for this vehicle")
         else:
             d = tr["data"]

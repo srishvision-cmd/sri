@@ -118,6 +118,14 @@ def _cd(x: InsurerQuote) -> Optional[float]:
     return cd if cd and cd > 0 and x.status not in STATUS_TEXT and cd <= x.breakdown.final_premium else None
 
 
+def _tp_label(x: InsurerQuote) -> str:
+    """Electric PCV: show the battery band row and Basic TP + per-passenger calculation."""
+    t = (x.applied or {}).get("tp_rate") or {}
+    if "EV" in (t.get("label") or "") or "E-Rickshaw" in (t.get("label") or ""):
+        return f"Third Party Premium – {t['label']}: Rs {t['premium']:,.0f} + Rs {t.get('per_passenger') or 0:,.0f} x {t.get('passengers', 0)} passenger(s)"
+    return "Third Party (TP) Premium"
+
+
 def _net_premium(b) -> float:
     return b.final_premium - b.gst  # = Net OD (incl. add-ons & IMT) + Net TP (TP + PA / LL + kit TP − TPPD), existing values
 
@@ -307,7 +315,7 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
                   *([("IMT 23 (IMT Covers)", b.imt23)] if b.imt23 else []), (_addon_label(b), b.addons),
                   ("<b>Net OD Premium (incl. Add-ons" + (" &amp; IMT Covers" if b.imt23 else "") + ")</b>", b.net_od + b.addons)]
     if v.policy_type != "SAOD":
-        lines += [("Third Party (TP) Premium", b.tp)]
+        lines += [(_tp_label(x), b.tp)]
         lines += [(l, val) for l, val in (("TPPD Discount (-)", b.tppd_discount), ("PA to Owner", b.pa_owner), ("Unnamed PA", b.unnamed_pa),
                                           ("PA to Paid Driver / Legal Liability", b.paid_driver), ("LL to Coolies / Cleaners", b.ll_employees),
                                           ("CNG/LPG Kit TP Liability", b.kit_tp)) if val]
@@ -369,7 +377,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
                   ("OD Discount (-)", "od_discount"), *([("CNG/LPG Kit OD Loading (after OD discount)", "_kit_after")] if any_kit_after else []), ("No Claim Bonus (-)", "ncb"), *([("IMT 23 (IMT Covers)", "imt23")] if imt else []), ("Selected Add-on Premiums", "addons"),
                   ("Net OD Premium (incl. Add-ons" + (" & IMT" if imt else "") + ")", "net_od_incl")]
     if tp:
-        lines += [("Third Party Premium", "tp"), *([("CNG/LPG Kit TP Liability", "kit_tp")] if kit_tp else []), ("PA / Legal Liability & TPPD", "_pa")]
+        lines += [(_tp_label(quotes[0]) if quotes else "Third Party Premium", "tp"), *([("CNG/LPG Kit TP Liability", "kit_tp")] if kit_tp else []), ("PA / Legal Liability & TPPD", "_pa")]
     lines += [("Net Premium (Net OD + Net TP)", "_net"), ("GST", "gst")]
     rows = [hdr]
     for l, k in lines:

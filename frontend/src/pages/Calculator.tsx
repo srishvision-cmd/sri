@@ -328,9 +328,11 @@ export default function Calculator() {
   const odYears = Number(/(\d)\s*\+\s*\d/.exec(v.product_code ?? "")?.[1] ?? 1);  // same rule as the engine's terms_of()
   const pickSub = (code: string) => setV((p) => ({ ...p, product_code: code || null,
     ...(coverFixed && code ? { policy_type: code.endsWith("SAOD") ? "SAOD" : code.endsWith("SATP") ? "SATP" : "Package" } : {}),
-    ...(PCV_KIND_OF[code] ? { pcv_kind: PCV_KIND_OF[code] } : {}) }));
+    ...(PCV_KIND_OF[code] ? { pcv_kind: PCV_KIND_OF[code] } : {}), ...(p.product_code !== code ? { cc: null } : {}) }));  // subtype change clears the CC / kW band
   const isGCV = v.product_type === "GCV";
   const settings = meta.data?.settings;
+  const evTpRaw = v.electric && v.product_type === "PCV" ? quotes.find((q) => q.applied?.tp_rate)?.applied.tp_rate : undefined;
+  const evTp = evTpRaw as { label: string; premium: number; per_passenger: number | null; passengers: number } | undefined;
   const bundleOpts = (n: string) => (bundles.data ?? []).filter((b) => b.active && b.data.insurer === n && b.data.product_type === v.product_type);
   const anyBundles = cols.some((n) => bundleOpts(n).length > 0);
   const inp = (n: string) => ins.find((x) => x.insurer === n)!;
@@ -363,7 +365,8 @@ export default function Calculator() {
       ...(kitAfter ? [[kitBefore ? `${kitLabel.replace(" (₹)", "")} — basis per insurer (₹)` : `${kitLabel.replace(" (₹)", "")} — after OD discount (₹)`, "kit_od"]] as [string, RowKey][] : []), [ncbLabel, "ncb"],
       ...(hasImt ? [["IMT 23 (₹) — IMT Covers", "imt23"]] as [string, RowKey][] : []), ["Selected Add-on Premiums (₹)", "addons"],
       [hasImt ? "Net OD Premium (₹) — incl. Add-ons & IMT" : "Net OD Premium (₹) — incl. Add-ons", "net_od_incl", true]] as [string, RowKey, boolean?][] : []),
-    [v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Net Premium (₹) — Net OD + Net TP", "net_premium", true], [gstLabel, "gst"]];
+    [evTp ? `Third Party Premium (₹) — ${evTp.label}: ₹${inr(evTp.premium)} + ₹${inr(evTp.per_passenger ?? 0)} × ${evTp.passengers} passenger(s)`
+      : v.product_type === "PCV" && v.seating ? `Third Party Premium (₹) — incl. passenger liability ${Math.max(v.seating - 1, 0)} passenger(s)` : "Third Party Premium (₹)", "tp"], ["Net Premium (₹) — Net OD + Net TP", "net_premium", true], [gstLabel, "gst"]];
   const extraRows = ([["TPPD discount (₹)", "tppd_discount"], ["PA to Owner (₹)", "pa_owner"], ["Unnamed PA (₹)", "unnamed_pa"], ["Paid driver PA / LL (₹)", "paid_driver"], ["LL to coolies / cleaners (₹)", "ll_employees"], ["CNG/LPG Kit TP Liability (₹)", "kit_tp"]] as [string, RowKey][])
     .filter(([, k]) => quotes.some((q) => (q.breakdown[k as keyof InsurerQuote["breakdown"]] as number) > 0));
   const canDiscount = me.role !== "agent";
@@ -454,7 +457,7 @@ export default function Calculator() {
               options={gvwBands.map((r) => ({ value: r.id, label: r.label }))} /></Field>}
             {isGCV && <Field label="Carrier"><SimpleSelect testId="calc-gcv-carrier" className="w-full" value={v.gcv_carrier} onChange={(x) => set("gcv_carrier", x as VehicleDetails["gcv_carrier"])} placeholder="Carrier" options={[{ value: "Public", label: "Public carrier" }, { value: "Private", label: "Private carrier" }]} /></Field>}
             {v.product_type === "PCV" && <Field label="PCV Type" req>{pcvFixed ? <Input data-testid="calc-pcv-kind-fixed" readOnly className="h-9 bg-[#F1F5F9]" value={v.pcv_kind} title="Set by the Product Sub Category" />
-              : <SimpleSelect testId="calc-pcv-kind" className="w-full" value={v.pcv_kind} onChange={(x) => set("pcv_kind", x as VehicleDetails["pcv_kind"])} placeholder="Type" options={["Taxi", "Bus", "School Bus", "3W"].map((k) => ({ value: k, label: k }))} />}</Field>}
+              : <SimpleSelect testId="calc-pcv-kind" className="w-full" value={v.pcv_kind} onChange={(x) => setV((p) => ({ ...p, pcv_kind: x as VehicleDetails["pcv_kind"], cc: null }))} placeholder="Type" options={["Taxi", "Bus", "School Bus", "3W"].map((k) => ({ value: k, label: k }))} />}</Field>}
             {v.product_type === "PCV" && <Field label="Seating as per RC (incl. driver)" req err={miss.seats}><Input data-testid="calc-seating-cv" type="number" min={1} className="h-9" value={v.seating ?? ""} onChange={(e) => set("seating", num(e.target.value))} />
               {!!v.seating && <span data-testid="calc-passengers" className="block text-[10px] text-[#64748B]">{Math.max(v.seating - 1, 0)} passenger(s) + 1 driver for TP</span>}</Field>}
             {v.product_type === "Misc D" && <Field label="Vehicle Classification" req err={miss.misc}><SimpleSelect testId="calc-misc-class" className="w-full" value={v.misc_class ?? ""} onChange={(x) => set("misc_class", (x || null) as VehicleDetails["misc_class"])} placeholder="Tractor / Other"

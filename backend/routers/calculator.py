@@ -9,7 +9,7 @@ from fastapi.responses import Response, StreamingResponse
 
 from lib.auth import current_user, require_roles
 from lib.business_type import BUSINESS_TYPES
-from lib.calc_engine import OD_DEFAULTS, PCV_AGE_SLABS, PCV_PAX_SLABS, TP_DEFAULTS, TP_LONG_TERM_DEFAULTS, compute, rank, slab_label
+from lib.calc_engine import EV_TAXI_TP, OD_DEFAULTS, PCV_AGE_SLABS, PCV_PAX_SLABS, TP_DEFAULTS, TP_LONG_TERM_DEFAULTS, compute, rank, slab_label
 from lib.calc_pdf import quotation_pdf
 from lib.commission import commissions_for
 from lib.dates import today_iso
@@ -52,6 +52,14 @@ async def _ensure_seed() -> None:
     await _ensure_misc_matrix_seed()
     await _ensure_3w_tariff_seed()
     await _ensure_long_term_tp_seed()
+    await _ensure_ev_taxi_tp_seed()
+
+
+async def _ensure_ev_taxi_tp_seed() -> None:
+    """Additive, once: electric PCV Taxi (C1a, ≤ 6 passengers) TP rows by battery kW band; nothing else touched."""
+    if await db.calc_masters.count_documents({"kind": "tp_rates", "data.product_type": "PCV", "data.segment": "Taxi", "data.electric": True}, limit=1):
+        return
+    await db.calc_masters.insert_many([MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="Electric PCV TP (IRDAI seed)").model_dump() for d in EV_TAXI_TP])
 
 
 async def _ensure_long_term_tp_seed() -> None:
