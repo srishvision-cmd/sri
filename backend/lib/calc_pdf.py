@@ -347,8 +347,11 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER")]))
     right = Table([[_box(f"5.  Key Benefits ({x.insurer})", ben, rw)], [Spacer(1, 1.5 * mm)], [_box("6.  Add-on Coverage Availability", Table([[addon], [_legend(True)]], colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), rw)]],
                   colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
-    left = Table([[_box("4.  Premium Breakup", prem, lw)], [Spacer(1, 1.5 * mm)], [_box("7.  Additional Details", ext, lw)]],
+    satp = q.vehicle.policy_type == "SATP"  # TP-only sheet: no Key Benefits, Add-on Availability or OD / NCB terms
+    left = Table([[_box("4.  Premium Breakup", prem, lw)], [Spacer(1, 1.5 * mm)], [_box("5.  Additional Details" if satp else "7.  Additional Details", ext, lw)]],
                  colWidths=[lw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
+    if satp:
+        return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, _assist(contact, 54 * mm), lw, rw)]
     return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, right, lw, rw), Spacer(1, 1.5 * mm),
             _side(_box("8.  Important Terms &amp; Conditions (incl. NCB)", _terms(W - 58 * mm), W - 58 * mm), _assist(contact, 54 * mm), W - 58 * mm, 54 * mm)]
 
@@ -424,6 +427,9 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     ext = _grid(ext_rows, [34 * mm, 26 * mm] + [ecol] * len(quotes))
     ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("LINEBEFORE", (2, 0), (-1, -1), 0.3, LINE), ("FONTSIZE", (1, 1), (1, -1), 7)]))
     ben = Paragraph(" &nbsp;&nbsp; ".join(f"<font color='#1D4ED8'>&#9679;</font> {t}" for t, _ in BENEFITS), P8)
+    if q.vehicle.policy_type == "SATP":  # TP-only sheet: no Key Benefits, Add-on Availability or OD / NCB terms
+        return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
+                _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Additional Details", ext, W), Spacer(1, 1.5 * mm), _assist(contact, 54 * mm)]
     return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
             _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Key Benefits", ben, W), Spacer(1, 1.5 * mm),
             _box("6.  Add-on Coverage Availability", Table([[add], [_legend()]], colWidths=[W], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), W),
