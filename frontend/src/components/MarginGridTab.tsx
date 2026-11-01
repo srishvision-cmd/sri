@@ -12,6 +12,7 @@ import { apiGet, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import type { CommissionRule, MarginGrid, MarginGridIn, MarginGridRow, MarginGridSaveResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { activeProducts } from "@/lib/productNames";
 
 const ALL_COS = "__all_cos__";
 const ALL_PRODUCTS = "__all_products__";
@@ -184,7 +185,7 @@ export function MarginGridTab() {
                     <td className="px-3 py-1.5">
                       {r.ptype !== ALL_PRODUCTS && (types[r.ptype]?.length ?? 0) > 1 ? (
                         <SimpleSelect value={r.product} onChange={(v) => setRow(r.key, { product: v })} allLabel={`All ${r.ptype}`} placeholder="Product" testId={`margin-grid-product-${i}`} className="w-52"
-                          options={(types[r.ptype] ?? []).map((p) => ({ value: p, label: p }))} />
+                          options={activeProducts(types[r.ptype] ?? [], r.product).map((p) => ({ value: p, label: p }))} />
                       ) : <span className="text-xs text-muted-foreground">—</span>}
                     </td>
                     <td className="px-3 py-1.5">

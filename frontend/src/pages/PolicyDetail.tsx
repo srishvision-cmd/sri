@@ -20,6 +20,7 @@ import { useMeta } from "@/lib/auth";
 import { applyMotorRules, errorMessage, FIELD_GROUPS, fmtBytes, fmtDateTime, notApplicableReason } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { Policy, PolicyFields, User } from "@/lib/types";
+import { activeProducts } from "@/lib/productNames";
 
 const NUMERIC = new Set(FIELD_GROUPS.flatMap((g) => g.fields.filter((f) => f.kind === "number").map((f) => f.key)));
 
@@ -259,7 +260,7 @@ function VerificationForm({ policy, me }: { policy: Policy; me: User }) {
                       placeholder={`Select ${f.label.toLowerCase()}`}
                       testId={`field-${f.key.replace(/_/g, "-")}`}
                       className="w-full"
-                      options={(meta.data?.[f.metaKey] ?? []).map((l) => ({ value: l, label: l }))}
+                      options={(f.metaKey === "product_categories" ? activeProducts(meta.data?.product_categories ?? [], draft[f.key] as string | null) : meta.data?.[f.metaKey] ?? []).map((l) => ({ value: l, label: l }))}
                     />
                   ) : (
                     <Input

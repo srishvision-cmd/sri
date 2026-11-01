@@ -13,6 +13,7 @@ import { useAgentGroups, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { CommissionRule, MatrixColumn, RateKey, RateMatrixIn, RuleKind, RuleToolResult } from "@/lib/types";
+import { activeProducts } from "@/lib/productNames";
 
 const COMPONENTS: { value: RateKey; label: string }[] = [
   { value: "od_percent", label: "OD %" }, { value: "tp_percent", label: "TP %" }, { value: "net_percent", label: "Net %" },
@@ -141,7 +142,7 @@ export function RateMatrixTab() {
         </div>
         <div className="space-y-1 xl:col-span-2">
           <Label className="text-xs">Products</Label>
-          <MultiSelect value={products} onChange={reset(setProducts)} options={types[ptype] ?? []} placeholder="Pick products" testId="matrix-products-select" />
+          <MultiSelect value={products} onChange={reset(setProducts)} options={activeProducts(types[ptype] ?? [], products)} placeholder="Pick products" testId="matrix-products-select" />
         </div>
         <div className="space-y-1">
           <Label className="text-xs">4. Rate to enter</Label>

@@ -14,7 +14,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
 import type { GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
-import { productLabel, pcvKindLabel } from "@/lib/productNames";
+import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
 
 const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
@@ -425,7 +425,7 @@ export default function Calculator() {
             <div className="min-w-0 self-end">
               <Field label="Product Sub Category" req err={miss.sub}>
                 {subcats.length ? <SimpleSelect testId="calc-product-subcategory" searchable className="w-full" value={v.product_code ?? ""} onChange={pickSub} placeholder="Select product"
-                  options={subcats.map((c) => ({ value: c, label: c }))} />
+                  options={activeProducts(subcats, v.product_code).map((c) => ({ value: c, label: c }))} />
                   : <p data-testid="calc-subcategory-unmapped" className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[12px] text-amber-800">No Product Master product is mapped to {v.product_type} — ask Admin to review the product mapping.</p>}
               </Field>
               {subcats.length > 0 && !v.product_code && <p data-testid="calc-subcategory-required" className="mt-1 text-[11px] text-[#DC2626]">Select the Product Sub Category to calculate premiums.</p>}

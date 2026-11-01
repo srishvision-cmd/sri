@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { COVER_OPTS, COVER_TYPES, NCB_OPTS, showsFor } from "@/lib/ruleShows";
 import type { CommissionMasters, CommissionRule, CommissionRuleIn, CompanyZone, CompanyZoneIn, DeclinedRto, RangePolicies, RuleKind, VehicleModelIn } from "@/lib/types";
 import { productLabel } from "@/lib/productNames";
+import { activeProducts } from "@/lib/productNames";
 
 export function useCommissionMasters() {
   return useQuery({ queryKey: ["commission-masters"], queryFn: () => apiGet<CommissionMasters>("/commission/masters"), staleTime: Infinity });
@@ -419,11 +420,11 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
             <div className="space-y-1">
               <Label className="text-xs">Product <Req /></Label>
               {ptype === "PCV" ? (
-                <MultiSelect value={r.products} onChange={(v) => set("products", v)} options={types[ptype]} placeholder="Select PCV product(s)" testId="rule-product-select"
+                <MultiSelect value={r.products} onChange={(v) => set("products", v)} options={activeProducts(types[ptype], r.products)} placeholder="Select PCV product(s)" testId="rule-product-select"
                   className={cn(pcvMissing && "border-amber-400/70", tried && bad("product"))} />
               ) : (
                 <SimpleSelect value={subValue} onChange={(v) => set("products", v === ALL_OF_TYPE ? [...types[ptype]] : v ? [v] : [])} placeholder="Select product" testId="rule-product-select"
-                  className={cn("w-full", tried && bad("product"))} options={[{ value: ALL_OF_TYPE, label: `All ${ptype}` }, ...types[ptype].map((p) => ({ value: p, label: p }))]} />
+                  className={cn("w-full", tried && bad("product"))} options={[{ value: ALL_OF_TYPE, label: `All ${ptype}` }, ...activeProducts(types[ptype], r.products).map((p) => ({ value: p, label: p }))]} />
               )}
             </div>
           ) : ptype ? (

@@ -8,3 +8,8 @@ export const productLabel = <T extends string | null | undefined>(s: T): T =>
 
 /** PCV Type (calculator kind) display names — values stay "Bus" / "School Bus". */
 export const pcvKindLabel = (k: string) => (k === "School Bus" ? "Educational Bus" : k === "Bus" ? "Bus Incl above 7 Seater" : k);
+
+/** Retired PCV subcategories: hidden from every selection list, but existing records / rules keep them (and still show them). */
+export const INACTIVE_PRODUCTS = new Set(["PCV - Maxi Cab", "PCV - Others"]);
+export const activeProducts = (list: string[], keep?: string | string[] | null): string[] =>
+  list.filter((p) => !INACTIVE_PRODUCTS.has(p) || (Array.isArray(keep) ? keep.includes(p) : p === keep));

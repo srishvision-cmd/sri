@@ -30,7 +30,7 @@ from models.masters import FUEL_BY_TYPE, FUEL_TYPES, MAKES, PRODUCT_TYPES, RTO_S
 from models.policy import AGE_BANDS, BUSINESS_TYPES
 from models.user import User
 from routers.commission import _clean, _signature, _today, apply_rule_update, commission_masters, insert_rule
-from lib.product_names import display_product, to_internal
+from lib.product_names import active_products, display_product, to_internal
 
 router = APIRouter(tags=["commission-grid"])
 admin_only = require_roles("admin")
@@ -208,10 +208,10 @@ async def grid_template(prefill: bool = False, kind: str = "", _: User = Depends
     columns: dict[str, list] = {
         "Type": ["Receivable", "Payable"], "Insurance Company": ["All companies", *lk["insurers"]], "Broker": [b["name"] for b in lk["brokers"]],
         "Partner Group": lk["groups"], "Partner ID": [agent_label(a) for a in lk["agents"]], "Product Type": ["All products", *list(PRODUCT_TYPES)],
-        "Products": [display_product(p) for p in ALL_PRODUCTS], "Business Types": BUSINESS_TYPES, "Two Wheeler Segments": TW_SEGMENTS, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
+        "Products": [display_product(p) for p in active_products(ALL_PRODUCTS)], "Business Types": BUSINESS_TYPES, "Two Wheeler Segments": TW_SEGMENTS, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
         "Fuel Types": sorted({f for v in FUEL_BY_TYPE.values() for f in v}), "Makes": sorted({m for v in MAKES.values() for m in v}),
         "NCB": list(NCB_OUT.values()), "Package / SATP": list(COVER_OUT.values()), "Active": ["Yes", "No"],
-        **{f"Products · {t}": [display_product(p) for p in v] for t, v in PRODUCT_TYPES.items()}, **{f"Makes · {t}": v for t, v in MAKES.items()},
+        **{f"Products · {t}": [display_product(p) for p in active_products(v)] for t, v in PRODUCT_TYPES.items()}, **{f"Makes · {t}": v for t, v in MAKES.items()},
         **{f"Fuel · {t}": v for t, v in FUEL_BY_TYPE.items()},
     }
     ranges = {}

@@ -23,6 +23,7 @@ from models.calculator import (GcvInsurerRuleRow, ADDON_COVERS, CALC_PRODUCTS, T
                                SettingsDoc)
 from models.common import now_utc
 from models.masters import PRODUCT_TYPES, RTO_STATES
+from lib.product_names import active_products
 from models.rto import TN_RTO
 from models.policy import AGE_BANDS, PRODUCT_CATEGORIES
 from models.user import User
@@ -471,7 +472,7 @@ async def meta(user: User = Depends(staff)):
     cfg = await _insurer_cfg()
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
-                    addon_covers=await _addon_names(), product_subcategories=_subcats(), unmapped_products=_unmapped() if user.role == "admin" else [],
+                    addon_covers=await _addon_names(), product_subcategories={c: active_products(v) for c, v in _subcats().items()}, unmapped_products=_unmapped() if user.role == "admin" else [],
                     tp_bands=[{"id": r["id"], **r["data"]} for r in (await _masters_today()).get("tp_rates", []) if int(r["data"].get("term_years") or 1) == 1],
                     rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES})
 
@@ -1184,7 +1185,7 @@ async def bulk_template(_: User = Depends(admin_only)):
     lists = {
         "Insurers (Insurance Company Master)": await _insurer_names(),
         "Product Category": [ALL] + CALC_PRODUCTS,
-        "Product Sub Categories (Product Master)": [ALL] + [p for c in CALC_PRODUCTS for p in sub[c]],
+        "Product Sub Categories (Product Master)": [ALL] + [p for c in CALC_PRODUCTS for p in active_products(sub[c])],
         "NCB": ["any", "with", "without"], "Cover": ["any", "package", "saod", "satp"], "Status": ["Active", "Inactive"], "Zones": ["A", "B", "C"], "PCV Age Slabs": [l for *_, l in PCV_AGE_SLABS],
         "PCV Passenger Slabs": [l for *_, l in PCV_PAX_SLABS], "PCV Kinds": ["Bus", "School Bus", "Taxi", "3W"], "RTO Products": RTO_PRODUCTS,
         "RTOs": sorted({c for c in TN_RTO.values()} | {f"{st}{i:02d}" for st, _, n in RTO_STATES for i in range(1, n + 1)}),

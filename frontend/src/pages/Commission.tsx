@@ -36,6 +36,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { GridRowPreview, GridUploadResult, AgentGroup, Broker, BrokerIn, Insurer, InsurerIn, CommissionRule, GroupMargin, GroupMarginsIn, GroupMembersIn, GroupRuleLines, RecalcResult, RuleKind, User } from "@/lib/types";
 import { productLabel } from "@/lib/productNames";
+import { activeProducts } from "@/lib/productNames";
 
 type Tab = "receivable" | "payable" | "margins" | "holds" | "declined-rtos" | "compare" | "brokers" | "groups" | "insurers" | "rto-groups" | "matrix" | "agent-payables";
 
@@ -770,7 +771,7 @@ function GroupsTab() {
                   options={[{ value: ALL_PRODUCTS, label: "All products" }, ...Object.keys(masters.data?.product_types ?? {}).map((t) => ({ value: t, label: t }))]} />
                 {row.product !== ALL_PRODUCTS && (masters.data?.product_types[row.product]?.length ?? 0) > 1 && (
                   <SimpleSelect value={row.item ?? ""} onChange={(v) => setRow(i, { item: v || null })} allLabel={`All ${row.product}`} placeholder="Product" testId={`margin-item-${i}`} className="w-48"
-                    options={(masters.data?.product_types[row.product] ?? []).map((p) => ({ value: p, label: p }))} />
+                    options={activeProducts(masters.data?.product_types[row.product] ?? [], row.item).map((p) => ({ value: p, label: p }))} />
                 )}
                 <SimpleSelect value={row.biz ?? ""} onChange={(v) => setRow(i, { biz: v || null })} allLabel="All business" placeholder="Business type" testId={`margin-business-${i}`} className="w-32"
                   options={(masters.data?.business_types ?? []).map((b) => ({ value: b, label: b }))} />

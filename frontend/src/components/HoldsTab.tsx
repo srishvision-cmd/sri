@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/fields";
 import type { CommissionHold, CommissionHoldIn, HoldReleaseIn } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { productLabel } from "@/lib/productNames";
+import { activeProducts } from "@/lib/productNames";
 
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const BLANK = { insurer: "", ptype: "", product: "", scope: "all" as "all" | "selected", agents: [] as string[], groups: [] as string[], brokers: [] as string[], from: todayIst(), reason: "" };
@@ -85,7 +86,7 @@ export function HoldsTab() {
         <div className="space-y-1">
           <Label className="text-xs">Product (optional)</Label>
           <SimpleSelect value={f.product} onChange={(v) => setF({ ...f, product: v })} allLabel={f.ptype ? `All ${f.ptype}` : "Pick a product type first"} placeholder="Product" testId="hold-product-select" className="w-full"
-            options={(types[f.ptype] ?? []).map((p) => ({ value: p, label: p }))} />
+            options={activeProducts(types[f.ptype] ?? [], f.product).map((p) => ({ value: p, label: p }))} />
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Brokers — none = all</Label>

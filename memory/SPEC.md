@@ -612,3 +612,7 @@ Reuses PolicyFilters (role scope_filter + MIS date rule: Month Extension `mis_at
 - Month-wise: month (to date if in progress) vs full previous month + trend of last 6/12 months. Quarter-wise: calendar quarter vs previous quarter + last 4/8 quarters.
 - Partner outstanding = balance carried forward to the period end (Cash/Partial policies dated ≤ end, minus payments paid_on ≤ end). All Time = current balances, no comparison.
 - UI: components/DashPeriod.tsx (PeriodBar, PeriodStrip, Delta, TrendCard). Delta colours: policies/net premium/verified up = green; pending review, OCR failed, outstanding up = red; base 0 shows "New" (no %).
+
+## Retired PCV subcategories (selection lists only)
+"PCV - Maxi Cab" and "PCV - Others" are hidden from every selection list (policy/OCR review Common product, rule/hold/margin/declined/rate-matrix product pickers, calculator sub category, Excel template dropdowns).
+Frontend `activeProducts()` / backend `active_products()` (lib/productNames.ts, lib/product_names.py). Master lists (PRODUCT_TYPES / PRODUCT_CATEGORIES), validation, "All PCV" rule expansion, imports, OCR derivation and report filters are unchanged, so existing records/rules keep them; a record already on a retired value still shows it.

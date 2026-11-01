@@ -39,7 +39,7 @@ function SearchSelect({ value, onChange, opts, placeholder, testId, className }:
           className,
         )}
       >
-        <span className={cn("truncate", !current && "text-muted-foreground")}>{current?.label ?? placeholder}</span>
+        <span className={cn("truncate", !current && !value && "text-muted-foreground")}>{current?.label ?? (value && value !== ALL ? productLabel(value) : placeholder)}</span>
         <ChevronDown className="size-4 shrink-0 opacity-50" />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-(--anchor-width) min-w-60 gap-1.5 p-1.5">

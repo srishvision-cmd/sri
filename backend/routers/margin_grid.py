@@ -19,7 +19,7 @@ from lib.commission import chain_margins, product_type_of, single_product
 from lib.db import db
 from models.commission import MarginGrid, MarginGridIn, MarginGridRow, MarginGridSaveResult
 from models.masters import PRODUCT_TYPES
-from lib.product_names import display_product, to_internal
+from lib.product_names import active_products, display_product, to_internal
 from models.policy import BUSINESS_TYPES
 from models.user import User
 from routers.commission import _today, commission_masters
@@ -166,7 +166,7 @@ async def margin_grid_excel(_: User = Depends(admin_only)):
         ws.column_dimensions[col].width = w
     lists = wb.create_sheet("Lists")
     m = await commission_masters(None)  # type: ignore[arg-type]
-    cols = {"Companies": [ALL_COS, *m.insurers], "Product Types": [ALL_PRODUCTS, *PRODUCT_TYPES], "Products": [display_product(p) for v in PRODUCT_TYPES.values() for p in v], "Business Types": [ALL_BUSINESS, *BUSINESS_TYPES]}
+    cols = {"Companies": [ALL_COS, *m.insurers], "Product Types": [ALL_PRODUCTS, *PRODUCT_TYPES], "Products": [display_product(p) for v in PRODUCT_TYPES.values() for p in active_products(v)], "Business Types": [ALL_BUSINESS, *BUSINESS_TYPES]}
     for ci, (title, vals) in enumerate(cols.items(), start=1):
         lists.cell(1, ci, title).font = Font(bold=True)
         for ri, v in enumerate(vals, start=2):

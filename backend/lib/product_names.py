@@ -17,3 +17,11 @@ def display_product(s):
 def to_internal(s: Optional[str]) -> Optional[str]:
     """A display name typed / picked by a user → the stored product value (anything else unchanged)."""
     return INTERNAL.get(s.strip().lower(), s) if isinstance(s, str) else s
+
+
+# Retired PCV subcategories: left out of every selection list / template dropdown. Existing records, rules and imports keep them.
+INACTIVE_PRODUCTS = {"PCV - Maxi Cab", "PCV - Others"}
+
+
+def active_products(items):
+    return [p for p in items if p not in INACTIVE_PRODUCTS]

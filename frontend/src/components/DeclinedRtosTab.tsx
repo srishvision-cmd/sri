@@ -13,6 +13,7 @@ import { errorMessage } from "@/lib/fields";
 import type { DeclinedRto, DeclinedRtoIn } from "@/lib/types";
 import { ccText } from "@/components/AiDeclinedSection";
 import { productLabel } from "@/lib/productNames";
+import { activeProducts } from "@/lib/productNames";
 
 const BLANK = { insurer: "", ptype: "", products: [] as string[], rtos: "", makes: "", models: "", ccMin: "", ccMax: "", gvwMin: "", gvwMax: "", note: "" };
 const numOrNull = (v: string) => (v === "" ? null : Number(v));
@@ -62,7 +63,7 @@ export function DeclinedRtosTab() {
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Products — none = all of the type</Label>
-          <MultiSelect value={f.products} onChange={(v) => setF({ ...f, products: v })} options={types[f.ptype] ?? []} placeholder={f.ptype ? `All ${f.ptype}` : "Pick a product type first"} testId="declined-products-select" />
+          <MultiSelect value={f.products} onChange={(v) => setF({ ...f, products: v })} options={activeProducts(types[f.ptype] ?? [], f.products)} placeholder={f.ptype ? `All ${f.ptype}` : "Pick a product type first"} testId="declined-products-select" />
         </div>
         <div className="space-y-1 md:col-span-2">
           <Label className="text-xs">Declined RTO codes (comma or space separated)</Label>
