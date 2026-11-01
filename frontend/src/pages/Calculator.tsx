@@ -302,7 +302,7 @@ export default function Calculator() {
   const proof = useQuery({
     queryKey: ["ncb-proof", regKey, v.previous_ncb, v.previous_policy_expiry ?? ""],
     queryFn: () => apiGet<NcbProof>(`/calculator/ncb-proof?${new URLSearchParams({ reg_no: regKey, previous_ncb: String(v.previous_ncb ?? 0), ...(v.previous_policy_expiry ? { previous_policy_expiry: v.previous_policy_expiry } : {}) })}`),
-    enabled: hasOD && regKey.length >= 6,
+    enabled: regKey.length >= 6,  // NCB proof (OD) + kit proof (OD and TP)
     staleTime: 60_000,
   });
   const is3w = v.product_type === "PCV" && v.pcv_kind === "3W";
@@ -312,6 +312,9 @@ export default function Calculator() {
   const kitTpAmt = meta.data?.settings.kit_tp_liability ?? 60;
   const kitExtMsg = !kitExt || v.electric ? "" : kitFuel && !v.cng_kit ? `Fuel is ${v.fuel} but CNG/LPG Kit = No — please verify (the compulsory ₹${kitTpAmt} kit TP liability applies to CNG/LPG).`
     : kitFuel || v.cng_kit ? `CNG/LPG kit TP liability ₹${kitTpAmt} (compulsory, all insurers) is added under Third Party.` : "";
+  const pf = (proof.data?.policy_fuel ?? "").toUpperCase();
+  const kitProof = (is3w || kitExt) && !v.electric && !v.cng_kit && (pf === "CNG" || pf === "LPG")
+    ? `Uploaded previous policy ${proof.data?.policy_number ?? ""} (${proof.data?.insurer ?? "Policy MIS"}) shows fuel ${pf} — a CNG/LPG kit — but this quote says Kit = No. Verify the RC / policy and set the kit (₹${kitTpAmt} kit TP liability and kit OD depend on it).` : "";
   const kitMismatch = kitExt ? kitExtMsg : !is3w || v.electric ? "" : kitFuel && !v.cng_kit ? `Fuel is ${v.fuel} but CNG/LPG Kit = No — please verify (the compulsory ₹${meta.data?.settings.kit_tp_liability ?? 60} kit TP liability applies to CNG/LPG).`
     : v.cng_kit && !kitFuel ? "CNG/LPG Kit = Yes — select CNG or LPG as the fuel." : kitFuel && v.cng_kit ? `CNG/LPG kit TP liability ₹${meta.data?.settings.kit_tp_liability ?? 60} (compulsory, all insurers) is added under Third Party.` : "";
   const chk = cols.length > 0;
@@ -500,6 +503,11 @@ export default function Calculator() {
                   : proof.data.status === "mismatch" || proof.data.expiry_mismatch ? "border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]" : "border-[#CBD5E1] bg-[#F8FAFC] text-[#334155]")}>
               <span className="font-bold">NCB proof check:</span>
               <span data-testid="calc-ncb-proof-message">{proof.data.message}{proof.data.insurer ? ` (${proof.data.insurer}${proof.data.end_date ? `, expiry ${proof.data.end_date}` : ""})` : ""}</span>
+            </div>)}
+          {kitProof && (
+            <div data-testid="calc-kit-proof" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#991B1B]">
+              <span className="font-bold">Kit proof check:</span>
+              <span data-testid="calc-kit-proof-message">{kitProof}</span>
             </div>)}
           {hasOD && proof.data?.status === "not_found" && <p data-testid="calc-ncb-proof-none" className="mt-1 text-[11px] text-[#64748B]">NCB proof check: {proof.data.message}</p>}
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-end gap-x-3 gap-y-2.5 border-t border-[#F1F5F9] pt-2.5">

@@ -1643,12 +1643,12 @@ async def ncb_proof(reg_no: str, previous_ncb: float = 0, previous_policy_expiry
         return NcbProof(status="not_found", message="Enter the registration number to check the previous policy NCB")
     q = {"$and": [scope_filter(user), {"fields.vehicle_reg_no": {"$regex": _reg_rx(reg), "$options": "i"}, "is_deleted": {"$ne": True}, "status": {"$nin": ["duplicate", "failed"]}}]}
     pols = await db.policies.find(q, {"_id": 0, "id": 1, "fields.policy_number": 1, "fields.insurer": 1, "fields.end_date": 1, "fields.start_date": 1,
-                                      "fields.ncb_percent": 1, "fields.cover_type": 1}).to_list(50)
+                                      "fields.ncb_percent": 1, "fields.cover_type": 1, "fields.fuel_type": 1}).to_list(50)
     if not pols:
         return NcbProof(status="not_found", message="No uploaded previous policy found in Policy MIS for this registration number — verify the NCB from the policy copy")
     p = max(pols, key=lambda d: (d["fields"].get("end_date") or d["fields"].get("start_date") or ""))
     f = p["fields"]
-    base = dict(policy_id=p["id"], policy_number=f.get("policy_number"), insurer=f.get("insurer"), end_date=f.get("end_date"), policy_ncb=f.get("ncb_percent"))
+    base = dict(policy_id=p["id"], policy_number=f.get("policy_number"), insurer=f.get("insurer"), end_date=f.get("end_date"), policy_ncb=f.get("ncb_percent"), policy_fuel=f.get("fuel_type"))
     exp_mis = bool(previous_policy_expiry and f.get("end_date") and previous_policy_expiry[:10] != f["end_date"][:10])
     tail = f" Previous Policy Expiry entered {previous_policy_expiry[:10]} but the policy shows {f['end_date'][:10]}." if exp_mis else ""
     if f.get("cover_type") == "Liability Only" or f.get("ncb_percent") is None:

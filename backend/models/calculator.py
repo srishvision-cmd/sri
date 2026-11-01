@@ -553,6 +553,7 @@ class NcbProof(BaseModel):
     policy_ncb: Optional[float] = None
     claim_noted: Optional[bool] = None
     expiry_mismatch: bool = False
+    policy_fuel: Optional[str] = None  # fuel read from the uploaded previous policy (CNG / LPG = kit fitted) — kit proof check
 
 
 class RuleTestOut(BaseModel):

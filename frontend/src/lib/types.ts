@@ -2098,6 +2098,7 @@ export interface NcbProof {
   policy_ncb: number | null;
   claim_noted: boolean | null;
   expiry_mismatch: boolean;
+  policy_fuel: string | null;
 }
 
 export interface RuleTestOut {
