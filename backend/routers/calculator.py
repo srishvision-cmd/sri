@@ -3,6 +3,7 @@ import io
 import re
 from datetime import date, datetime, timedelta
 from typing import List, Literal, Optional
+import asyncio
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response, StreamingResponse
@@ -42,7 +43,15 @@ async def _audit(user: User, entity: str, entity_id: str, action: str, note: Opt
     await db.calc_audit.insert_one(AuditEntry(by_name=user.full_name, by_role=user.role, entity=entity, entity_id=entity_id, action=action, note=note).model_dump())
 
 
+_SEED_LOCK = asyncio.Lock()
+
+
 async def _ensure_seed() -> None:
+    async with _SEED_LOCK:  # concurrent first requests must not run the count-then-insert seeds twice
+        await _ensure_seed_inner()
+
+
+async def _ensure_seed_inner() -> None:
     await _ensure_tariff_seed()  # base Private Car / 2W / annual TP defaults FIRST — its guard is "no od/tp rows yet"; later matrices supersede it
     await _ensure_tppd_seed()
     await _ensure_gvw_loading_seed()
@@ -54,13 +63,15 @@ async def _ensure_seed() -> None:
     await _ensure_long_term_tp_seed()
     await _ensure_ev_taxi_tp_seed()
     await _ensure_ev_bus_tp_seed()
+    await _dedupe_ev_seed_rows()
 
 
 async def _ensure_ev_taxi_tp_seed() -> None:
     """Additive, once: electric PCV Taxi (C1a, ≤ 6 passengers) TP rows by battery kW band; nothing else touched."""
     if await db.calc_masters.count_documents({"kind": "tp_rates", "data.product_type": "PCV", "data.segment": "Taxi", "data.electric": True}, limit=1):
         return
-    await db.calc_masters.insert_many([MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="Electric PCV TP (IRDAI seed)").model_dump() for d in EV_TAXI_TP])
+    await _upsert_seed([MasterRow(id=f"seed-ev-taxi-{i}", kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="Electric PCV TP (IRDAI seed)").model_dump()
+                        for i, d in enumerate(EV_TAXI_TP)])
 
 
 async def _ensure_ev_bus_tp_seed() -> None:
@@ -69,7 +80,26 @@ async def _ensure_ev_bus_tp_seed() -> None:
                                       {"$set": {"active": False, "effective_to": today_iso()}})
     if await db.calc_masters.count_documents({"kind": "tp_rates", "active": True, "data.product_type": "PCV", "data.segment": {"$in": ["Bus", "School Bus"]}, "data.electric": True}, limit=1):
         return
-    await db.calc_masters.insert_many([MasterRow(kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="Electric Bus TP (IRDAI seed)").model_dump() for d in EV_BUS_TP])
+    await _upsert_seed([MasterRow(id=f"seed-ev-bus-v2-{i}", kind="tp_rates", data=d, effective_from=SEED_FROM, updated_by_name="Electric Bus TP (IRDAI seed)").model_dump()
+                        for i, d in enumerate(EV_BUS_TP)])
+
+
+async def _upsert_seed(rows: list) -> None:
+    for r in rows:
+        await db.calc_masters.update_one({"id": r["id"]}, {"$setOnInsert": r}, upsert=True)
+
+
+async def _dedupe_ev_seed_rows() -> None:
+    """Repair: concurrent first requests could insert the electric seed rows more than once. Keep the oldest active row per label,
+    close (active False — never delete) the extra identical, admin-unedited seed copies."""
+    for who in ("Electric PCV TP (IRDAI seed)", "Electric Bus TP (IRDAI seed)"):
+        seen: dict = {}
+        async for d in db.calc_masters.find({"kind": "tp_rates", "active": True, "updated_by_name": who, "version": 1}, {"_id": 0, "id": 1, "data": 1}).sort("updated_at", 1):
+            k = (d["data"].get("label"), d["data"].get("premium"), d["data"].get("per_passenger"), d["data"].get("segment"))
+            if k in seen:
+                await db.calc_masters.update_one({"id": d["id"], "active": True}, {"$set": {"active": False, "effective_to": today_iso()}})
+            else:
+                seen[k] = d["id"]
 
 
 async def _ensure_long_term_tp_seed() -> None:

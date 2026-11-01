@@ -273,7 +273,9 @@ export default function Calculator() {
   };
   const subcats = meta.data?.product_subcategories?.[v.product_type] ?? [];
   // rating inputs built from the TP master in force (1-year rows): CC / kW bands and GVW bands
-  const tpBands = meta.data?.tp_bands ?? [];
+  // one option per band even if the master holds identical copies (same product / segment / fuel / band / label)
+  const tpBands = (meta.data?.tp_bands ?? []).filter((r, i, all) => all.findIndex((x) => x.product_type === r.product_type && x.segment === r.segment && x.electric === r.electric
+    && x.label === r.label && x.min_cc === r.min_cc && x.max_cc === r.max_cc && x.min_gvw === r.min_gvw && x.max_gvw === r.max_gvw) === i);
   const rep = (lo: number, hi: number) => (hi < 999999 ? hi : lo + 1); // representative value inside the band ("not exceeding hi")
   const ccBands = tpBands.filter((r) => r.product_type === v.product_type && r.electric === v.electric && (v.product_type !== "PCV" || r.segment === "Taxi") && (r.min_cc > 0 || r.max_cc < 999999))
     .sort((x, y) => x.min_cc - y.min_cc);
