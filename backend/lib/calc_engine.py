@@ -74,6 +74,10 @@ TP_DEFAULTS = [
 EV_TAXI_TP = [_tp("PCV", "EV Taxi ≤30 kW", 5134, True, (0, 30), seats=(0, 6), per=988, segment="Taxi"),
               _tp("PCV", "EV Taxi 30–65 kW", 6749, True, (30, 65), seats=(0, 6), per=831, segment="Taxi"),
               _tp("PCV", "EV Taxi >65 kW", 8945, True, (65, 999999), seats=(0, 6), per=949, segment="Taxi")]
+# Electric buses (MV TP Base Premium Rules 2022): educational institution bus; other buses C3a (> 6, ≤ 17 passengers) / C3b (> 17 passengers)
+EV_BUS_TP = [_tp("PCV", "EV School / educational bus", 10363, True, per=633, segment="School Bus"),
+             _tp("PCV", "EV Bus 7–17 passengers", 5749, True, seats=(7, 17), per=1147, segment="Bus"),
+             _tp("PCV", "EV Bus >17 passengers", 13177, True, seats=(18, 999), per=806, segment="Bus")]
 
 # long-term (bundled) TP — same IRDAI schedule as the 1-year rows above; seeded once, editable in Calculator Masters → TP Rates
 TP_LONG_TERM_DEFAULTS = [
@@ -627,7 +631,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             else:
                 cap = max(r["data"]["max_seats"] for r in pool)
                 incomplete.append(f"Licensed passengers {passengers_of(v)} (seating {v.seating or 0} incl. driver) exceed the electric tariff limit of {cap} passengers"
-                                  if passengers_of(v) > cap else "No electric TP tariff row matches this Battery (kW) band / passenger count")
+                                  if passengers_of(v) > cap else ("No electric TP tariff row matches this Battery (kW) band / passenger count" if v.pcv_kind == "Taxi"
+                                  else f"No electric TP tariff row for PCV {v.pcv_kind} with {passengers_of(v)} licensed passenger(s) — an Admin must add it in Calculator Masters → TP Rates"))
         elif not tr:
             incomplete.append(f"No {tp_years}-year TP rate in the TP / statutory master for this vehicle" if tp_years > 1 else "No TP rate in the TP / statutory master for this vehicle")
         else:
