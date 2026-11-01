@@ -622,3 +622,4 @@ Order for every product category: Product Category → row [Quote Issued for Par
 `VehicleDetails.vehicle_status`: "New" (default for new quotes) | "Registered" | null (quotes saved before; loaded as Registered when a reg. no. exists, else New).
 New Vehicle: RTO Code required, Reg. No. optional. Registered Vehicle: Reg. No. or RTO Code. Enforced in the UI (inline error, preview not run, Save blocked) and by a VehicleDetails validator (422) when vehicle_status is set.
 Partners can type the RTO Code when there is no reg. no. (New Vehicle); the zone override stays admin / back office only. Partners see their own name read-only in "Quote Issued for Partner".
+- New Vehicle defaults: a fresh / cleared quote and switching to New Vehicle fill manufacture_year = current IST year and previous_ncb = 0 (editable).

@@ -24,6 +24,9 @@ const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: stri
 ];
 const BLANK: VehicleDetails = { product_type: "Private Car", vehicle_status: "New", policy_type: "Package", customer_type: "Individual", customer_name: "", electric: false, pcv_kind: "Taxi",
   gcv_carrier: "Public", previous_ncb: 0, claim_last_year: false, name_transfer: false };
+/** New Vehicle defaults: this year (IST) as manufacturing year and 0% previous NCB. */
+const newVehicleDefaults = (): Pick<VehicleDetails, "manufacture_year" | "previous_ncb"> => ({ manufacture_year: new Date(Date.now() + 5.5 * 3600e3).getUTCFullYear(), previous_ncb: 0 });
+const blankQuote = (): VehicleDetails => ({ ...BLANK, ...newVehicleDefaults() });
 /** New Vehicle: RTO Code required (Reg. No. optional). Registered Vehicle: Reg. No. or RTO Code — not both. */
 const vehicleIdError = (v: VehicleDetails): string | null => {
   const rto = (v.rto_code ?? "").trim(), reg = (v.reg_no ?? "").trim();
@@ -114,7 +117,7 @@ export default function Calculator() {
   const bundles = useQuery({ queryKey: ["calc-master", "addon_bundles"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/addon_bundles") });
   const agents = useAgentOptions(me.role !== "agent");
   const existing = useQuery({ queryKey: ["calc-quote", editId], queryFn: () => apiGet<Quotation>(`/calculator/quotes/${editId}`), enabled: !!editId });
-  const [v, setV] = useState<VehicleDetails>(BLANK);
+  const [v, setV] = useState<VehicleDetails>(blankQuote);
   const [ins, setIns] = useState<InsurerInputs[]>([]);
   const [agentId, setAgentId] = useState("");
   const [pdfPick, setPdfPick] = useState<string[]>([]);
@@ -272,7 +275,7 @@ export default function Calculator() {
   const waState = waPath ? pdfState(waPath) : "idle";
   const waPreparing = !!savedId && (waState === "idle" || waState === "preparing");
   useEffect(() => { if (waPath && savedId && savedNo && waState === "idle") preparePdf(waPath, savedNo); }, [waPath, savedId, savedNo, waState]);  // PDF ready before the WhatsApp tap (and again after a share)
-  const reset = () => { setV(BLANK); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
+  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
   const showComm = meta.data?.can_see_commission ?? false;
   const covers = meta.data?.addon_covers ?? [];
   const isTW = v.product_type === "Two Wheeler";
@@ -414,7 +417,7 @@ export default function Calculator() {
         {/* 1 — Vehicle & Customer */}
         <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card" className="lg:row-span-2 2xl:row-span-1"
           right={<div className="flex items-center gap-3">
-            <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={() => setV({ ...BLANK, product_type: v.product_type })}>Clear All</Button></div>}>
+            <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={() => setV({ ...blankQuote(), product_type: v.product_type })}>Clear All</Button></div>}>
           <div className="min-w-0">
             <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
                 <div className="grid max-w-[620px] grid-cols-5 gap-1.5">
@@ -449,7 +452,7 @@ export default function Calculator() {
               <Field label="Vehicle Type" req>
                 <div role="radiogroup" className="grid h-9 grid-cols-2 overflow-hidden rounded-md border border-[#2563EB]/50" data-testid="calc-vehicle-type">
                   {(["New", "Registered"] as const).map((k) => (
-                    <button key={k} type="button" role="radio" aria-checked={v.vehicle_status === k} data-testid={`calc-vehicle-type-${k.toLowerCase()}`} onClick={() => set("vehicle_status", k)}
+                    <button key={k} type="button" role="radio" aria-checked={v.vehicle_status === k} data-testid={`calc-vehicle-type-${k.toLowerCase()}`} onClick={() => setV((p) => ({ ...p, vehicle_status: k, ...(k === "New" && p.vehicle_status !== "New" ? newVehicleDefaults() : {}) }))}
                       className={cn("text-[13px] transition-colors duration-150", v.vehicle_status === k ? "bg-[#1D4ED8] font-semibold text-white" : "bg-white text-[#1E293B] hover:bg-[#EFF6FF]")}>{k} Vehicle</button>
                   ))}
                 </div>
