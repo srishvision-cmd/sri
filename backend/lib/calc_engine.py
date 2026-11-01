@@ -139,6 +139,16 @@ def kit_applies(v: VehicleDetails) -> bool:
     return is_3w_auto(v) and not v.electric and v.cng_kit and kit_fuel(v)
 
 
+def kit_ext_product(v: VehicleDetails) -> bool:
+    """Private Car, PCV Taxi and GCV Truck (4W) — CNG/LPG kit rules separate from PCV 3W Auto (which stays as is)."""
+    return v.product_type == "Private Car" or (v.product_type == "PCV" and getattr(v, "pcv_kind", None) == "Taxi") or (v.product_type == "GCV" and not is_gcv_3w(v))
+
+
+def kit_ext_applies(v: VehicleDetails) -> bool:
+    """CNG/LPG fuel OR a fitted CNG/LPG kit (e.g. petrol + CNG) → compulsory kit TP liability + kit OD."""
+    return kit_ext_product(v) and not v.electric and (kit_fuel(v) or v.cng_kit)
+
+
 def rto_of(v: VehicleDetails) -> str:
     raw = (v.rto_code or v.reg_no or "").upper().replace(" ", "").replace("-", "")
     return raw[:4] if len(raw) >= 4 and raw[2:4].isdigit() else raw[:2]
@@ -421,6 +431,8 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
         incomplete.append(f"CNG/LPG Kit = Yes but fuel is {v.fuel or 'not selected'} — select CNG or LPG as the fuel")
     elif kit_applies(v) and not v.kit_type:
         incomplete.append("Select the CNG/LPG kit type — Internal (factory-fitted) or External (retrofitted)")
+    elif kit_ext_product(v) and not v.electric and kit_fuel(v) and not v.cng_kit:  # warning only — the ₹60 kit TP liability still applies to CNG/LPG fuel
+        reasons.append(f"Fuel is {v.fuel} but CNG/LPG Kit = No — please verify (the compulsory ₹{s.kit_tp_liability:g} kit TP liability applies to CNG/LPG).")
     if has_od:
         if not v.idv:
             incomplete.append("Enter IDV")
@@ -484,7 +496,20 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
                 b.kit_od = _f(k)
                 how = {**how, "basis": "before_discount" if how["method"] != "external_declared" else "kit_idv"}
             applied["kit"] = {**how, "kit_type": v.kit_type, "fuel": v.fuel, "amount": _f(k), "settings_version": ctx.get("settings_version")}
-        elif kit_applies(v) and v.kit_type and inp.basic_od_override is not None:
+        elif kit_ext_applies(v) and applied.get("od_rate"):  # Private Car / PCV Taxi / GCV Truck: ONE kit method, part of Basic OD (discount + NCB apply to vehicle + kit OD)
+            veh_od = D(str(b.base_od))
+            if (v.kit_idv or 0) > 0:
+                k, how = _m(D(str(v.kit_idv)) * D(str(s.kit_external_od_rate_percent)) / 100), {"method": "declared_kit_value", "percent": s.kit_external_od_rate_percent, "on": v.kit_idv}
+            elif v.product_type != "GCV":
+                k, how = _m(veh_od * D(str(s.kit_undeclared_od_loading_percent)) / 100), {"method": "loading", "percent": s.kit_undeclared_od_loading_percent, "on": _f(veh_od)}
+            else:
+                k, how = D(0), {"method": "none"}
+                reasons.append(f"Enter the declared CNG/LPG gas-kit value to add the {s.kit_external_od_rate_percent:g}% kit OD")
+            if k > 0:
+                basic += k
+                b.kit_od = _f(k)
+                applied["kit"] = {**how, "basis": "before_discount", "kit_type": v.kit_type, "fuel": v.fuel, "amount": _f(k), "settings_version": ctx.get("settings_version")}
+        elif (kit_applies(v) and v.kit_type or kit_ext_applies(v)) and inp.basic_od_override is not None:
             reasons.append("Portal Basic OD used — the CNG/LPG kit OD is taken as included in it (not added again)")
         if v.product_type in ("PCV", "GCV"):  # shown in the breakdown: which zone / age / passenger slab / rate / loading was picked
             od = row["data"] if row and applied.get("od_rate") else {}
@@ -594,7 +619,7 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             tp = D(str(d["premium"])) + D(str(d.get("per_passenger") or 0)) * D(passengers_of(v))  # PCV: driver not counted as a passenger
             b.tp = _f(_m(tp))
             applied["tp_rate"] = {"id": tr["id"], "label": d["label"], "premium": d["premium"], "per_passenger": d.get("per_passenger"), "passengers": passengers_of(v), "term_years": tp_years, "version": tr.get("version")}
-        if kit_applies(v):  # compulsory CNG/LPG kit TP liability — common rule, every insurer, once per annual policy
+        if kit_applies(v) or kit_ext_applies(v):  # compulsory CNG/LPG kit TP liability — common rule, every insurer, exactly once per policy year
             b.kit_tp = _f(_m(D(str(s.kit_tp_liability)) * tp_years))
             applied["kit_tp"] = {"amount": b.kit_tp, "per_year": s.kit_tp_liability, "settings_version": ctx.get("settings_version")}
         tp_rule = _pick(m.get("tppd_discounts", []), inp.insurer, v, optional_insurer=True)

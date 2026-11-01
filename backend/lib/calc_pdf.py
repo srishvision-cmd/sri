@@ -250,9 +250,11 @@ def _vehicle_boxes(q: Quotation, x: Optional[InsurerQuote], half: float) -> tupl
     cust = _box("1.  Customer Details", _kv([("Customer Type", v.customer_type), ("Customer Name", v.customer_name), ("Mobile No.", v.mobile), ("Email ID", v.email),
                                            ("Address", v.address)], [27 * mm, 3 * mm, half - 32 * mm]), half)
     left = [("Reg. No.", v.reg_no), ("Make", v.make), ("Model", v.model), ("Variant", v.variant), ("Mfg. Year", v.manufacture_year)]
-    kit = f"{v.fuel} kit – {v.kit_type or '-'}" if v.cng_kit and not v.electric else None
+    from lib.calc_engine import kit_ext_product
+    kit_ext = kit_ext_product(v)
+    kit = (f"CNG/LPG kit fitted" if kit_ext else f"{v.fuel} kit – {v.kit_type or '-'}") if v.cng_kit and not v.electric else None
     right = [("Fuel Type", v.fuel + (f" ({kit})" if kit else "") if v.fuel else v.fuel), ("kW" if v.electric else "CC", _n(v.cc)), ("Seating", v.seating),
-             ("<b>IDV (Rs)</b>", _hi(_rs(v.idv) + (f" + kit {_rs(v.kit_idv)} = {_rs((v.idv or 0) + v.kit_idv)}" if kit and v.kit_type == "External" and v.kit_idv else ""))),
+             ("<b>IDV (Rs)</b>", _hi(_rs(v.idv) + (f" + kit {_rs(v.kit_idv)} = {_rs((v.idv or 0) + v.kit_idv)}" if kit and (v.kit_type == "External" or kit_ext) and v.kit_idv else ""))),
              ("RTO", f"{v.rto_code or (v.reg_no or '')[:4]} {v.rto_location or ''}".strip())]
     vrows = [[Paragraph(a[0], P8), ":", Paragraph(str(a[1] if a[1] not in (None, "") else "-"), P8), Paragraph(b_[0], P8), ":", Paragraph(str(b_[1] if b_[1] not in (None, "") else "-"), P8)]
              for a, b_ in zip(left, right)]
@@ -293,7 +295,9 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     cust, veh, pol = _vehicle_boxes(q, x, half)
     kit_after = (x.applied or {}).get("kit", {}).get("basis") == "after_discount"
     load = b.gvw_loading or b.capacity_loading or (b.kit_od and not kit_after)
-    kit_lbl = ("External CNG/LPG Kit OD Premium" if v.kit_idv else "Undeclared CNG/LPG Kit OD Loading") if v.kit_type == "External" else "Internal CNG/LPG Kit OD Loading"
+    km = ((x.applied or {}).get("kit") or {}).get("method")
+    kit_lbl = ("CNG/LPG Kit OD Premium (4% of kit IDV)" if km == "declared_kit_value" else "CNG/LPG Kit OD Loading (5% of Basic OD)" if km == "loading"
+               else ("External CNG/LPG Kit OD Premium" if v.kit_idv else "Undeclared CNG/LPG Kit OD Loading") if v.kit_type == "External" else "Internal CNG/LPG Kit OD Loading")
     lines = []
     if v.policy_type != "SATP":
         lines += [("Basic OD Premium", b.base_od if load else b.basic_od),

@@ -571,3 +571,10 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - PolicyFilters date filter and commission statement period use mis_at when set, else created_at → policy counts in exactly one month.
 - Endpoints: GET /api/month-extension, PUT /config, POST /recheck, /approve, /reject, /revoke.
 - Deadline banner: GET /api/month-extension/banner (any logged-in user; only open/month/deadline/issue range, no counts) → `month-ext-banner` with live countdown (`month-ext-banner-countdown`, red when < 12 h) at the top of every page for agent + backoffice roles while the upload window is open. Times shown in IST.
+
+## CNG/LPG kit — Private Car, PCV Taxi, GCV Truck (Nov 1)
+- lib/calc_engine.kit_ext_product / kit_ext_applies (fuel CNG/LPG OR cng_kit Yes, not electric). PCV 3W Auto keeps kit_applies (unchanged).
+- TP: + kit_tp_liability (₹60) × TP years, set once (shared assignment with 3W).
+- OD (tariff-rated only; portal Basic OD already includes kit): kit_idv > 0 → 4% × kit IDV; else Private Car / PCV Taxi → 5% of vehicle base OD; GCV Truck with no kit value → no kit OD + reason. Added to Basic OD before discount → OD discount + NCB apply to vehicle + kit OD. applied.kit.method = declared_kit_value | loading.
+- Warning (reason, non-blocking): "Fuel is CNG but CNG/LPG Kit = No — please verify (the compulsory ₹60 kit TP liability applies to CNG/LPG)." Calculator shows CNG/LPG Kit toggle + kit IDV / declared gas-kit value input for these products; fuel change to petrol/diesel keeps a fitted kit.
+- PDF: "CNG/LPG Kit OD Premium (4% of kit IDV)" / "CNG/LPG Kit OD Loading (5% of Basic OD)" + "CNG/LPG Kit TP Liability"; vehicle box IDV shows "+ kit = total".
