@@ -260,6 +260,13 @@ class MasterRow(MasterIn):
 
 class CalcSettings(BaseModel):
     """Effective-dated tax / PA / liability rules (every save is a new version; quotes keep the version they used)."""
+
+    @model_validator(mode="after")
+    def _irda_kit_fixed(self):
+        for k, val in IRDA_KIT.items():
+            object.__setattr__(self, k, val)
+        return self
+
     gst_od_percent: float = 18  # on net OD + add-ons
     gst_tp_gcv_percent: float = 5  # basic TP of GCV only
     gst_tp_other_percent: float = 18  # TP of every other product + PA / LL
@@ -293,6 +300,10 @@ class CalcSettings(BaseModel):
                                         "GA01", "PY01", "JK01", "JK02", "AR01", "MN01", "ML05", "MZ01", "NL01", "SK01", "TR01"]
     pdf_footer: str = "Premium is indicative, subject to insurer underwriting and final policy terms."
     tax_verified: bool = False  # admin confirms current tax treatment before production use
+
+
+# IRDA tariff — global CNG/LPG kit values, never editable (any value sent on save or stored in an old version is replaced)
+IRDA_KIT = {"kit_internal_od_loading_percent": 5.0, "kit_external_od_rate_percent": 4.0, "kit_undeclared_od_loading_percent": 5.0, "kit_tp_liability": 60.0}
 
 
 class SettingsDoc(CalcSettings):

@@ -326,11 +326,15 @@ function SettingsForm({ meta }: { meta: CalcMeta }) {
       </div>
       <div className="space-y-2"><p className="font-medium">PA to owner premium ₹</p>{map("pa_owner_premium")}<label className="block max-w-sm font-medium">Unnamed PA ₹ per ₹1 lakh SI per seat (global){n("unnamed_pa_per_lakh")}<span className="block font-normal text-slate-500" data-testid="settings-unnamed-example">e.g. ₹{s.unnamed_pa_per_lakh}: 1 lakh = ₹{s.unnamed_pa_per_lakh}/seat · 2 lakh = ₹{s.unnamed_pa_per_lakh * 2}/seat · 5 seats × 1 lakh = ₹{s.unnamed_pa_per_lakh * 5}</span></label><p className="font-medium">TPPD restricted discount ₹</p>{map("tppd_restricted_discount")}</div>
       <div className="grid gap-3 rounded-md border border-blue-100 bg-blue-50/30 p-3 md:grid-cols-4" data-testid="settings-kit-section">
-        <p className="font-medium md:col-span-4">PCV 3W Auto — CNG / LPG kit (common to every insurer)</p>
-        <label>Internal kit OD loading % (of vehicle Basic OD){n("kit_internal_od_loading_percent")}</label>
-        <label>External declared kit OD % (of kit IDV){n("kit_external_od_rate_percent")}</label>
-        <label>Undeclared kit OD loading % (of vehicle Basic OD){n("kit_undeclared_od_loading_percent")}</label>
-        <label>CNG/LPG kit TP liability ₹ / year (compulsory){n("kit_tp_liability")}</label>
+        <p className="font-medium md:col-span-4">CNG / LPG kit — IRDA tariff (fixed for every insurer and product; cannot be edited)</p>
+        {([["kit_external_od_rate_percent", "Kit OD rate — % of declared kit IDV / value", "%"], ["kit_undeclared_od_loading_percent", "Kit OD loading — % of vehicle Basic OD (no kit value)", "%"],
+           ["kit_internal_od_loading_percent", "PCV 3W internal kit OD loading — % of Basic OD", "%"], ["kit_tp_liability", "CNG/LPG kit TP liability ₹ / year (compulsory)", "₹"]] as const).map(([k, label, u]) => (
+          <label key={k}>{label}
+            <div data-testid={`settings-${k}`} aria-readonly="true" className="mt-1 flex h-9 items-center justify-between rounded-md border border-[#CBD5E1] !bg-[#F1F5F9] px-3 font-mono text-[14px] font-bold !text-[#0F172A]">
+              {u === "₹" ? `₹${s[k]}` : `${s[k]}%`}<span className="rounded bg-blue-100 px-1.5 text-[10px] font-semibold tracking-wide text-blue-700">IRDA · LOCKED</span>
+            </div>
+          </label>
+        ))}
         <div className="space-y-2 md:col-span-4" data-testid="settings-kit-basis-section">
           <label className="flex max-w-xl items-center gap-2 font-medium">5% kit loading (internal / undeclared) — default for all insurers
             <select data-testid="settings-kit-basis" className="h-8 flex-1 rounded-md border border-slate-200 bg-white px-2 font-normal transition-colors focus:border-blue-400" value={s.kit_loading_basis ?? "before_discount"} onChange={(e) => setS((p) => ({ ...p, kit_loading_basis: e.target.value as CalcSettings["kit_loading_basis"] }))}>
