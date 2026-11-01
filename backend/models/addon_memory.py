@@ -84,3 +84,22 @@ class AddonMatchLine(BaseModel):
 class AddonMatchOut(BaseModel):
     by_insurer: Dict[str, List[AddonMatchLine]] = {}
     rto_base: Dict[str, Optional[str]] = {}  # insurer → the quote's RTO Base
+
+
+class ExtractedCover(BaseModel):
+    name: str
+    premium: float
+
+
+class ExtractedInsurer(BaseModel):
+    insurer: str  # as printed
+    matched_insurer: Optional[str] = None  # calculator insurer it maps to (None = not in the insurer list)
+    idv: Optional[float] = None
+    covers: List[ExtractedCover] = []  # covers priced separately
+    addon_total: Optional[float] = None
+    bundled_covers: List[str] = []  # only in the total → kept as one bundle, never split
+
+
+class AddonExtractOut(BaseModel):
+    file_name: str
+    insurers: List[ExtractedInsurer] = []

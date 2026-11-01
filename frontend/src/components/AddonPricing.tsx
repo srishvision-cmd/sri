@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Calculator as CalcIcon, CheckCircle2, Clock, Info, Save } from "lucide-react";
+import { AlertTriangle, Calculator as CalcIcon, CheckCircle2, Clock, FileUp, Info, Save } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { apiPost } from "@/lib/api";
+import { apiPost, apiUpload } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { AddonCond, AddonHoldIn, AddonMatchLine, AddonMatchOut, AddonMemory, AddonPriceLine, AddonPricing, Availability, InsurerInputs, InsurerQuote } from "@/lib/types";
+import type { AddonExtractOut, AddonCond, AddonHoldIn, AddonMatchLine, AddonMatchOut, AddonMemory, AddonPriceLine, AddonPricing, Availability, InsurerInputs, InsurerQuote } from "@/lib/types";
 
 const fmt = (n: number | null | undefined) => (n == null ? "—" : Math.round(n).toLocaleString("en-IN"));
 const num = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -49,10 +49,11 @@ type Props = {
   cond: AddonCond;
   quoteId: string | null;
   head: (n: string) => React.ReactNode;
+  addInsurer: (n: string) => InsurerInputs | null;  // selects an insurer found in an imported quotation (null = restricted)
 };
 
 /** Multi-insurer add-on pricing: one Customer Requested IDV + Recalculate All, one card per insurer with its own Hold & Save. */
-export function AddonPricingSection({ cols, inp, setIn, qOf, covers, idv, setIdv, cond, quoteId, head }: Props) {
+export function AddonPricingSection({ cols, inp, setIn, qOf, covers, idv, setIdv, cond, quoteId, head, addInsurer }: Props) {
   const condKey = JSON.stringify(cond);
   const match = useQuery({
     queryKey: ["addon-memory", "match", condKey, cols.join("|")],
@@ -94,6 +95,37 @@ export function AddonPricingSection({ cols, inp, setIn, qOf, covers, idv, setIdv
     toast.success("Recalculated % of IDV add-ons for every insurer — flat amounts unchanged");
   };
 
+  // Insurer quotation PDF → each insurer's portal IDV + add-on premiums (review, then Hold & Save per insurer)
+  const file = useRef<HTMLInputElement>(null);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const imp = useMutation({
+    mutationFn: (f: File) => { const fd = new FormData(); fd.append("file", f); return apiUpload<AddonExtractOut>("/calculator/addon-memory/extract", fd); },
+    onSuccess: (r) => {
+      const filled: string[] = [];
+      const miss: string[] = [];
+      for (const x of r.insurers) {
+        const n = x.matched_insurer;
+        const base = n ? (cols.includes(n) ? inp(n) : addInsurer(n)) : null;
+        if (!n || !base) { miss.push(x.insurer); continue; }
+        const pidv = x.idv ?? null;
+        const line = (premium: number): AddonPriceLine => ({ basis: "percent", portal_premium: premium, rate_percent: pidv ? Math.round((premium / pidv) * 1e8) / 1e6 : null, source: "manual", saved: false });
+        const lines: Record<string, AddonPriceLine> = {};
+        for (const c of x.covers) lines[covers.find((k) => k.toLowerCase() === c.name.toLowerCase()) ?? c.name] = line(c.premium);
+        if (!x.covers.length && x.addon_total) {
+          const names = x.bundled_covers;
+          lines[`${BUNDLE}${names.length ? `${names.slice(0, 3).join(" + ")}${names.length > 3 ? ` +${names.length - 3}` : ""}` : "Add-on package"}`] = line(x.addon_total);
+        }
+        if (!Object.keys(lines).length) { miss.push(`${x.insurer} (no add-on premium printed)`); continue; }
+        setIn(n, applyPricing(base, { portal_idv: pidv, calc_idv: (base.addon_pricing?.calc_idv ?? idv) ?? null, lines: { ...(base.addon_pricing?.lines ?? {}), ...lines } }));
+        filled.push(n);
+      }
+      setSkipped(miss);
+      if (filled.length) toast.success(`Filled ${filled.join(", ")} from ${r.file_name} — review, then Hold & Save each insurer`);
+      else toast.error("No insurer add-on premiums could be read from this quotation — enter the portal values manually");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   if (!cols.length) return null;
   return (
     <section className="mt-3 rounded-lg border border-[#BFDBFE] bg-[#F8FBFF] p-3" data-testid="calc-addon-pricing">
@@ -103,10 +135,14 @@ export function AddonPricingSection({ cols, inp, setIn, qOf, covers, idv, setIdv
         <span className="text-[13px] font-semibold text-[#0F2747]">Customer Requested IDV (₹)</span>
         <Input data-testid="addon-customer-idv" type="number" className="h-9 w-44 font-mono text-[14px] font-bold" value={idv ?? ""} onChange={(e) => setIdv(num(e.target.value))} />
         <Button data-testid="addon-recalc-all" onClick={recalcAll} className="h-9 gap-1.5 bg-[#1D4ED8] text-white transition-colors duration-150 hover:bg-[#1E40AF]"><CalcIcon className="size-4" />Recalculate All Premiums</Button>
+        <input ref={file} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" className="hidden" data-testid="addon-import-file" onChange={(e) => { const f = e.target.files?.[0]; if (f) imp.mutate(f); e.target.value = ""; }} />
+        <Button data-testid="addon-import-quote" variant="outline" className="h-9 gap-1.5 border-[#1D4ED8]/40 text-[#1D4ED8]" disabled={imp.isPending} onClick={() => file.current?.click()}>
+          <FileUp className="size-4" />{imp.isPending ? "Reading quotation…" : "Import insurer quote PDF"}</Button>
         <span className={cn("flex items-center gap-1.5 text-[11px]", stale ? "font-medium text-[#B45309]" : "text-[#64748B]")} data-testid="addon-idv-note">
           <Info className="size-3.5" />{stale ? "IDV changed — click Recalculate All Premiums to update % of IDV add-ons." : "Changing the IDV updates % of IDV add-ons on Recalculate; flat amounts stay unchanged."}
         </span>
       </div>
+      {skipped.length > 0 && <p className="mb-2 rounded-md border border-[#FCD34D] bg-[#FFFBEB] px-2 py-1 text-[11px] text-[#92400E]" data-testid="addon-import-skipped">Not filled from the quotation: {skipped.join(", ")} — not in the insurer list, restricted, or no add-on premium printed.</p>}
       <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         {cols.map((n) => <InsurerCard key={n} name={n} i={inp(n)} q={qOf(n)} covers={covers} matches={byIns?.[n] ?? []} matched={!!byIns} rtoBase={match.data?.rto_base?.[n] ?? null}
           setIn={(patch) => setIn(n, patch)} idv={idv} cond={cond} quoteId={quoteId} head={head(n)} />)}
@@ -134,14 +170,14 @@ function InsurerCard({ name, i, q, covers, matches, matched, rtoBase, setIn, idv
   const editLine = (cover: string, patch: Partial<AddonPriceLine>) => {
     const cur: AddonPriceLine = p.lines[cover] ?? { basis: "percent" };
     const next: AddonPriceLine = { ...cur, ...patch, source: "manual", memory_id: null, saved: false, saved_at: null, saved_by_name: null };
-    next.rate_percent = next.basis === "percent" && next.portal_premium && p.portal_idv ? Math.round((next.portal_premium / p.portal_idv) * 1e6) / 1e4 : null;
+    next.rate_percent = next.basis === "percent" && next.portal_premium && p.portal_idv ? Math.round((next.portal_premium / p.portal_idv) * 1e8) / 1e6 : null;
     const lines = { ...p.lines, [cover]: next };
     if (next.portal_premium == null && next.basis === "percent" && !patch.basis) delete lines[cover];
     update(lines);
   };
   const setPortalIdv = (val: number | null) => {
     const lines = Object.fromEntries(Object.entries(p.lines).map(([c, l]) => [c, l.source === "manual" && l.basis === "percent"
-      ? { ...l, saved: false, rate_percent: l.portal_premium && val ? Math.round((l.portal_premium / val) * 1e6) / 1e4 : null } : l]));
+      ? { ...l, saved: false, rate_percent: l.portal_premium && val ? Math.round((l.portal_premium / val) * 1e8) / 1e6 : null } : l]));
     update(lines, { portal_idv: val });
   };
   const valued = Object.entries(p.lines).filter(([, l]) => (l.basis === "flat" ? (l.portal_premium ?? 0) > 0 : (l.rate_percent ?? 0) > 0));

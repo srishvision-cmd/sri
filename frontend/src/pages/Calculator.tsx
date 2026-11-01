@@ -934,7 +934,8 @@ export default function Calculator() {
               </div>
               {hasOD && <AddonPricingSection cols={cols} inp={inp} setIn={setIn} qOf={qOf} covers={covers} idv={v.idv} setIdv={(x) => { setIdvManual(true); set("idv", x); }} quoteId={savedId}
                 cond={{ product_type: v.product_type, product_code: v.product_code ?? null, make: v.make ?? null, model: v.model ?? null, fuel: v.fuel ?? null, age_band: ageBand(v.manufacture_year, v.registration_date), zone: zoneShown === "—" ? null : zoneShown, rto_code: v.rto_code ?? null }}
-                head={(n) => <InsurerHead name={n} has={hasLogo(n)} />} />}
+                head={(n) => <InsurerHead name={n} has={hasLogo(n)} />}
+                addInsurer={(n) => { if (restrictedFor(n)) return null; const x = newInputs(n); setIns((p) => (p.some((i) => i.insurer === n) ? p : [...p, x])); return x; }} />}
             </div>
           )}
         </Card>

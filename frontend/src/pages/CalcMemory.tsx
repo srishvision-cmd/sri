@@ -11,6 +11,7 @@ import type { AddonBasis, AddonMemory, VehicleImportOut, VehicleMasterRow } from
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const NO_BASE = "No RTO Base";
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
 /** Admin: Insurer Quote Memory (saved add-on rates) and the vehicle price master. */
@@ -38,12 +39,14 @@ type Draft = { basis: AddonBasis; rate: string; flat: string; expires: string };
 function AddonTab() {
   const qc = useQueryClient();
   const [insurer, setInsurer] = useState("");
+  const [base, setBase] = useState("");
   const list = useQuery({ queryKey: ["addon-memory", "list"], queryFn: () => apiGet<AddonMemory[]>("/calculator/addon-memory") });
   const [edit, setEdit] = useState<string | null>(null);
   const [d, setD] = useState<Draft>({ basis: "percent", rate: "", flat: "", expires: "" });
   const rows = list.data ?? [];
   const insurers = useMemo(() => [...new Set(rows.map((r) => r.insurer))].sort(), [rows]);
-  const shown = insurer ? rows.filter((r) => r.insurer === insurer) : rows;
+  const bases = useMemo(() => [...new Set(rows.map((r) => r.rto_base ?? NO_BASE))].sort(), [rows]);
+  const shown = rows.filter((r) => (!insurer || r.insurer === insurer) && (!base || (r.rto_base ?? NO_BASE) === base));
   const groups = useMemo(() => [...new Set(shown.map((r) => r.insurer))].sort().map((n) => [n, shown.filter((r) => r.insurer === n)] as const), [shown]);
   const invalidate = () => qc.invalidateQueries({ queryKey: ["addon-memory"] });
   const save = useMutation({
@@ -63,6 +66,7 @@ function AddonTab() {
     <section className="card-soft p-4" data-testid="memory-addons">
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <SimpleSelect testId="memory-filter-insurer" className="h-9 w-64" value={insurer} onChange={setInsurer} allLabel="All insurers" placeholder="All insurers" options={insurers.map((n) => ({ value: n, label: n }))} />
+        <SimpleSelect testId="memory-filter-rto-base" className="h-9 w-52" value={base} onChange={setBase} allLabel="All RTO Bases" placeholder="All RTO Bases" options={bases.map((b) => ({ value: b, label: b }))} />
         <span className="text-[12px] text-[#64748B]" data-testid="memory-count">{shown.length} saved rate{shown.length === 1 ? "" : "s"}</span>
       </div>
       {list.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : !groups.length ? (

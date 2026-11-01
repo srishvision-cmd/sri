@@ -646,3 +646,9 @@ API: GET /api/calculator/addon-memory?insurer · PUT /{id} · DELETE /{id} (admi
 ## RTO Base in Insurer Quote Memory (rate_memory + addon_memory)
 lib/rto_base.py resolves an RTO code / reg no / RTO name → RTO Base from App Master only: Commission Grid → RTO groups (company_zones; same-insurer group first, then all-company), then Masters RTO_ZONES (Chennai RTOs / Coimbatore RTOs / ROTN). Names normalised ("Chennai RTOs" → "Chennai", "ROTN (Rest of Tamil Nadu)" → "ROTN").
 Saved on every memory record (`rto_base`, plus `rto_code`); matching compares RTO Base, not raw codes (TN09 record matches a TN01 quote). Older records without rto_base are resolved from their saved RTO / reg no at match time. All other conditions unchanged. Match responses return the compared rto_base; shown on add-on cards, Memory Manager and the Insurer Quote Memory list.
+- Quote Memory Manager → Add-on Rates: RTO Base filter (values from saved rows; "No RTO Base" for rows without one).
+
+## Insurer quotation PDF import (add-on cards)
+"Import insurer quote PDF" in the Add-on Pricing section → POST /api/calculator/addon-memory/extract (any user; Gemini via lib/ocr.extract_addon_quote; file deleted immediately, nothing saved).
+Returns per insurer: printed name, matched calculator insurer (same_family), IDV, covers with their own premium (PA / liability excluded), addon_total + bundled_covers when only a combined premium is printed.
+Frontend selects matched insurers (restricted ones skipped), fills Portal IDV and lines (% of IDV, rate = premium ÷ IDV, 6-decimal precision so the same IDV reproduces the exact amount); combined premiums become one "Bundle: …" line (never split). Lines are unsaved until that insurer's Hold & Save.

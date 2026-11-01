@@ -2366,3 +2366,20 @@ export interface VehicleImportOut {
   updated: number;
   skipped: string[];
 }
+
+export interface ExtractedCover {
+  name: string;
+  premium: number;
+}
+export interface ExtractedInsurer {
+  insurer: string;
+  matched_insurer: string | null;
+  idv: number | null;
+  covers: ExtractedCover[];
+  addon_total: number | null;
+  bundled_covers: string[];
+}
+export interface AddonExtractOut {
+  file_name: string;
+  insurers: ExtractedInsurer[];
+}

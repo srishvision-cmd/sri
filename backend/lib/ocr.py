@@ -181,3 +181,31 @@ async def extract_motor_doc(file_path: str, mime: str, session_id: str) -> dict:
         except (asyncio.TimeoutError, TimeoutError) as e:
             last = e
     raise RuntimeError(f"OCR timed out ({OCR_ATTEMPTS} attempts)") from last
+
+
+ADDON_QUOTE_PROMPT = """Read the attached motor insurance QUOTATION (it may compare several insurers side by side) and return ONLY JSON:
+{"insurers": [{"insurer": "<insurer name as printed>", "idv": <insurer IDV in rupees as a number or null>,
+  "covers": [{"name": "<add-on cover name as printed>", "premium": <premium in rupees as a number>}],
+  "addon_total": <total add-on premium printed for this insurer, number or null>,
+  "bundled_covers": ["<cover names that are only included in the total, without their own premium>"]}]}
+Rules: one entry per insurer column / page. Only list a cover under "covers" when THAT cover has its OWN premium printed.
+If the document shows only one combined add-on premium, leave "covers" empty, put the amount in "addon_total" and the included cover names in "bundled_covers".
+NOT add-ons (never list them): PA to owner / unnamed PA / paid driver cover, legal liability, TP / liability premium, OD premium, NCB, GST.
+Do not split, guess or compute amounts. Numbers without commas or currency symbols. Use null when not printed."""
+
+
+async def extract_addon_quote(file_path: str, mime: str, session_id: str) -> dict:
+    """Insurer quotation → per-insurer IDV + add-on premiums (same engine / retry pattern as the quote OCR)."""
+    def run() -> dict:
+        async def go() -> dict:
+            chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=session_id, system_message=QUOTE_SYSTEM).with_model(MODEL_PROVIDER, MODEL_NAME)
+            msg = UserMessage(text=ADDON_QUOTE_PROMPT, file_contents=[FileContentWithMimeType(mime_type=mime, file_path=file_path)])
+            return _parse_json(await asyncio.wait_for(chat.send_message(msg), timeout=QUOTE_TIMEOUT_S))
+        return asyncio.run(go())
+    last: Exception = RuntimeError("OCR failed")
+    for _ in range(OCR_ATTEMPTS):
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(run), timeout=QUOTE_TIMEOUT_S + 10)
+        except (asyncio.TimeoutError, TimeoutError) as e:
+            last = e
+    raise RuntimeError(f"OCR timed out ({OCR_ATTEMPTS} attempts)") from last

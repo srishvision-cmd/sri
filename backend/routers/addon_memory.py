@@ -3,14 +3,14 @@
 import uuid
 from typing import Dict, List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from typing import Optional
 
 from lib.auth import current_user, require_roles
 from lib.dates import today_iso
 from lib.db import db
 from lib.rto_base import rto_resolver
-from models.addon_memory import COND_KEYS, AddonHoldIn, AddonMemoryEdit, AddonMatchIn, AddonMatchLine, AddonMatchOut, AddonMemory
+from models.addon_memory import COND_KEYS, AddonExtractOut, AddonHoldIn, ExtractedCover, ExtractedInsurer, AddonMemoryEdit, AddonMatchIn, AddonMatchLine, AddonMatchOut, AddonMemory
 from models.common import now_utc
 from models.user import User
 
@@ -35,12 +35,12 @@ async def hold(body: AddonHoldIn, user: User = Depends(current_user)):
     for ln in body.lines:
         if ln.basis == "percent":
             if ln.rate_percent is not None:  # a held rate (e.g. confirmed from memory) is saved as it is
-                rate = round(ln.rate_percent, 4)
+                rate = round(ln.rate_percent, 6)
                 prem, idv = ln.portal_premium, None
             else:
                 if not body.portal_idv:
                     raise HTTPException(status_code=400, detail=f"{ln.cover}: enter the insurer portal IDV to hold a % of IDV rate")
-                rate, prem, idv = round(ln.portal_premium / body.portal_idv * 100, 4), ln.portal_premium, body.portal_idv
+                rate, prem, idv = round(ln.portal_premium / body.portal_idv * 100, 6), ln.portal_premium, body.portal_idv
             data = {"basis": "percent", "rate_percent": rate, "flat_amount": None, "portal_idv": idv, "portal_premium": prem}
         else:
             data = {"basis": "flat", "rate_percent": None, "flat_amount": round(ln.portal_premium, 2), "portal_idv": body.portal_idv, "portal_premium": ln.portal_premium}
@@ -114,3 +114,53 @@ async def delete_memory(id: str, user: User = Depends(admin)):
     if not r.matched_count:
         raise HTTPException(status_code=404, detail="Saved rate not found")
     return {"ok": True}
+
+
+MIME = {"application/pdf", "image/jpeg", "image/png", "image/webp"}
+
+
+def _num(x):
+    try:
+        v = float(str(x).replace(",", "").replace("₹", "").strip())
+        return v if v > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+@router.post("/extract", response_model=AddonExtractOut)
+async def extract(file: UploadFile = File(...), _: User = Depends(current_user)):
+    """Insurer quotation PDF → each insurer's portal IDV + add-on premiums for the pricing cards. Read only:
+    nothing is saved (Hold & Save does that) and the uploaded file is deleted straight away."""
+    import logging, os, tempfile
+    from lib.insurer_names import same_family
+    from lib.ocr import extract_addon_quote
+    if (file.content_type or "") not in MIME:
+        raise HTTPException(status_code=400, detail="Upload a PDF, JPG, PNG or WEBP insurer quotation")
+    data = await file.read()
+    if not data or len(data) > 15 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File is empty or larger than 15 MB")
+    fd, path = tempfile.mkstemp(suffix=os.path.splitext(file.filename or "")[1] or ".pdf")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        raw = await extract_addon_quote(path, file.content_type, f"addonq-{uuid.uuid4().hex[:8]}")
+    except Exception as e:
+        logging.getLogger(__name__).exception("Add-on quote OCR failed")
+        raise HTTPException(status_code=502, detail=f"Could not read the quotation — enter the portal values manually ({type(e).__name__})")
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    known = [d["name"] for d in await db.calc_insurers.find({"status": {"$ne": "inactive"}}, {"_id": 0, "name": 1}).to_list(500)]
+    out: List[ExtractedInsurer] = []
+    for it in (raw.get("insurers") or []) if isinstance(raw, dict) else []:
+        if not isinstance(it, dict) or not str(it.get("insurer") or "").strip():
+            continue
+        name = str(it["insurer"]).strip()
+        covers = [ExtractedCover(name=str(c["name"]).strip(), premium=_num(c.get("premium"))) for c in it.get("covers") or []
+                  if isinstance(c, dict) and str(c.get("name") or "").strip() and _num(c.get("premium"))]
+        out.append(ExtractedInsurer(insurer=name, matched_insurer=next((k for k in known if same_family(k, name)), None), idv=_num(it.get("idv")),
+                                    covers=covers, addon_total=_num(it.get("addon_total")),
+                                    bundled_covers=[str(b).strip() for b in it.get("bundled_covers") or [] if str(b).strip()]))
+    return AddonExtractOut(file_name=file.filename or "", insurers=out)
