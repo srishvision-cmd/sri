@@ -509,6 +509,8 @@ export default function Calculator() {
             <div data-testid="calc-kit-proof" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-[12px] text-[#991B1B]">
               <span className="font-bold">Kit proof check:</span>
               <span data-testid="calc-kit-proof-message">{kitProof}</span>
+              <Button type="button" size="sm" data-testid="calc-kit-proof-apply" className="ml-auto h-7 shrink-0 bg-[#DC2626] text-[11px] text-white transition-colors duration-150 hover:bg-[#B91C1C]"
+                onClick={() => setV((p) => ({ ...p, fuel: pf === "LPG" ? "LPG" : "CNG", electric: false, cng_kit: true }))}>Set Kit = Yes &amp; fuel {pf}</Button>
             </div>)}
           {hasOD && proof.data?.status === "not_found" && <p data-testid="calc-ncb-proof-none" className="mt-1 text-[11px] text-[#64748B]">NCB proof check: {proof.data.message}</p>}
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-end gap-x-3 gap-y-2.5 border-t border-[#F1F5F9] pt-2.5">
