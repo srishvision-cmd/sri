@@ -405,6 +405,7 @@ class VehicleDetails(BaseModel):
     kit_idv: Optional[float] = Field(default=None, ge=0)  # External kit only: separately declared kit IDV (added to the total IDV)
     # New Vehicle: RTO Code required (Reg. No. optional) · Registered Vehicle: Reg. No. or RTO Code. None = quotes saved before this field (unchecked)
     vehicle_status: Optional[Literal["New", "Registered"]] = None
+    ex_showroom: Optional[float] = Field(default=None, ge=0)  # ex-showroom price → IDV after IRDAI depreciation (IDV stays editable)
 
     @model_validator(mode="after")
     def _vehicle_id(self):

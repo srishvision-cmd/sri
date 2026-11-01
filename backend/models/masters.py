@@ -78,8 +78,8 @@ RTO_STATES: list[tuple[str, str, int]] = [
 FUEL_TYPES = ["Petrol", "Diesel", "CNG", "LPG", "Electric", "Hybrid"]
 NON_DIESEL = "Other than Diesel"  # commercial vehicles (e.g. PCV 3W auto) are graded Diesel vs the rest
 CNG_LPG = "CNG/LPG"  # matches a policy fuel of CNG or LPG
-CV_FUEL_TYPES = ["Diesel", NON_DIESEL, CNG_LPG, "Electric"]
-TW_FUEL_TYPES = ["Petrol", "Electric"]
+CV_FUEL_TYPES = ["Diesel", NON_DIESEL, CNG_LPG, "Electric", "Hybrid"]
+TW_FUEL_TYPES = ["Petrol", "Electric", "Hybrid"]
 TW_SEGMENTS = ["Motorcycle", "Scooter", "Moped", "Moped/Motorcycle"]  # Two Wheeler segment (rule condition + OCR)
 
 

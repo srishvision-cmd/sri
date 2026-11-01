@@ -36,6 +36,7 @@ from routers import rate_memory as rate_memory_router
 from routers import month_ext as month_ext_router
 from routers import dashboard as dashboard_router
 from routers import addon_memory as addon_memory_router
+from routers import vehicle_master as vehicle_master_router
 from routers import rule_tools as rule_tools_router
 from routers import payable_duplicates as payable_duplicates_router
 from routers import product_remap as product_remap_router
@@ -97,6 +98,7 @@ async def lifespan(app: FastAPI):
     app.state.warmup_task = asyncio.create_task(_warm_up())
     app.state.migrations_task = asyncio.create_task(run_migrations())
     app.state.dedup_task = asyncio.create_task(payable_dedup.setup())  # unique index + keys for payable rules
+    app.state.vehicle_seed_task = asyncio.create_task(vehicle_master_router.seed_if_empty())
     app.state.recover_task = asyncio.create_task(_recover())
     app.state.ocr_worker = asyncio.create_task(policies_router.ocr_worker())  # durable OCR queue (policy records)
     app.state.stall_watch = asyncio.create_task(stall_watch.run())  # logs event-loop lag, CPU throttling and memory
@@ -171,6 +173,7 @@ api_router.include_router(rate_memory_router.router)
 api_router.include_router(month_ext_router.router)
 api_router.include_router(dashboard_router.router)
 api_router.include_router(addon_memory_router.router)
+api_router.include_router(vehicle_master_router.router)
 
 # Include the router in the main app
 app.include_router(api_router)

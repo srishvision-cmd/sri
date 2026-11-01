@@ -105,7 +105,7 @@ function RuleTest({ rule, onClose }: { rule: MasterRow; onClose: () => void }) {
           {pt !== "GCV" && pt !== "Misc D" && <F label="CC"><Input data-testid="rule-test-cc" type="number" className="h-8" value={v.cc ?? ""} onChange={(e) => set("cc", n(e.target.value))} /></F>}
           {pt === "GCV" && <F label="GVW (kg)"><Input data-testid="rule-test-gvw" type="number" className="h-8" value={v.gvw ?? ""} onChange={(e) => set("gvw", n(e.target.value))} /></F>}
           {pt === "PCV" && <F label="Seating (RC)"><Input data-testid="rule-test-seating" type="number" className="h-8" value={v.seating ?? ""} onChange={(e) => set("seating", n(e.target.value))} /></F>}
-          <F label="Fuel"><SimpleSelect testId="rule-test-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => set("fuel", x || null)} allLabel="—" placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((x) => ({ value: x, label: x }))} /></F>
+          <F label="Fuel"><SimpleSelect testId="rule-test-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => set("fuel", x || null)} allLabel="—" placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric", "Hybrid"].map((x) => ({ value: x, label: x }))} /></F>
           <F label="Make"><Input data-testid="rule-test-make" className="h-8" value={v.make ?? ""} onChange={(e) => set("make", e.target.value || null)} /></F>
           <F label="Model"><Input data-testid="rule-test-model" className="h-8" value={v.model ?? ""} onChange={(e) => set("model", e.target.value || null)} /></F>
           <F label="Previous NCB %"><Input data-testid="rule-test-ncb" type="number" className="h-8" value={v.previous_ncb} onChange={(e) => set("previous_ncb", Number(e.target.value || 0))} /></F>

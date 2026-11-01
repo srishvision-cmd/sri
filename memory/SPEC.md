@@ -632,3 +632,13 @@ Section "Add-on Pricing — Multi-Insurer" under the add-on availability table (
 Per insurer card: Insurer Portal IDV; per cover (available covers + "Bundle: <name>" rows) basis % of IDV (rate = portal premium ÷ portal IDV × 100, held) or Flat Amount (no %, unchanged on IDV change).
 Estimates (IDV at last Recalculate × held rate) are written into InsurerInputs.addon_premiums → existing engine formulas compute totals. Card state persists in InsurerInputs.addon_pricing (never used in rating).
 Memory: collection `addon_memory`, key = insurer + cover + product_type, product_code, make, model, fuel, age_band, zone (normalised). POST /api/calculator/addon-memory/hold (one insurer, any logged-in user) · POST /api/calculator/addon-memory/match → "matched" only if every condition equal (auto-applied, badge "memory"), else closest same insurer+sub category row as "partial" with differing conditions + "Use" button. No documents stored.
+
+## Vehicle price master + IDV depreciation
+Collection `vehicle_master` (product_type, make, model, fuel, price_min/max = TN approx. ex-showroom range, manual_ex_showroom, source "TN master list" | "Manual entry", soft-delete `deleted`).
+Seeded once from backend/seed/vehicle_master_tn.xlsx on boot when empty (Passenger Cars → Private Car + PCV, Goods 4W → GCV, 3W Passenger → PCV / Goods → GCV / unspecified → both, 2W → Two Wheeler; fuels mapped to each product's list).
+API: GET /api/calculator/vehicle-master?product_type (all users) · POST /import (admin, .xlsx) · POST /remember (any user: manual make/model or changed price on Save Draft) · DELETE /{id} (admin, soft).
+Calculator: Make/Model dropdowns merge Calculator Masters make_models + vehicle master; picking a vehicle fills fuel + Ex-showroom (last manual price, else range low). IDV auto = ex-showroom × (1 − IRDAI depreciation: ≤6m 5%, ≤1y 15%, ≤2y 20%, ≤3y 30%, ≤4y 40%, ≤5y 50%; >5y 50% shown as a suggestion). Age from registration date, else mfg year (1 July), to policy start (blank = today); New Vehicle = 5%. A typed IDV is never replaced ("use ₹X" link to revert). Hybrid fuel added to calculator, rule tester, PCV/GCV/2W fuel lists.
+
+## Quote Memory Manager (admin, /calculator/memory)
+Tabs: Add-on Rates (by insurer: edit basis / rate / flat / expiry, soft delete; expired or deleted rates are not matched) and Vehicle Price Master (search, import price list, remove).
+API: GET /api/calculator/addon-memory?insurer · PUT /{id} · DELETE /{id} (admin).

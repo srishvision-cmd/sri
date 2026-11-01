@@ -13,9 +13,10 @@ import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
-import type { GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
+import type { VehicleMasterRow, GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
 import { AddonPricingSection, ageBand } from "@/components/AddonPricing";
+import { depreciationFor, idvFrom, vehicleAgeMonths } from "@/lib/depreciation";
 
 const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
@@ -116,10 +117,12 @@ export default function Calculator() {
   const editId = params.get("id");
   const meta = useQuery({ queryKey: ["calc-meta"], queryFn: () => apiGet<CalcMeta>("/calculator/meta"), staleTime: 0, refetchOnMount: "always" });
   const makes = useQuery({ queryKey: ["calc-master", "make_models"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/make_models") });
+  const [idvManual, setIdvManual] = useState(!!editId);  // a typed IDV is never replaced by the ex-showroom calculation
   const bundles = useQuery({ queryKey: ["calc-master", "addon_bundles"], queryFn: () => apiGet<MasterRow[]>("/calculator/masters/addon_bundles") });
   const agents = useAgentOptions(me.role !== "agent");
   const existing = useQuery({ queryKey: ["calc-quote", editId], queryFn: () => apiGet<Quotation>(`/calculator/quotes/${editId}`), enabled: !!editId });
   const [v, setV] = useState<VehicleDetails>(blankQuote);
+  const vm = useQuery({ queryKey: ["vehicle-master", v.product_type], queryFn: () => apiGet<VehicleMasterRow[]>(`/calculator/vehicle-master?product_type=${encodeURIComponent(v.product_type)}`) });
   const [ins, setIns] = useState<InsurerInputs[]>([]);
   const [agentId, setAgentId] = useState("");
   const [pdfPick, setPdfPick] = useState<string[]>([]);
@@ -139,6 +142,11 @@ export default function Calculator() {
 
   const set = <K extends keyof VehicleDetails>(k: K, val: VehicleDetails[K]) => setV((p) => ({ ...p, [k]: val }));
   const idErr = vehicleIdError(v);
+  const dep = depreciationFor(vehicleAgeMonths(v.vehicle_status === "New", v.registration_date, v.manufacture_year, v.policy_start));
+  const autoIdv = v.ex_showroom && dep ? idvFrom(v.ex_showroom, dep.pct) : null;
+  useEffect(() => {
+    if (autoIdv != null && !idvManual && v.policy_type !== "SATP") setV((p) => (p.idv === autoIdv ? p : { ...p, idv: autoIdv }));
+  }, [autoIdv, idvManual, v.policy_type]);
   // Product change = clean quotation: only customer / registration / NCB history carries over; vehicle, sub category,
   // cover and every insurer's portal values, add-ons, bundles and PA/LL choices are reset (selected insurers stay ticked).
   const switchProduct = (pt: VehicleDetails["product_type"]) => {
@@ -193,13 +201,23 @@ export default function Calculator() {
   const selectAll = (on: boolean) => setIns(on ? [...ins, ...selectable.filter((n) => !cols.includes(n)).map(newInputs)] : []);
 
   const modelRows = (makes.data ?? []).filter((r) => r.active && r.data.product_type === v.product_type);
-  const makeList = [...new Set(modelRows.map((r) => String(r.data.make)))];
+  const vmRows = vm.data ?? [];
+  const makeList = [...new Set([...modelRows.map((r) => String(r.data.make)), ...vmRows.map((r) => r.make)])].sort((a, b) => a.localeCompare(b));
+  const vmModels = vmRows.filter((r) => r.make === v.make);
+  const vmPicked = vmModels.find((r) => r.model === v.model && (r.fuel ?? null) === (v.fuel ?? null)) ?? vmModels.find((r) => r.model === v.model);
   const modelList = modelRows.filter((r) => r.data.make === v.make);
   // "Other / Not Listed" → manual entry; a value not in the master (old quote, future OCR suggestion) opens the manual box for review
   const [otherMake, setOtherMake] = useState(false);
   const [otherModel, setOtherModel] = useState(false);
   const makeOther = otherMake || (!!v.make && !makeList.includes(v.make));
-  const modelOther = makeOther || otherModel || (!!v.model && !modelList.some((m) => m.data.model === v.model));
+  const modelOther = makeOther || otherModel || (!!v.model && !modelList.some((m) => m.data.model === v.model) && !vmPicked);
+  const vmPrice = (r: VehicleMasterRow) => r.manual_ex_showroom ?? r.price_min;
+  const pickVm = (id: string) => {
+    const r = vmRows.find((x) => x.id === id);
+    if (!r) return;
+    setIdvManual(false);
+    setV((p) => ({ ...p, model: r.model, fuel: r.fuel ?? p.fuel, electric: r.fuel === "Electric" ? true : r.fuel ? false : p.electric, ex_showroom: vmPrice(r) ?? p.ex_showroom ?? null }));
+  };
   const pickModel = (model: string) => {
     const r = modelList.find((x) => x.data.model === model);
     setV((p) => ({ ...p, model, ...(r ? { variant: (r.data.variant as string) ?? p.variant, cc: (r.data.cc as number) ?? p.cc, fuel: (r.data.fuel as string) ?? p.fuel,
@@ -207,9 +225,17 @@ export default function Calculator() {
       ...(p.product_type === "GCV" && r.data.gvw != null ? { gvw: Number(r.data.gvw), gvw_actual: p.gvw_actual ?? Number(r.data.gvw) } : {}) } : {}) }));  // GVW from Make & Model → GVW band auto-selected
   };
 
+  /** Manual Make / Model or a changed ex-showroom price is kept in the vehicle master memory for the next quote. */
+  const rememberVehicle = () => {
+    if (!v.make?.trim() || !v.model?.trim()) return;
+    if (vmPicked && (v.ex_showroom ?? null) === (vmPrice(vmPicked) ?? null)) return;
+    if (!vmPicked && modelList.some((m) => m.data.model === v.model) && !v.ex_showroom) return;
+    apiPost<VehicleMasterRow>("/calculator/vehicle-master/remember", { product_type: v.product_type, make: v.make.trim(), model: v.model.trim(), fuel: v.fuel ?? null, ex_showroom: v.ex_showroom ?? null })
+      .then(() => qc.invalidateQueries({ queryKey: ["vehicle-master"] })).catch(() => undefined);
+  };
   const save = useMutation({
     mutationFn: () => (savedId ? apiPut<Quotation>(`/calculator/quotes/${savedId}`, body) : apiPost<Quotation>("/calculator/quotes", body)),
-    onSuccess: (q) => { setSavedId(q.id); setAgentId(q.agent_id ?? ""); qc.invalidateQueries({ queryKey: ["calc-quotes"] }); qc.invalidateQueries({ queryKey: ["calc-analysis"] }); qc.setQueryData(["calc-quote", q.id], q); toast.success(`${q.number} saved · revision ${q.revision}`); },
+    onSuccess: (q) => { setSavedId(q.id); setAgentId(q.agent_id ?? ""); qc.invalidateQueries({ queryKey: ["calc-quotes"] }); qc.invalidateQueries({ queryKey: ["calc-analysis"] }); qc.setQueryData(["calc-quote", q.id], q); rememberVehicle(); toast.success(`${q.number} saved · revision ${q.revision}`); },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const doSave = () => {
@@ -516,7 +542,7 @@ export default function Calculator() {
             {v.product_type === "Misc D" && <Field label="Vehicle Classification" req err={miss.misc}><SimpleSelect testId="calc-misc-class" className="w-full" value={v.misc_class ?? ""} onChange={(x) => set("misc_class", (x || null) as VehicleDetails["misc_class"])} placeholder="Tractor / Other"
               options={[{ value: "Tractor", label: "Tractor" }, { value: "Other Than Tractor", label: "Other Than Tractor" }]} /></Field>}
             <Field label="Fuel"><SimpleSelect testId="calc-fuel" className="w-full" value={v.fuel ?? ""} onChange={(x) => setV((p) => ({ ...p, fuel: x, electric: x === "Electric", cc: p.electric === (x === "Electric") ? p.cc : null,
-              ...(x === "CNG" || x === "LPG" || (kitExt && x !== "Electric") ? {} : { cng_kit: false, kit_type: null, kit_idv: null }) }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric"].map((f) => ({ value: f, label: f }))} /></Field>
+              ...(x === "CNG" || x === "LPG" || (kitExt && x !== "Electric") ? {} : { cng_kit: false, kit_type: null, kit_idv: null }) }))} placeholder="Fuel" options={["Petrol", "Diesel", "CNG", "LPG", "Electric", "Hybrid"].map((f) => ({ value: f, label: f }))} /></Field>
             {is3w && <Field label="Vehicle Type"><Input data-testid="calc-3w-class" readOnly className="h-9 bg-[#F1F5F9]" value={v.electric ? "Electric / E-Rickshaw" : "Non-Electric"} title="From the fuel: Electric = E-Rickshaw tariff" /></Field>}
             {(is3w || kitExt) && !v.electric && <Field label="CNG/LPG Kit"><YesNo testId="calc-cng-kit" value={!!v.cng_kit} onChange={(x) => setV((p) => ({ ...p, cng_kit: x, kit_type: x ? p.kit_type ?? null : null, kit_idv: x ? p.kit_idv ?? null : null }))} /></Field>}
             {(is3w || kitExt) && !v.electric && v.cng_kit && <Field label="Kit Type" req err={!v.kit_type}><SimpleSelect testId="calc-kit-type" className="w-full" value={v.kit_type ?? ""} onChange={(x) => setV((p) => ({ ...p, kit_type: (x || null) as VehicleDetails["kit_type"], kit_idv: x === "External" ? p.kit_idv ?? null : null }))} placeholder="Internal / External"
@@ -533,12 +559,16 @@ export default function Calculator() {
               {makeOther && <Input data-testid="calc-make-input" className="mt-1 h-8" placeholder="Type the make" value={v.make ?? ""} onChange={(e) => set("make", e.target.value || null)} />}
             </Field>
             <Field label="Model" req err={chk && !(v.model ?? "").trim()}>
-              <SimpleSelect testId="calc-model" searchable className="w-full" value={modelOther ? OTHER : v.model ?? ""} placeholder={v.make || makeOther ? "Search model" : "Select the make first"}
-                onChange={(x) => { setOtherModel(x === OTHER); if (x === OTHER) set("model", null); else pickModel(x); }}
-                options={[...(makeOther ? [] : modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) }))), { value: OTHER, label: "Other / Not Listed" }]} />
+              <SimpleSelect testId="calc-model" searchable className="w-full" value={modelOther ? OTHER : vmPicked && !modelList.some((m) => m.data.model === v.model) ? `vm:${vmPicked.id}` : v.model ?? ""} placeholder={v.make || makeOther ? "Search model" : "Select the make first"}
+                onChange={(x) => { setOtherModel(x === OTHER); if (x === OTHER) set("model", null); else if (x.startsWith("vm:")) pickVm(x.slice(3)); else pickModel(x); }}
+                options={[...(makeOther ? [] : [...modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) })),
+                  ...vmModels.filter((r) => !modelList.some((m) => m.data.model === r.model)).map((r) => ({ value: `vm:${r.id}`, label: `${r.model}${r.fuel ? ` · ${r.fuel}` : ""}` }))]), { value: OTHER, label: "Other / Not Listed" }]} />
               {modelOther && <Input data-testid="calc-model-input" className="mt-1 h-8" placeholder="Type the model" value={v.model ?? ""} onChange={(e) => set("model", e.target.value || null)} />}
             </Field>
-            {hasOD && <Field label="IDV (₹)" req err={miss.idv}><Input data-testid="calc-idv" type="number" className="h-9 border-[#93C5FD] bg-[#EFF6FF] font-mono text-[15px] font-bold text-[#1D4ED8]" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>}
+            {hasOD && <Field label="Ex-showroom Price (₹)"><Input data-testid="calc-ex-showroom" type="number" min={0} className="h-9" value={v.ex_showroom ?? ""} onChange={(e) => { setIdvManual(false); set("ex_showroom", num(e.target.value)); }} />
+              <span data-testid="calc-ex-showroom-range" className="block text-[10px] text-[#64748B]">{vmPicked?.price_min ? `TN approx. ₹${inr(vmPicked.price_min)} – ₹${inr(vmPicked.price_max)}${vmPicked.manual_ex_showroom ? ` · last used ₹${inr(vmPicked.manual_ex_showroom)}` : ""}` : vmPicked?.manual_ex_showroom ? `Last used ₹${inr(vmPicked.manual_ex_showroom)}` : "\u00a0"}</span></Field>}
+            {hasOD && <Field label="IDV (₹)" req err={miss.idv}><Input data-testid="calc-idv" type="number" className="h-9 border-[#93C5FD] bg-[#EFF6FF] font-mono text-[15px] font-bold text-[#1D4ED8]" value={v.idv ?? ""} onChange={(e) => { setIdvManual(true); set("idv", num(e.target.value)); }} />
+              {dep && v.ex_showroom ? <span data-testid="calc-idv-auto" className="block text-[10px] text-[#64748B]">{idvManual ? <>Typed IDV · <button type="button" className="font-semibold text-[#1D4ED8] underline" data-testid="calc-idv-reset" onClick={() => { setIdvManual(false); set("idv", idvFrom(v.ex_showroom!, dep.pct)); }}>use ₹{inr(idvFrom(v.ex_showroom, dep.pct))}</button></> : <>Ex-showroom − {dep.pct}% ({dep.label}){dep.beyond5 ? " — edit if agreed" : ""}</>}</span> : null}</Field>}
             {hasOD && <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" className="w-full" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>}
             {hasOD && <Field label="Claim in Previous Year"><YesNo testId="calc-claim" value={v.claim_last_year} onChange={(x) => set("claim_last_year", x)} /></Field>}
             {hasOD && <Field label="Previous Policy Expiry"><Input data-testid="calc-prev-expiry" type="date" className="h-9" value={v.previous_policy_expiry ?? ""} onChange={(e) => set("previous_policy_expiry", e.target.value || null)} /></Field>}
@@ -902,7 +932,7 @@ export default function Calculator() {
                 </table>
                 <p className="mt-1.5 flex justify-center gap-6 text-[11px] text-[#334155]"><span className="flex items-center gap-1"><Mark a="available" testId="calc-legend-yes" /> Available (Yes)</span><span className="flex items-center gap-1"><Mark a="not_available" testId="calc-legend-no" /> Not Available (No)</span><span className="flex items-center gap-1"><Mark a="unknown" testId="calc-legend-unknown" /> Unknown / Unverified</span></p>
               </div>
-              {hasOD && <AddonPricingSection cols={cols} inp={inp} setIn={setIn} qOf={qOf} covers={covers} idv={v.idv} setIdv={(x) => set("idv", x)} quoteId={savedId}
+              {hasOD && <AddonPricingSection cols={cols} inp={inp} setIn={setIn} qOf={qOf} covers={covers} idv={v.idv} setIdv={(x) => { setIdvManual(true); set("idv", x); }} quoteId={savedId}
                 cond={{ product_type: v.product_type, product_code: v.product_code ?? null, make: v.make ?? null, model: v.model ?? null, fuel: v.fuel ?? null, age_band: ageBand(v.manufacture_year, v.registration_date), zone: zoneShown === "—" ? null : zoneShown }}
                 head={(n) => <InsurerHead name={n} has={hasLogo(n)} />} />}
             </div>

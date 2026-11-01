@@ -1855,6 +1855,7 @@ export interface BulkRateResult {
 export interface VehicleDetails {
   product_type: CalcProduct;
   vehicle_status?: "New" | "Registered" | null; // New: RTO Code required · Registered: Reg. No. or RTO Code
+  ex_showroom?: number | null;
   product_code?: string | null;
   policy_type: CalcPolicyType;
   customer_type: "Individual" | "Corporate";
@@ -1946,6 +1947,7 @@ export interface AddonMemory extends AddonCond {
   source: string;
   saved_by_name: string;
   saved_at: string;
+  expires_on?: string | null;
 }
 export interface AddonMatchLine {
   cover: string;
@@ -2338,3 +2340,23 @@ export interface GcvRuleInfo { status: "matched" | "ambiguous" | "none" | "need_
 export interface GcvRuleFlag { type: "overlap" | "gap"; insurer: string; rule_ids: string[]; message: string }
 export interface GcvRuleImportRow { row: number; data: Record<string, unknown> | null; error: string | null }
 export interface GcvRuleImportOut { rows: GcvRuleImportRow[]; inserted: number; flags: GcvRuleFlag[] }
+
+export interface VehicleMasterRow {
+  id: string;
+  product_type: string;
+  make: string;
+  model: string;
+  fuel: string | null;
+  price_min: number | null;
+  price_max: number | null;
+  manual_ex_showroom: number | null;
+  era: string | null;
+  source: string;
+  updated_by_name: string | null;
+  updated_at: string | null;
+}
+export interface VehicleImportOut {
+  added: number;
+  updated: number;
+  skipped: string[];
+}

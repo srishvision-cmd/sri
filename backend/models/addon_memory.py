@@ -53,6 +53,15 @@ class AddonMemory(BaseModel):
     source: str
     saved_by_name: str
     saved_at: UtcDatetime
+    expires_on: Optional[str] = None  # YYYY-MM-DD — not applied after this date
+
+
+class AddonMemoryEdit(BaseModel):
+    """Admin edit in the Memory Manager (conditions stay — they are the key)."""
+    basis: AddonBasis
+    rate_percent: Optional[float] = Field(default=None, gt=0)
+    flat_amount: Optional[float] = Field(default=None, gt=0)
+    expires_on: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
 
 class AddonMatchIn(BaseModel):
