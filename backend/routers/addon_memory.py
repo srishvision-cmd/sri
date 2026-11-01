@@ -1,0 +1,69 @@
+"""Insurer Quote Memory for add-on pricing: confirmed % of IDV rates / flat amounts per insurer + cover (or exact bundle)
++ vehicle conditions. Rate data and source details only — no uploaded document is stored. Each insurer has its own rows."""
+import uuid
+from typing import Dict, List
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from lib.auth import current_user
+from lib.db import db
+from models.addon_memory import COND_KEYS, AddonHoldIn, AddonMatchIn, AddonMatchLine, AddonMatchOut, AddonMemory
+from models.common import now_utc
+from models.user import User
+
+router = APIRouter(prefix="/calculator/addon-memory", tags=["addon-memory"])
+LABEL = {"product_type": "Product", "product_code": "Sub category", "make": "Make", "model": "Model", "fuel": "Fuel", "age_band": "Vehicle age", "zone": "Zone"}
+
+
+def _n(s) -> str:
+    return " ".join(str(s or "").lower().split())
+
+
+def _key(insurer: str, cover: str, cond: dict) -> dict:
+    return {"insurer_n": _n(insurer), "cover_n": _n(cover), **{f"{k}_n": _n(cond.get(k)) for k in COND_KEYS}}
+
+
+@router.post("/hold", response_model=List[AddonMemory])
+async def hold(body: AddonHoldIn, user: User = Depends(current_user)):
+    """Hold & Save for ONE insurer: upserts only that insurer's lines (same insurer + cover + conditions) — never another insurer's."""
+    cond = body.cond.model_dump()
+    out: List[AddonMemory] = []
+    for ln in body.lines:
+        if ln.basis == "percent":
+            if ln.rate_percent is not None:  # a held rate (e.g. confirmed from memory) is saved as it is
+                rate = round(ln.rate_percent, 4)
+                prem, idv = ln.portal_premium, None
+            else:
+                if not body.portal_idv:
+                    raise HTTPException(status_code=400, detail=f"{ln.cover}: enter the insurer portal IDV to hold a % of IDV rate")
+                rate, prem, idv = round(ln.portal_premium / body.portal_idv * 100, 4), ln.portal_premium, body.portal_idv
+            data = {"basis": "percent", "rate_percent": rate, "flat_amount": None, "portal_idv": idv, "portal_premium": prem}
+        else:
+            data = {"basis": "flat", "rate_percent": None, "flat_amount": round(ln.portal_premium, 2), "portal_idv": body.portal_idv, "portal_premium": ln.portal_premium}
+        key = _key(body.insurer, ln.cover, cond)
+        doc = {**key, "insurer": body.insurer.strip(), "cover": ln.cover.strip(), **cond, **data,
+               "source": f"Quotation {body.quote_id}" if body.quote_id else "Calculator entry", "saved_by": user.id, "saved_by_name": user.full_name, "saved_at": now_utc()}
+        prev = await db.addon_memory.find_one(key, {"_id": 0, "id": 1})
+        doc["id"] = prev["id"] if prev else str(uuid.uuid4())
+        await db.addon_memory.update_one(key, {"$set": doc}, upsert=True)
+        out.append(AddonMemory(**doc))
+    return out
+
+
+@router.post("/match", response_model=AddonMatchOut)
+async def match(body: AddonMatchIn, _: User = Depends(current_user)):
+    """Per insurer + cover: 'matched' only when EVERY condition is equal; otherwise the closest row for the same insurer,
+    product and sub category is offered as 'partial' (for confirmation, never auto-applied)."""
+    cond = body.cond.model_dump()
+    want = {k: _n(cond.get(k)) for k in COND_KEYS}
+    res: Dict[str, List[AddonMatchLine]] = {}
+    for ins in body.insurers:
+        rows = await db.addon_memory.find({"insurer_n": _n(ins), "product_type_n": want["product_type"], "product_code_n": want["product_code"]}, {"_id": 0}).sort("saved_at", -1).to_list(2000)
+        best: Dict[str, tuple] = {}
+        for r in rows:
+            diff = [k for k in COND_KEYS if r.get(f"{k}_n", "") != want[k]]
+            if r["cover"] not in best or len(diff) < len(best[r["cover"]][1]):
+                best[r["cover"]] = (r, diff)
+        res[ins] = [AddonMatchLine(cover=c, status="partial" if diff else "matched", memory=AddonMemory(**r),
+                                   differs=[f"{LABEL[k]} (saved: {r.get(k) or '—'})" for k in diff]) for c, (r, diff) in best.items()]
+    return AddonMatchOut(by_insurer=res)

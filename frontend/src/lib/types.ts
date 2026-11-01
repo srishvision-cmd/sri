@@ -1896,8 +1896,70 @@ export interface VehicleDetails {
   kit_type?: "Internal" | "External" | null;
   kit_idv?: number | null;
 }
+export type AddonBasis = "percent" | "flat";
+export interface AddonPriceLine {
+  basis: AddonBasis;
+  portal_premium?: number | null;
+  rate_percent?: number | null;
+  source?: "manual" | "memory";
+  memory_id?: string | null;
+  saved_at?: string | null;
+  saved_by_name?: string | null;
+  saved?: boolean;
+}
+export interface AddonPricing {
+  portal_idv?: number | null;
+  calc_idv?: number | null;
+  lines: Record<string, AddonPriceLine>;
+}
+export interface AddonCond {
+  product_type: string;
+  product_code?: string | null;
+  make?: string | null;
+  model?: string | null;
+  fuel?: string | null;
+  age_band?: string | null;
+  zone?: string | null;
+}
+export interface AddonHoldLine {
+  cover: string;
+  basis: AddonBasis;
+  portal_premium: number;
+  rate_percent?: number | null;
+}
+export interface AddonHoldIn {
+  insurer: string;
+  cond: AddonCond;
+  portal_idv?: number | null;
+  lines: AddonHoldLine[];
+  quote_id?: string | null;
+}
+export interface AddonMemory extends AddonCond {
+  id: string;
+  insurer: string;
+  cover: string;
+  basis: AddonBasis;
+  rate_percent: number | null;
+  flat_amount: number | null;
+  portal_idv: number | null;
+  portal_premium: number;
+  source: string;
+  saved_by_name: string;
+  saved_at: string;
+}
+export interface AddonMatchLine {
+  cover: string;
+  status: "matched" | "partial";
+  memory: AddonMemory;
+  differs: string[];
+}
+export interface AddonMatchOut {
+  by_insurer: Record<string, AddonMatchLine[]>;
+}
+
 export interface InsurerInputs {
   insurer: string;
+  addon_pricing?: AddonPricing | null;
   od_discount_percent?: number | null;
   basic_od_override?: number | null;
   portal_final_premium?: number | null;

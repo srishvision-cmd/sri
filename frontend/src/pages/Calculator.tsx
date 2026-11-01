@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
 import type { GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
+import { AddonPricingSection, ageBand } from "@/components/AddonPricing";
 
 const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
@@ -37,6 +38,7 @@ const vehicleIdError = (v: VehicleDetails): string | null => {
 const newInputs = (insurer: string): InsurerInputs => ({ insurer, addon_premiums: {}, addon_availability: {}, selected_addons: [], pa_owner: false, pa_owner_si: 1500000, unnamed_pa: false,
   unnamed_pa_si: 100000, tppd_restricted: false, ll_paid_driver: true, imt23: false, ll_employees: 0, override_decline: false });
 const STATUS_LABEL: Record<string, string> = { declined: "DECLINED", restricted: "RESTRICTED", ineligible: "NOT ELIGIBLE", incomplete: "INCOMPLETE" };
+const OTHER = "__other__";
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const num = (s: string) => (s === "" ? null : Number(String(s).replace(/,/g, "")));
 const inr = (n: number | null | undefined) => (n == null ? "—" : Math.round(n).toLocaleString("en-IN"));
@@ -160,7 +162,7 @@ export default function Calculator() {
   const preview = useQuery({
     queryKey: ["calc-preview", JSON.stringify(debounced)],
     queryFn: () => apiPost<PreviewOut>("/calculator/preview", debounced),
-    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2 && !vehicleIdError(debounced.vehicle),
+    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2 && !vehicleIdError(debounced.vehicle) && !!debounced.vehicle.make?.trim() && !!debounced.vehicle.model?.trim(),
     placeholderData: (p, pq) => {
       const pv = pq ? (JSON.parse(String(pq.queryKey[1])) as QuoteIn).vehicle : null;
       return pv && pv.product_type === debounced.vehicle.product_type && pv.product_code === debounced.vehicle.product_code ? p : undefined;
@@ -193,6 +195,11 @@ export default function Calculator() {
   const modelRows = (makes.data ?? []).filter((r) => r.active && r.data.product_type === v.product_type);
   const makeList = [...new Set(modelRows.map((r) => String(r.data.make)))];
   const modelList = modelRows.filter((r) => r.data.make === v.make);
+  // "Other / Not Listed" → manual entry; a value not in the master (old quote, future OCR suggestion) opens the manual box for review
+  const [otherMake, setOtherMake] = useState(false);
+  const [otherModel, setOtherModel] = useState(false);
+  const makeOther = otherMake || (!!v.make && !makeList.includes(v.make));
+  const modelOther = makeOther || otherModel || (!!v.model && !modelList.some((m) => m.data.model === v.model));
   const pickModel = (model: string) => {
     const r = modelList.find((x) => x.data.model === model);
     setV((p) => ({ ...p, model, ...(r ? { variant: (r.data.variant as string) ?? p.variant, cc: (r.data.cc as number) ?? p.cc, fuel: (r.data.fuel as string) ?? p.fuel,
@@ -212,6 +219,10 @@ export default function Calculator() {
     }
     if (idErr) {
       toast.error(idErr);
+      return;
+    }
+    if (!v.make?.trim() || !v.model?.trim()) {
+      toast.error("Select the Make and Model (or Other / Not Listed and type them)");
       return;
     }
     if (me.role !== "agent" && !agentId) {
@@ -457,10 +468,6 @@ export default function Calculator() {
                   ))}
                 </div>
               </Field>
-              <div className="mt-1.5 flex gap-1.5 rounded-md bg-[#EFF6FF] px-2 py-1.5 text-[11px] leading-snug text-[#1E40AF]" data-testid="calc-vehicle-type-note"><Info className="mt-px size-3.5 shrink-0" />
-                <div><p className={cn(v.vehicle_status === "New" && "font-semibold")}>New Vehicle: RTO Code is required. Registration No. is optional.</p>
-                  <p className={cn("mt-0.5", v.vehicle_status === "Registered" && "font-semibold")}>Registered Vehicle: Either Registration No. or RTO Code is required.</p></div>
-              </div>
             </div>
           </div>
           <div className="mt-3 grid items-start gap-x-4 gap-y-2 md:grid-cols-2" data-testid="calc-id-row">
@@ -471,7 +478,6 @@ export default function Calculator() {
                 {v.rto_code && <span data-testid="calc-rto-auto" title={`RTO ${v.rto_code}${v.rto_location ? ` · ${v.rto_location}` : ""} · Zone ${zoneShown}`} className="flex items-center border-l bg-[#EFF6FF] px-2 text-xs font-semibold text-[#1D4ED8]">{v.rto_code} · {zoneShown}</span>}
               </div>
               </Field>
-              <span className="mt-1 block text-[11px] text-[#64748B]" data-testid="calc-reg-hint">{v.vehicle_status === "New" ? "Optional for new vehicles." : "Registration No. or RTO Code is required."}</span>
             </div>
             <div className="min-w-0">
               <Field label="RTO Code / Zone" req={v.vehicle_status === "New" || !(v.reg_no ?? "").trim()} err={chk && !!idErr}>
@@ -485,8 +491,7 @@ export default function Calculator() {
                 ) : <Input data-testid="calc-rto-readonly" readOnly className="h-9 bg-[#F1F5F9]" value={v.rto_code ? `${v.rto_code} · Zone ${zoneShown}` : "From registration no."} />}
               </Field>
               <span data-testid="calc-rto-location" className="mt-1 block truncate text-[11px] text-[#64748B]">{v.rto_code ? v.rto_location ?? "Location not in RTO master" : (v.reg_no ?? "").length > 3 && !v.rto_code ? "Enter the full registration no. to detect the RTO" : "\u00a0"}</span>
-              {chk && idErr ? <p className="mt-0.5 text-[11px] font-medium text-[#DC2626]" data-testid="calc-vehicle-id-error">{idErr}</p>
-                : <span className="mt-0.5 block text-[11px] text-[#64748B]">Required for new vehicles. For registered vehicles, provide either Registration No. or RTO Code.</span>}
+              {chk && idErr && <p className="mt-0.5 text-[11px] font-medium text-[#DC2626]" data-testid="calc-vehicle-id-error">{idErr}</p>}
             </div>
           </div>
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-start gap-x-3 gap-y-2.5">
@@ -521,10 +526,18 @@ export default function Calculator() {
             {(is3w || kitExt) && kitMismatch && <p data-testid="calc-kit-warning" className="col-span-full rounded-md border border-[#F59E0B] bg-[#FFFBEB] px-3 py-1.5 text-[11px] text-[#92400E]">{kitMismatch}</p>}
             <Field label="Policy Type" req>{coverFixed ? <Input data-testid="calc-policy-type-fixed" className="h-9 bg-[#F1F5F9]" readOnly value={{ Package: "Package (OD + TP)", SAOD: "Standalone OD", SATP: "Liability only (SATP)" }[v.policy_type]} title="Set by the Product Sub Category" /> : <SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
               options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} />}</Field>
-            <Field label="Make">{makeList.length ? <SimpleSelect testId="calc-make" searchable className="w-full" value={v.make ?? ""} onChange={(x) => setV((p) => ({ ...p, make: x || null, model: null }))} allLabel="—" placeholder="Search make" options={makeList.map((m) => ({ value: m, label: m }))} />
-              : <Input data-testid="calc-make-input" className="h-9" value={v.make ?? ""} onChange={(e) => set("make", e.target.value)} />}</Field>
-            <Field label="Model">{modelList.length ? <SimpleSelect testId="calc-model" searchable className="w-full" value={v.model ?? ""} onChange={pickModel} allLabel="—" placeholder="Search model" options={modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) }))} />
-              : <Input data-testid="calc-model-input" className="h-9" value={v.model ?? ""} onChange={(e) => set("model", e.target.value)} />}</Field>
+            <Field label="Make" req err={chk && !(v.make ?? "").trim()}>
+              <SimpleSelect testId="calc-make" searchable className="w-full" value={makeOther ? OTHER : v.make ?? ""} placeholder="Search make"
+                onChange={(x) => { setOtherMake(x === OTHER); setOtherModel(x === OTHER); setV((p) => ({ ...p, make: x && x !== OTHER ? x : null, model: null })); }}
+                options={[...makeList.map((m) => ({ value: m, label: m })), { value: OTHER, label: "Other / Not Listed" }]} />
+              {makeOther && <Input data-testid="calc-make-input" className="mt-1 h-8" placeholder="Type the make" value={v.make ?? ""} onChange={(e) => set("make", e.target.value || null)} />}
+            </Field>
+            <Field label="Model" req err={chk && !(v.model ?? "").trim()}>
+              <SimpleSelect testId="calc-model" searchable className="w-full" value={modelOther ? OTHER : v.model ?? ""} placeholder={v.make || makeOther ? "Search model" : "Select the make first"}
+                onChange={(x) => { setOtherModel(x === OTHER); if (x === OTHER) set("model", null); else pickModel(x); }}
+                options={[...(makeOther ? [] : modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) }))), { value: OTHER, label: "Other / Not Listed" }]} />
+              {modelOther && <Input data-testid="calc-model-input" className="mt-1 h-8" placeholder="Type the model" value={v.model ?? ""} onChange={(e) => set("model", e.target.value || null)} />}
+            </Field>
             {hasOD && <Field label="IDV (₹)" req err={miss.idv}><Input data-testid="calc-idv" type="number" className="h-9 border-[#93C5FD] bg-[#EFF6FF] font-mono text-[15px] font-bold text-[#1D4ED8]" value={v.idv ?? ""} onChange={(e) => set("idv", num(e.target.value))} /></Field>}
             {hasOD && <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" className="w-full" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>}
             {hasOD && <Field label="Claim in Previous Year"><YesNo testId="calc-claim" value={v.claim_last_year} onChange={(x) => set("claim_last_year", x)} /></Field>}
@@ -889,6 +902,9 @@ export default function Calculator() {
                 </table>
                 <p className="mt-1.5 flex justify-center gap-6 text-[11px] text-[#334155]"><span className="flex items-center gap-1"><Mark a="available" testId="calc-legend-yes" /> Available (Yes)</span><span className="flex items-center gap-1"><Mark a="not_available" testId="calc-legend-no" /> Not Available (No)</span><span className="flex items-center gap-1"><Mark a="unknown" testId="calc-legend-unknown" /> Unknown / Unverified</span></p>
               </div>
+              {hasOD && <AddonPricingSection cols={cols} inp={inp} setIn={setIn} qOf={qOf} covers={covers} idv={v.idv} setIdv={(x) => set("idv", x)} quoteId={savedId}
+                cond={{ product_type: v.product_type, product_code: v.product_code ?? null, make: v.make ?? null, model: v.model ?? null, fuel: v.fuel ?? null, age_band: ageBand(v.manufacture_year, v.registration_date), zone: zoneShown === "—" ? null : zoneShown }}
+                head={(n) => <InsurerHead name={n} has={hasLogo(n)} />} />}
             </div>
           )}
         </Card>

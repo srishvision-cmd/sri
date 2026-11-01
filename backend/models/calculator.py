@@ -416,6 +416,25 @@ class VehicleDetails(BaseModel):
         return self
 
 
+class AddonPriceLine(BaseModel):
+    """One insurer's pricing for one cover (or exact bundle): % of IDV keeps the held rate; Flat keeps the amount as entered."""
+    basis: Literal["percent", "flat"] = "percent"
+    portal_premium: Optional[float] = Field(default=None, ge=0)  # portal add-on premium (% basis) or the flat amount
+    rate_percent: Optional[float] = Field(default=None, ge=0)  # held % of IDV (from portal premium ÷ portal IDV, or from memory)
+    source: Literal["manual", "memory"] = "manual"
+    memory_id: Optional[str] = None
+    saved_at: Optional[str] = None
+    saved_by_name: Optional[str] = None
+    saved: bool = False  # matches what is in Insurer Quote Memory
+
+
+class AddonPricing(BaseModel):
+    """Display / entry state of the add-on pricing card — never used in rating; the estimates reach the quote via addon_premiums."""
+    portal_idv: Optional[float] = Field(default=None, ge=0)
+    calc_idv: Optional[float] = None  # customer IDV at the last Recalculate
+    lines: Dict[str, AddonPriceLine] = {}
+
+
 class InsurerInputs(BaseModel):
     insurer: str
     od_discount_percent: Optional[float] = Field(default=None, ge=0, le=95)  # Private Car: from the insurer portal / quote
@@ -439,6 +458,7 @@ class InsurerInputs(BaseModel):
     ll_employees: int = Field(default=0, ge=0, le=50)  # GCV: legal liability to coolies / cleaners / employees (persons)
     override_decline: bool = False
     override_reason: Optional[str] = None
+    addon_pricing: Optional[AddonPricing] = None
 
 
 class Breakdown(BaseModel):

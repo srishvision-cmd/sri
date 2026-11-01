@@ -623,3 +623,12 @@ Order for every product category: Product Category → row [Quote Issued for Par
 New Vehicle: RTO Code required, Reg. No. optional. Registered Vehicle: Reg. No. or RTO Code. Enforced in the UI (inline error, preview not run, Save blocked) and by a VehicleDetails validator (422) when vehicle_status is set.
 Partners can type the RTO Code when there is no reg. no. (New Vehicle); the zone override stays admin / back office only. Partners see their own name read-only in "Quote Issued for Partner".
 - New Vehicle defaults: a fresh / cleared quote and switching to New Vehicle fill manufacture_year = current IST year and previous_ncb = 0 (editable).
+
+## Make & Model (calculator)
+Required, searchable Make / Model dropdowns for every product (master `make_models`, models filtered by make + product category) with "Other / Not Listed" → manual entry. A value not in the master (old quote / future OCR suggestion) opens the manual box for review. Missing make/model: field error once insurers are selected, preview not run, Save blocked.
+
+## Add-on pricing + Insurer Quote Memory (calculator)
+Section "Add-on Pricing — Multi-Insurer" under the add-on availability table (components/AddonPricing.tsx). Customer Requested IDV = the form IDV + "Recalculate All Premiums".
+Per insurer card: Insurer Portal IDV; per cover (available covers + "Bundle: <name>" rows) basis % of IDV (rate = portal premium ÷ portal IDV × 100, held) or Flat Amount (no %, unchanged on IDV change).
+Estimates (IDV at last Recalculate × held rate) are written into InsurerInputs.addon_premiums → existing engine formulas compute totals. Card state persists in InsurerInputs.addon_pricing (never used in rating).
+Memory: collection `addon_memory`, key = insurer + cover + product_type, product_code, make, model, fuel, age_band, zone (normalised). POST /api/calculator/addon-memory/hold (one insurer, any logged-in user) · POST /api/calculator/addon-memory/match → "matched" only if every condition equal (auto-applied, badge "memory"), else closest same insurer+sub category row as "partial" with differing conditions + "Use" button. No documents stored.

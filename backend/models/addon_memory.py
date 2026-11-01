@@ -1,0 +1,71 @@
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from models.common import UtcDatetime
+
+AddonBasis = Literal["percent", "flat"]  # % of IDV | Flat Amount
+COND_KEYS = ["product_type", "product_code", "make", "model", "fuel", "age_band", "zone"]  # + insurer + cover → the memory key
+
+
+class AddonCond(BaseModel):
+    """Vehicle / eligibility conditions a saved add-on rate belongs to. Every one must match for auto-apply."""
+    product_type: str
+    product_code: Optional[str] = None
+    make: Optional[str] = None
+    model: Optional[str] = None
+    fuel: Optional[str] = None
+    age_band: Optional[str] = None
+    zone: Optional[str] = None
+
+
+class AddonHoldLine(BaseModel):
+    cover: str = Field(min_length=1)  # cover name, or "Bundle: <name>" for an insurer's bundled add-on premium
+    basis: AddonBasis
+    portal_premium: float = Field(gt=0)  # % of IDV: portal add-on premium · Flat: the flat amount
+    rate_percent: Optional[float] = Field(default=None, gt=0)  # % of IDV re-held from memory (no portal premium re-typed)
+
+
+class AddonHoldIn(BaseModel):
+    insurer: str = Field(min_length=1)
+    cond: AddonCond
+    portal_idv: Optional[float] = Field(default=None, gt=0)  # required for % of IDV lines
+    lines: List[AddonHoldLine] = Field(min_length=1, max_length=40)
+    quote_id: Optional[str] = None  # source quotation (rate data only — no document is stored)
+
+
+class AddonMemory(BaseModel):
+    id: str
+    insurer: str
+    cover: str
+    basis: AddonBasis
+    rate_percent: Optional[float] = None  # % of IDV only
+    flat_amount: Optional[float] = None  # Flat only
+    portal_idv: Optional[float] = None
+    portal_premium: float
+    product_type: str
+    product_code: Optional[str] = None
+    make: Optional[str] = None
+    model: Optional[str] = None
+    fuel: Optional[str] = None
+    age_band: Optional[str] = None
+    zone: Optional[str] = None
+    source: str
+    saved_by_name: str
+    saved_at: UtcDatetime
+
+
+class AddonMatchIn(BaseModel):
+    cond: AddonCond
+    insurers: List[str] = Field(min_length=1, max_length=20)
+
+
+class AddonMatchLine(BaseModel):
+    cover: str
+    status: Literal["matched", "partial"]
+    memory: AddonMemory
+    differs: List[str] = []  # partial only: "Fuel (saved: Petrol)"
+
+
+class AddonMatchOut(BaseModel):
+    by_insurer: Dict[str, List[AddonMatchLine]] = {}
