@@ -3,6 +3,7 @@ import { PauseCircle } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import type { AgentHoldNotice } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { productLabel } from "@/lib/productNames";
 
 const nice = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
@@ -20,7 +21,7 @@ export function HoldNotice() {
         {holds.map((h) => (
           <li key={h.id} className="flex flex-wrap items-baseline gap-x-2" data-testid={`hold-notice-${h.id}`}>
             <b className="text-foreground">{h.insurer ?? "All companies"}</b>
-            <span className="text-muted-foreground">· {h.product}</span>
+            <span className="text-muted-foreground">· {productLabel(h.product)}</span>
             <span className={cn("text-xs", h.upcoming ? "text-sky-300" : "text-amber-300")}>
               {h.upcoming ? `hidden from ${nice(h.hold_from)}` : `hidden since ${nice(h.hold_from)}`}
               {h.released_on ? ` · resumes ${nice(h.released_on)}` : ""}

@@ -13,6 +13,7 @@ import { apiDelete, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut, apiUplo
 import { errorMessage } from "@/lib/fields";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { GcvRuleFlag, GcvRuleImportOut, BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 type Src = "ages" | "fuels" | "makes" | "subcats" | "covers" | "models";
 type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select" | "multi"; options?: string[]; src?: Src; allowNew?: boolean; show?: (form: Record<string, unknown>) => boolean };
@@ -118,7 +119,7 @@ function RuleTest({ rule, onClose }: { rule: MasterRow; onClose: () => void }) {
           <div data-testid="rule-test-result" className={r.matched ? "rounded-md border border-emerald-200 bg-emerald-50 p-2 text-xs text-emerald-900" : "rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800"}>
             <p className="font-semibold">{r.matched ? `MATCH — ${r.discount_percent}% OD discount applies` : "NO MATCH — failed condition(s):"}</p>
             {!r.matched && <ul className="ml-4 list-disc">{r.failures.map((f) => <li key={f}>{f}</li>)}</ul>}
-            <p className="mt-1 text-slate-600">Vehicle: {r.product_code} · {r.policy_type} · age {r.vehicle_age} yrs</p>
+            <p className="mt-1 text-slate-600">Vehicle: {productLabel(r.product_code)} · {r.policy_type} · age {r.vehicle_age} yrs</p>
             <p className="text-slate-600" data-testid="rule-test-ncb-class">NCB used for rule matching: previous {v.previous_ncb}%{v.claim_last_year ? " + claim" : ", no claim"} → <b>current eligible NCB {r.ncb_percent}%</b> → <b data-testid="rule-test-ncb-class-label" className={r.ncb_percent > 0 ? "text-emerald-700" : "text-slate-800"}>{r.ncb_percent > 0 ? "With NCB" : "Without NCB"}</b> ({r.ncb_note})</p>
             <p className="text-slate-600" data-testid="rule-test-winner">A real quote would use: {r.winning_rule ? <b>{r.winning_rule}</b> : "no rule (manual insurer % needed)"}{r.matched && r.winning_rule && r.winning_rule !== String(d.name ?? "") ? " — a more specific / newer rule wins over this one" : ""}</p>
           </div>

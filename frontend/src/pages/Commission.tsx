@@ -35,6 +35,7 @@ import { useAgentGroups, useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { GridRowPreview, GridUploadResult, AgentGroup, Broker, BrokerIn, Insurer, InsurerIn, CommissionRule, GroupMargin, GroupMarginsIn, GroupMembersIn, GroupRuleLines, RecalcResult, RuleKind, User } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 type Tab = "receivable" | "payable" | "margins" | "holds" | "declined-rtos" | "compare" | "brokers" | "groups" | "insurers" | "rto-groups" | "matrix" | "agent-payables";
 
@@ -233,10 +234,10 @@ function RulesTable({ kind }: { kind: RuleKind }) {
   /** Labelled conditions, excluding company + product type (shown as headings). */
   const conditions = (r: CommissionRule): { label: string; value: string }[] => {
     const t = typeOf(r);
-    const subs = types[t] && r.products.length < types[t].length ? r.products.join(", ") : null;
+    const subs = types[t] && r.products.length < types[t].length ? productLabel(r.products.join(", ")) : null;
     return [
       ["Broker", r.broker_ids.map((b) => bName[b] ?? b).join(", ")], ["Partner", r.agent_id && aName[r.agent_id]], ["Group", r.agent_group],
-      ["Product", subs ?? (t === "All / mixed products" && r.products.length ? r.products.join(", ") : null)],
+      ["Product", subs ?? (t === "All / mixed products" && r.products.length ? productLabel(r.products.join(", ")) : null)],
       ["Package / SATP", r.cover === "package" ? "Package only" : r.cover === "satp" ? "SATP only" : null],
       ["RTO", r.rtos.length ? rtoLabel(r.rtos, zones) : null],
       ["GVW (kg)", r.gvw_min != null || r.gvw_max != null ? range(r.gvw_min, r.gvw_max) : null],
@@ -734,7 +735,7 @@ function GroupsTab() {
                   <div className="mt-1.5 flex flex-wrap gap-1">
                     {g.margins.map((m) => (
                       <span key={`${m.insurer}|${m.product_type}|${m.product}|${m.business_type}|${m.valid_from}`} className={cn("rounded-md bg-background/60 px-2 py-0.5 text-[11px]", m.valid_to && m.valid_to < todayIso() && "opacity-50 line-through")}>
-                        {m.insurer ?? "All other companies"} · {m.product ?? m.product_type ?? "All products"}{m.business_type ? ` · ${m.business_type}` : ""}{m.od_margin != null ? ` · OD −${m.od_margin}` : ""}{m.tp_margin != null ? ` · TP −${m.tp_margin}` : ""}{m.flat_margin ? ` · Flat −₹${m.flat_margin}` : ""}{m.ended && m.valid_to ? ` · till ${m.valid_to}` : ""} <b className="font-mono text-teal-300">{m.od_margin != null || m.tp_margin != null ? "Net " : ""}−{m.margin}%</b>
+                        {m.insurer ?? "All other companies"} · {productLabel(m.product) ?? m.product_type ?? "All products"}{m.business_type ? ` · ${m.business_type}` : ""}{m.od_margin != null ? ` · OD −${m.od_margin}` : ""}{m.tp_margin != null ? ` · TP −${m.tp_margin}` : ""}{m.flat_margin ? ` · Flat −₹${m.flat_margin}` : ""}{m.ended && m.valid_to ? ` · till ${m.valid_to}` : ""} <b className="font-mono text-teal-300">{m.od_margin != null || m.tp_margin != null ? "Net " : ""}−{m.margin}%</b>
                         {(m.valid_from || m.valid_to) && <span className="ml-1 text-muted-foreground">{m.valid_from ?? "start"} → {m.valid_to ?? "now"}</span>}
                       </span>
                     ))}

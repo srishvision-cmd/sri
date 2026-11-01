@@ -21,6 +21,7 @@ from models.policy import OUTSTANDING_MODES, PaymentEntry, Policy, effective_bro
 from models.recon import Allocation, PartyStatement, PartyStatementRow, ReconKind, UploadBatchIn, UploadBatchPayment, ReconParty, ReconPolicy, Settlement, SettlementIn
 from models.user import User
 from lib.history import history
+from lib.product_names import display_product
 
 router = APIRouter(prefix="/recon", tags=["recon"])
 admin_only = require_roles("admin")
@@ -300,7 +301,7 @@ async def party_statement_excel(kind: ReconKind, party_id: str, date_from: Optio
         c.font, c.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="1E3A5F")
     first = ws.max_row + 1
     for r in st.rows:
-        ws.append([r.customer_name, r.policy_number, r.reg_no, r.rto, r.insurer, r.product, r.uploaded_on, r.gross_premium, r.od_premium, r.tp_premium,
+        ws.append([r.customer_name, r.policy_number, r.reg_no, r.rto, r.insurer, display_product(r.product), r.uploaded_on, r.gross_premium, r.od_premium, r.tp_premium,
                    r.net_premium, r.commission_percent, r.commission, r.paid_by, r.premium_paid, r.pending_premium, r.partial_label, r.payment_details])
         ws.cell(ws.max_row, 2).number_format = "@"
         if r.partial:

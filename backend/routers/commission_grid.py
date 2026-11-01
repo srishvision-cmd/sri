@@ -30,6 +30,7 @@ from models.masters import FUEL_BY_TYPE, FUEL_TYPES, MAKES, PRODUCT_TYPES, RTO_S
 from models.policy import AGE_BANDS, BUSINESS_TYPES
 from models.user import User
 from routers.commission import _clean, _signature, _today, apply_rule_update, commission_masters, insert_rule
+from lib.product_names import display_product, to_internal
 
 router = APIRouter(tags=["commission-grid"])
 admin_only = require_roles("admin")
@@ -178,7 +179,7 @@ def _rule_row(r: dict, bname: dict, acode: dict, cols: list[tuple[str, str]] = C
     out = {
         "id": r["id"], "kind": r["kind"].title(), "name": r["name"], "insurer": r.get("insurer") or "All companies", "broker": ", ".join(bname.get(b, "") for b in r.get("broker_ids") or []),
         "agent_group": r.get("agent_group"), "agent_code": acode.get(r.get("agent_id") or ""), "ptype": ptype or ("All products" if not products else None),
-        "products": "" if ptype and set(products) == set(PRODUCT_TYPES[ptype]) else ", ".join(products),
+        "products": "" if ptype and set(products) == set(PRODUCT_TYPES[ptype]) else display_product(", ".join(products)),
         "makes": ", ".join(r.get("makes") or []), "model": r.get("model"), "rtos": ", ".join(r.get("rtos") or []),
         "vehicle_ages": ", ".join(r.get("vehicle_ages") or []), "fuel_types": ", ".join(r.get("fuel_types") or []), "tw_segments": ", ".join(r.get("tw_segments") or []), "business_types": ", ".join(r.get("business_types") or []),
         "ncb": NCB_OUT.get(r.get("ncb") or "any"), "cover": COVER_OUT.get(r.get("cover") or "any"),
@@ -207,10 +208,10 @@ async def grid_template(prefill: bool = False, kind: str = "", _: User = Depends
     columns: dict[str, list] = {
         "Type": ["Receivable", "Payable"], "Insurance Company": ["All companies", *lk["insurers"]], "Broker": [b["name"] for b in lk["brokers"]],
         "Partner Group": lk["groups"], "Partner ID": [agent_label(a) for a in lk["agents"]], "Product Type": ["All products", *list(PRODUCT_TYPES)],
-        "Products": ALL_PRODUCTS, "Business Types": BUSINESS_TYPES, "Two Wheeler Segments": TW_SEGMENTS, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
+        "Products": [display_product(p) for p in ALL_PRODUCTS], "Business Types": BUSINESS_TYPES, "Two Wheeler Segments": TW_SEGMENTS, "Vehicle Age Bands": AGE_BANDS, "RTOs": rto_options(lk["zones"]),
         "Fuel Types": sorted({f for v in FUEL_BY_TYPE.values() for f in v}), "Makes": sorted({m for v in MAKES.values() for m in v}),
         "NCB": list(NCB_OUT.values()), "Package / SATP": list(COVER_OUT.values()), "Active": ["Yes", "No"],
-        **{f"Products · {t}": v for t, v in PRODUCT_TYPES.items()}, **{f"Makes · {t}": v for t, v in MAKES.items()},
+        **{f"Products · {t}": [display_product(p) for p in v] for t, v in PRODUCT_TYPES.items()}, **{f"Makes · {t}": v for t, v in MAKES.items()},
         **{f"Fuel · {t}": v for t, v in FUEL_BY_TYPE.items()},
     }
     ranges = {}
@@ -329,7 +330,7 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
             d["agent_id"] = a["id"]
     all_types = s("ptype").lower() in _ALL_WORDS
     ptype = "" if all_types else _pick(s("ptype"), list(PRODUCT_TYPES), "product type") if s("ptype") else sheet_type
-    products = [_pick(p, ALL_PRODUCTS, "product") for p in _split(raw.get("products")) if p.lower() not in _ALL_WORDS and not p.lower().startswith("all ")]
+    products = [_pick(to_internal(p), ALL_PRODUCTS, "product") for p in _split(raw.get("products")) if p.lower() not in _ALL_WORDS and not p.lower().startswith("all ")]
     if not all_types and not ptype and not products:
         req.append("Product type is required — pick one or 'All products'")
     if ptype and products and any(p not in PRODUCT_TYPES[ptype] for p in products):
@@ -690,7 +691,7 @@ async def grid_compare_export(insurer: str = "", _: User = Depends(admin_only)):
             c.font, c.fill, c.alignment = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0F766E"), Alignment(wrap_text=True, vertical="center")
         ws.freeze_panes = "B3"
         for r in (x for x in rows if (x.insurer or "All companies") == company):
-            base = [r.product, r.broker or "", r.rule_name, " · ".join(r.conditions), r.valid_from or "Always", _rates_cell(r.rates)]
+            base = [display_product(r.product), r.broker or "", r.rule_name, " · ".join(r.conditions), r.valid_from or "Always", _rates_cell(r.rates)]
             if not r.payables:
                 ws.append([*base, "NO PAYABLE SET", "", "", ""])
                 ws.cell(ws.max_row, 7).fill = fills["zero"]

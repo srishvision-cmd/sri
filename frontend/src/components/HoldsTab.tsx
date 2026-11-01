@@ -13,6 +13,7 @@ import { useAgentGroups, useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import type { CommissionHold, CommissionHoldIn, HoldReleaseIn } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { productLabel } from "@/lib/productNames";
 
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const BLANK = { insurer: "", ptype: "", product: "", scope: "all" as "all" | "selected", agents: [] as string[], groups: [] as string[], brokers: [] as string[], from: todayIst(), reason: "" };
@@ -141,7 +142,7 @@ export function HoldsTab() {
               const open = !h.released_on;
               return (
                 <tr key={h.id} className="border-t border-border/60 align-top" data-testid={`hold-row-${h.id}`}>
-                  <td className="px-3 py-2"><div className="font-medium">{h.insurer ?? "All companies"}</div><div className="text-xs text-muted-foreground">{h.product ?? h.product_type ?? "All products"}</div>{(h.broker_ids ?? []).length > 0 && <div data-testid={`hold-brokers-${h.id}`} className="text-[11px] text-sky-300">via {h.broker_ids.map(bName).join(", ")}</div>}</td>
+                  <td className="px-3 py-2"><div className="font-medium">{h.insurer ?? "All companies"}</div><div className="text-xs text-muted-foreground">{productLabel(h.product) ?? h.product_type ?? "All products"}</div>{(h.broker_ids ?? []).length > 0 && <div data-testid={`hold-brokers-${h.id}`} className="text-[11px] text-sky-300">via {h.broker_ids.map(bName).join(", ")}</div>}</td>
                   <td className="px-3 py-2 text-xs">
                     {!h.agent_ids.length && !h.agent_groups.length ? "All partners" : [...h.agent_groups.map((g) => `Group ${g}`), ...h.agent_ids.map(agentLabel)].join(", ")}
                   </td>

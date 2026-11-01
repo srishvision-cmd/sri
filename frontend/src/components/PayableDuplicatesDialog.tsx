@@ -10,6 +10,7 @@ import { apiPost } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import type { PayableDupIn, PayableDupReport } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 /** Admin: find (and, after confirming, delete) duplicate payable rules for ONE agent + ONE company. Receivables are never touched. */
 export function PayableDuplicatesDialog({ companies, onClose }: { companies: string[]; onClose: () => void }) {
@@ -76,7 +77,7 @@ export function PayableDuplicatesDialog({ companies, onClose }: { companies: str
                     {g.rules.map((r) => (
                       <tr key={r.id} data-testid={`payable-dups-rule-${r.id}`} className="border-t border-border/60">
                         <td className="px-2 py-1.5"><div className="font-medium">{r.name}</div><div className="font-mono text-[10px] text-muted-foreground">{r.id}</div></td>
-                        <td className="px-2 py-1.5">{r.products.join(", ") || "All"}</td>
+                        <td className="px-2 py-1.5">{productLabel(r.products.join(", ")) || "All"}</td>
                         <td className="px-2 py-1.5">{r.valid_from ?? "—"} → {r.valid_to ?? "open"}</td>
                         <td className="px-2 py-1.5 font-mono">{r.rate ?? "—"}</td>
                         <td className="px-2 py-1.5">{r.updated_at?.replace("T", " ") ?? "—"}</td>

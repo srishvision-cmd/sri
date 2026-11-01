@@ -9,6 +9,7 @@ import { apiPost } from "@/lib/api";
 import { errorMessage, money } from "@/lib/fields";
 import type { RecalcApplyIn, RecalcPreview, RecalcPreviewIn, RecalcResult, RecalcScope } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { productLabel } from "@/lib/productNames";
 
 /** Admin-only: preview existing vs revised commission for the selected policies, then recalculate with a mandatory reason. */
 /** Scope line for a recalculation limited to one grid rule. */
@@ -18,7 +19,7 @@ export function ScopeBox({ scope, testId }: { scope: RecalcScope; testId: string
       <div><span className="text-muted-foreground">Rule:</span> <b>{scope.rule_name ?? "Rule"}</b> ({scope.kind}){scope.rate ? ` · ${scope.rate}` : ""}</div>
       <div><span className="text-muted-foreground">Insurance company:</span> <b>{scope.insurer ?? "All companies"}</b></div>
       <div data-testid={`${testId}-broker`}><span className="text-muted-foreground">Broker / partner:</span> <b>{[scope.brokers.length ? scope.brokers.join(", ") : scope.kind === "receivable" ? "All brokers" : "", scope.partner ?? (scope.kind === "payable" ? "All partners" : "")].filter(Boolean).join(" · ")}</b></div>
-      <div><span className="text-muted-foreground">Effective:</span> <b>{scope.valid_from ?? "no start"} → {scope.valid_to ?? "onwards"}</b>{scope.products.length ? ` · ${scope.products.join(", ")}` : ""}</div>
+      <div><span className="text-muted-foreground">Effective:</span> <b>{scope.valid_from ?? "no start"} → {scope.valid_to ?? "onwards"}</b>{scope.products.length ? ` · ${productLabel(scope.products.join(", "))}` : ""}</div>
     </div>
   );
 }

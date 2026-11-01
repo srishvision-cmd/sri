@@ -9,6 +9,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import type { AgentPayableRow, MarginPreset, MarginPresetIn, ProductMargin, RateKey } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 const PCT: RateKey[] = ["od_percent", "tp_percent", "net_percent", "odtp_percent"];
 const round2 = (n: number) => Math.round(Math.max(0, n) * 100) / 100;
@@ -144,7 +145,7 @@ export function MarginFillBar<R extends AgentPayableRow>({ rows, group, onFill, 
           <span className="text-muted-foreground">Presets (one click fills {targets.length} rows):</span>
           {list.map((p) => {
             const per = p.by_product ?? [];
-            const title = [`Default ${label(p.minus_percent, p.minus_flat)}`, ...per.map((m) => `${m.product} ${label(m.minus_percent, m.minus_flat)}`)].join("\n");
+            const title = [`Default ${label(p.minus_percent, p.minus_flat)}`, ...per.map((m) => `${productLabel(m.product)} ${label(m.minus_percent, m.minus_flat)}`)].join("\n");
             return (
               <span key={p.id} className="inline-flex items-center overflow-hidden rounded-full border border-primary/40 bg-card">
                 <button type="button" className="px-2.5 py-1 font-medium text-primary transition-colors hover:bg-primary/10 disabled:opacity-50" disabled={!targets.length}

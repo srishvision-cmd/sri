@@ -17,6 +17,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { COVER_OPTS, COVER_TYPES, NCB_OPTS, showsFor } from "@/lib/ruleShows";
 import type { CommissionMasters, CommissionRule, CommissionRuleIn, CompanyZone, CompanyZoneIn, DeclinedRto, RangePolicies, RuleKind, VehicleModelIn } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 export function useCommissionMasters() {
   return useQuery({ queryKey: ["commission-masters"], queryFn: () => apiGet<CommissionMasters>("/commission/masters"), staleTime: Infinity });
@@ -352,7 +353,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
     onError: (err) => toast.error(errorMessage(err)),
   });
   const isPayable = kind === "payable";
-  const productText = !ptype ? "All products" : types[ptype]?.every((x) => r.products.includes(x)) ? `All ${ptype}` : r.products.join(", ");
+  const productText = !ptype ? "All products" : types[ptype]?.every((x) => r.products.includes(x)) ? `All ${ptype}` : productLabel(r.products.join(", "));
   const scopeText = [
     r.broker_ids.length ? `Brokers: ${r.broker_ids.map((id) => brokers.data?.find((b) => b.id === id)?.name ?? id).join(", ")}` : "All brokers",
     isPayable && (r.agent_id ? `Partner ${agents.data?.find((a) => a.id === r.agent_id)?.username.toUpperCase() ?? r.agent_id}` : r.agent_group ? `Group ${r.agent_group}` : "All partners"),
@@ -428,7 +429,7 @@ export function RuleDialog({ kind, editing, preset, keepProducts, onClose, onSav
           ) : ptype ? (
             <div className="space-y-1">
               <Label className="text-xs">Product <Req /></Label>
-              <Input disabled value={r.products.join(", ") || ptype} data-testid="rule-product-single" />
+              <Input disabled value={productLabel(r.products.join(", ")) || ptype} data-testid="rule-product-single" />
             </div>
           ) : (
             <div className="space-y-1">

@@ -20,6 +20,7 @@ import { EMPTY_FILTERS, filterQuery, fmtDate, fmtDateTime, GVW_NA_CLASSES, money
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
 import type { ExportInfo, Policy, PolicyBroker, PolicyFilterState, PolicyPage, User } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 /** Canonical Broker Master name (with BRK code) when linked; the printed text otherwise — shown under it when spelled differently. */
 function PrintedBroker({ p }: { p: Policy }) {
@@ -147,7 +148,7 @@ const SORTABLE = ["uploaded", "risk-start", "agent", "net-premium", "od-premium"
 
 const COMMISSION_COLUMNS: MisColumn[] = [
   { id: "broker", label: "Broker (internal)", render: (p) => txt(p.broker_name) },
-  { id: "product-category", label: "Common product", render: (p) => txt(p.fields.product_category) },
+  { id: "product-category", label: "Common product", render: (p) => txt(productLabel(p.fields.product_category)) },
   { id: "comm-receivable", label: "Comm. receivable", align: "right", render: (p) => p.commission?.declined
     ? <span data-testid={`policy-declined-flag-${p.id}`} title={p.commission.note ?? undefined} className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-red-600">Declined RTO · ₹0</span>
     : money(p.commission?.receivable) },
@@ -174,7 +175,7 @@ function productCell(p: Policy) {
       <span data-testid={`policy-product-unmatched-${p.id}`} title={`Not matched to the Product Master — read as "${p.fields.product_name ?? "—"}". Open the policy and pick the product.`}
         className="inline-flex items-center gap-1 text-amber-600"><AlertTriangle className="size-3.5" /> {p.fields.product_name ?? "Needs product"}</span>
     );
-  return <span title={p.fields.product_name ? `Read as "${p.fields.product_name}"` : undefined}>{p.fields.product_category}</span>;
+  return <span title={p.fields.product_name ? `Read as "${p.fields.product_name}"` : undefined}>{productLabel(p.fields.product_category)}</span>;
 }
 
 export default function Policies() {

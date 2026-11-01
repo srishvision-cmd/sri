@@ -33,6 +33,7 @@ from lib.ocr import MODEL_NAME, extract_policy
 from lib.storage import delete_object, get_object, is_throttled, object_path, put_object
 from models.common import now_utc
 from models.masters import PRODUCT_TYPES
+from lib.product_names import display_product
 from models.policy import (
     UploadPayment,
     AGE_BUCKETS,
@@ -1326,7 +1327,7 @@ def _export_rows(docs: list, user_role: str, comm: dict) -> tuple[list, list, li
         headers += COMMISSION_HEADERS
         for r, d, f in zip(rows, docs, derived):
             c = comm.get(d["id"])
-            r += [d.get("broker_name"), f.get("product_category"), c and c.receivable, c and c.payable, c and c.margin,
+            r += [d.get("broker_name"), display_product(f.get("product_category")), c and c.receivable, c and c.payable, c and c.margin,
                   d.get("commission_statement_no"), "Deducted on spot" if d.get("payment_mode") == NET_OF_COMMISSION else "Paid" if d.get("commission_paid") else "Unpaid", d.get("commission_paid_date"), d.get("commission_utr")]
     return headers, rows, derived
 

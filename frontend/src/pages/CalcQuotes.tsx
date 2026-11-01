@@ -13,6 +13,7 @@ import { downloadAndOpenWhatsApp, getPdfVersion, pdfState, preparePdf, quoteMess
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { CalcMeta, Quotation, QuotePage, User } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 type Filters = { date_from: string; date_to: string; product: string; insurer: string; partner: string; status: string; conversion: string };
 const EMPTY: Filters = { date_from: "", date_to: "", product: "", insurer: "", partner: "", status: "", conversion: "" };
@@ -159,7 +160,7 @@ export default function CalcQuotes() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0"><div className="text-[13px] font-semibold text-[#0F172A]">{x.number} <span className="text-[11px] font-normal text-[#64748B]">· rev {x.revision} · {dmy(x.updated_at)}</span></div>
                     <div className="truncate text-[12.5px] font-semibold uppercase text-[#0F172A]">{x.vehicle.customer_name}</div>
-                    <div className="truncate text-[11.5px] text-[#64748B]">{x.vehicle.reg_no || "—"} · {x.vehicle.product_code || x.vehicle.product_type} · {x.agent_name ?? "—"}</div></div>
+                    <div className="truncate text-[11.5px] text-[#64748B]">{x.vehicle.reg_no || "—"} · {productLabel(x.vehicle.product_code) || x.vehicle.product_type} · {x.agent_name ?? "—"}</div></div>
                   <span className={cn("shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold", x.status === "finalised" ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#FEF3C7] text-[#92400E]")}>{x.status === "finalised" ? "Finalised" : "Draft"}</span>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -199,7 +200,7 @@ export default function CalcQuotes() {
                     <td className={cell}><div className="text-[13px] font-semibold uppercase text-[#0F172A]" data-testid={`quote-customer-${x.number}`}>{x.vehicle.customer_name}</div><div className="text-[11.5px] text-[#64748B]">{x.vehicle.customer_type}</div>
                       {x.vehicle.mobile && <div className="flex items-center gap-1 text-[11.5px] text-[#334155]"><Phone className="size-3" />{x.vehicle.mobile}</div>}</td>
                     <td className={cn(cell, "text-[13px] text-[#0F172A]")} data-testid={`quote-partner-${x.number}`}>{x.agent_name ?? "—"}</td>
-                    <td className={cell}><div className="truncate text-[12.5px] font-semibold text-[#0F172A]" title={x.vehicle.reg_no ?? ""}>{x.vehicle.reg_no || "—"}</div><div className="line-clamp-2 text-[11px] text-[#64748B]">{x.vehicle.product_code && x.vehicle.product_code !== x.vehicle.product_type ? x.vehicle.product_code : x.vehicle.product_type} · {x.vehicle.policy_type}</div></td>
+                    <td className={cell}><div className="truncate text-[12.5px] font-semibold text-[#0F172A]" title={x.vehicle.reg_no ?? ""}>{x.vehicle.reg_no || "—"}</div><div className="line-clamp-2 text-[11px] text-[#64748B]">{x.vehicle.product_code && x.vehicle.product_code !== x.vehicle.product_type ? productLabel(x.vehicle.product_code) : x.vehicle.product_type} · {x.vehicle.policy_type}</div></td>
                     <td className={cell} data-testid={`quote-insurers-${x.number}`}>
                       <div className="flex min-w-0 items-center gap-2">
                         <div className="min-w-0 flex-1">{best ? <><div className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12.5px] font-semibold text-[#0F172A]"><span className="truncate">{best.insurer}</span>{best.lowest_premium && <span className="rounded bg-[#DCFCE7] px-1.5 text-[10.5px] font-medium text-[#166534]">Lowest</span>}</div>

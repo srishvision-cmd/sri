@@ -10,6 +10,7 @@ import { apiGet, apiPut } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import type { CommissionRule, CommissionRuleIn, CommissionSettings, CompareRates, CompareRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { productLabel } from "@/lib/productNames";
 
 const KEYS: [keyof CompareRates, string][] = [["od_percent", "OD"], ["tp_percent", "TP"], ["net_percent", "Net"], ["odtp_percent", "OD+TP"], ["flat_amount", "Flat ₹"]];
 const fmt = (k: keyof CompareRates, v: number) => (k === "flat_amount" ? `₹${v.toLocaleString("en-IN")}` : `${+v.toFixed(2)}%`);
@@ -65,7 +66,7 @@ export function GridCompare() {
   const insurers = [...new Set(rows.map((r) => r.insurer || "All companies"))];
   const needle = search.trim().toLowerCase();
   const shown = rows.filter((r) => (!onlyLow || r.payables.some((p) => p.low_margin)) && (!insurer || (r.insurer || "All companies") === insurer) &&
-    (!needle || [r.rule_name, r.product, r.insurer, r.broker, ...r.conditions, ...r.payables.map((p) => p.label)].join(" ").toLowerCase().includes(needle)));
+    (!needle || [r.rule_name, productLabel(r.product), r.insurer, r.broker, ...r.conditions, ...r.payables.map((p) => p.label)].join(" ").toLowerCase().includes(needle)));
   const byInsurer = new Map<string, typeof shown>();
   for (const r of shown) {
     const k = r.insurer || "All companies";
@@ -129,7 +130,7 @@ export function GridCompare() {
               <div key={r.rule_id} className="grid gap-3 px-4 py-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" data-testid={`compare-row-${r.rule_id}`}>
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="font-medium">{r.product}</span>
+                    <span className="font-medium">{productLabel(r.product)}</span>
                     {r.broker && <span className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[11px] text-sky-300">{r.broker}</span>}
                     {r.valid_from && <span className="text-[11px] text-muted-foreground">from {r.valid_from}</span>}
                   </div>

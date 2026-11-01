@@ -3,6 +3,7 @@ import { Check, ChevronDown, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { productLabel } from "@/lib/productNames";
 
 export interface Option {
   value: string;
@@ -77,7 +78,7 @@ function SearchSelect({ value, onChange, opts, placeholder, testId, className }:
 }
 
 export function SimpleSelect({ value, onChange, options, placeholder, testId, className, allLabel, searchable }: Props) {
-  const opts = allLabel ? [{ value: ALL, label: allLabel }, ...options] : options;
+  const opts = (allLabel ? [{ value: ALL, label: allLabel }, ...options] : options).map((o) => ({ ...o, label: productLabel(o.label) }));
   const current = value === "" && allLabel ? ALL : value;
   const change = (v: string) => onChange(v === ALL ? "" : v);
   if (searchable ?? opts.length > 8) {

@@ -12,6 +12,7 @@ import { apiDelete, apiGet, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import type { DeclinedRto, DeclinedRtoIn } from "@/lib/types";
 import { ccText } from "@/components/AiDeclinedSection";
+import { productLabel } from "@/lib/productNames";
 
 const BLANK = { insurer: "", ptype: "", products: [] as string[], rtos: "", makes: "", models: "", ccMin: "", ccMax: "", gvwMin: "", gvwMax: "", note: "" };
 const numOrNull = (v: string) => (v === "" ? null : Number(v));
@@ -105,7 +106,7 @@ export function DeclinedRtosTab() {
               <tr key={d.id} className="border-t border-border/60 align-top" data-testid={`declined-row-${d.id}`}>
                 <td className="px-3 py-2">
                   <div className="font-medium">{d.insurer}</div>
-                  <div className="text-xs text-muted-foreground">{d.products.length ? d.products.join(", ") : d.product_type ?? "All products"}</div>
+                  <div className="text-xs text-muted-foreground">{d.products.length ? productLabel(d.products.join(", ")) : d.product_type ?? "All products"}</div>
                 </td>
                 <td className="px-3 py-2 font-mono text-xs" data-testid={`declined-codes-${d.id}`}>
                   {d.rtos.length > 0 && <div>{d.rtos.join(", ")}</div>}

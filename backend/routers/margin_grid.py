@@ -19,6 +19,7 @@ from lib.commission import chain_margins, product_type_of, single_product
 from lib.db import db
 from models.commission import MarginGrid, MarginGridIn, MarginGridRow, MarginGridSaveResult
 from models.masters import PRODUCT_TYPES
+from lib.product_names import display_product, to_internal
 from models.policy import BUSINESS_TYPES
 from models.user import User
 from routers.commission import _today, commission_masters
@@ -81,7 +82,7 @@ async def margin_grid_suggest(_: User = Depends(admin_only)):
 def _clean_row(r: MarginGridRow) -> MarginGridRow:
     r.insurer = (r.insurer or "").strip() or None
     r.product_type = (r.product_type or "").strip() or None
-    r.product = (r.product or "").strip() or None
+    r.product = to_internal((r.product or "").strip()) or None
     r.business_type = (r.business_type or "").strip() or None
     if r.business_type and r.business_type not in BUSINESS_TYPES:
         raise HTTPException(status_code=400, detail=f"Unknown business type '{r.business_type}'")
@@ -159,13 +160,13 @@ async def margin_grid_excel(_: User = Depends(admin_only)):
     for c in ws[1]:
         c.font, c.fill, c.alignment = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0F766E"), Alignment(horizontal="center")
     for r in rows:
-        ws.append([r.insurer or ALL_COS, r.product_type or ALL_PRODUCTS, r.product or "", r.business_type or ALL_BUSINESS, *[(-r.margins[g] if r.margins.get(g) is not None else None) for g in grid.groups]])
+        ws.append([r.insurer or ALL_COS, r.product_type or ALL_PRODUCTS, display_product(r.product) or "", r.business_type or ALL_BUSINESS, *[(-r.margins[g] if r.margins.get(g) is not None else None) for g in grid.groups]])
     ws.freeze_panes = "E2"
     for col, w in zip("ABC", (34, 16, 30)):
         ws.column_dimensions[col].width = w
     lists = wb.create_sheet("Lists")
     m = await commission_masters(None)  # type: ignore[arg-type]
-    cols = {"Companies": [ALL_COS, *m.insurers], "Product Types": [ALL_PRODUCTS, *PRODUCT_TYPES], "Products": [p for v in PRODUCT_TYPES.values() for p in v], "Business Types": [ALL_BUSINESS, *BUSINESS_TYPES]}
+    cols = {"Companies": [ALL_COS, *m.insurers], "Product Types": [ALL_PRODUCTS, *PRODUCT_TYPES], "Products": [display_product(p) for v in PRODUCT_TYPES.values() for p in v], "Business Types": [ALL_BUSINESS, *BUSINESS_TYPES]}
     for ci, (title, vals) in enumerate(cols.items(), start=1):
         lists.cell(1, ci, title).font = Font(bold=True)
         for ri, v in enumerate(vals, start=2):

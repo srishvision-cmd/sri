@@ -11,6 +11,7 @@ import { useAgentGroups } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import type { BulkPayableIn, BulkPayableResult, CompareRates } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { productLabel } from "@/lib/productNames";
 
 const KEYS: [keyof CompareRates, string][] = [["od_percent", "OD"], ["tp_percent", "TP"], ["net_percent", "Net"], ["odtp_percent", "OD+TP"], ["flat_amount", "Flat ₹"]];
 const txt = (r: CompareRates) => KEYS.filter(([k]) => r[k] != null).map(([k, l]) => `${l} ${+(r[k] as number).toFixed(2)}${k === "flat_amount" ? "" : "%"}`).join(", ") || "—";
@@ -71,7 +72,7 @@ export function BulkPayableDialog({ insurer, missing, onClose }: { insurer: stri
               <tbody>
                 {result.rows.map((r) => (
                   <tr key={r.rule_id} className="border-t border-border/60 align-top" data-testid={`bulk-payable-row-${r.rule_id}`}>
-                    <td className="px-2 py-1.5"><div className="font-medium">{r.product}</div><div className="text-[11px] text-muted-foreground">{[r.insurer, r.receivable_name].filter(Boolean).join(" · ")}</div></td>
+                    <td className="px-2 py-1.5"><div className="font-medium">{productLabel(r.product)}</div><div className="text-[11px] text-muted-foreground">{[r.insurer, r.receivable_name].filter(Boolean).join(" · ")}</div></td>
                     <td className="px-2 py-1.5 font-mono">{txt(r.receivable)}</td>
                     <td className="px-2 py-1.5 font-mono">{r.status === "skipped" ? "—" : txt(r.payable)}</td>
                     <td className="px-2 py-1.5">

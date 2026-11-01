@@ -597,3 +597,9 @@ Demo policies are NOT seeded any more (live mode). `python seed.py --demo` loads
 - Master kind `gcv_insurer_rules` (Calculator Masters → GCV Insurer Rules, effective-dated, audited): insurer, rto_condition[] (state / RTO prefixes), gcv_class LCV/MCV/HCV, min_gvw / max_gvw (inclusive, max blank = no limit), min_age / max_age, makes[], ncb any/with/without, hazardous any/yes/no, source_percent + remarks (verbatim, NEVER applied), source.
 - Import: POST /api/calculator/gcv-rules/import?commit=false|true (xlsx/csv; preview first, commit only if all rows valid). Review: GET /api/calculator/gcv-rules/review → overlap / gap flags per insurer + condition group (never auto-filled).
 - Quote: VehicleDetails.gvw_actual (actual RC GVW kg, prefilled from Make & Model GVW), gcv_class, hazardous (GCV Truck inputs). lib/gcv_rules.match per insurer → applied.gcv_rule {status matched | ambiguous | none | need_gvw, band, source_percent, remarks}; own insurer's rows only, no fallback; general GVW band + premium unchanged. Calculator row `calc-gcv-rule-row`.
+
+## PCV subcategory display names (display-only)
+Stored product values are unchanged ("PCV - School Bus", "PCV - Bus") so records, rules and insurer mappings keep matching.
+Shown everywhere as: PCV - School Bus → "PCV - Educational Bus", PCV - Bus → "PCV - Bus Incl above 7 Seater" (Staff Bus, Taxi unchanged).
+Frontend: `src/lib/productNames.ts` (productLabel / pcvKindLabel) applied in SimpleSelect, MultiSelect/ComboBox and text renders.
+Backend: `lib/product_names.py` display_product() in MIS/recon/statement/grid exports & quote PDFs; to_internal() accepts the new names on commission-grid and margin-grid imports.

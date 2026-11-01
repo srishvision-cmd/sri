@@ -13,6 +13,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from models.statement import CommissionStatement
+from lib.product_names import display_product
 
 COMPANY = "Srish Vision Insurance"
 
@@ -73,7 +74,7 @@ def statement_pdf(s: CommissionStatement) -> bytes:
     rows = [["#", "Policy No", "Reg No", "Insured", "Insurer", "Product", "Risk start", "Net premium", "Commission %", "Commission"]]
     for i, l in enumerate(s.lines, 1):
         rows.append([i, Paragraph(l.policy_number or "-", small), l.reg_no or "-", Paragraph(l.insured_name or "-", small), Paragraph(l.insurer or "-", small),
-                     Paragraph(l.product or "-", small), l.start_date or "-", _rs(l.net_premium), Paragraph(l.commission_rate or "-", small), _rs(l.payable)])
+                     Paragraph(display_product(l.product) or "-", small), l.start_date or "-", _rs(l.net_premium), Paragraph(l.commission_rate or "-", small), _rs(l.payable)])
     rows.append(["", "", "", "", "", "", "", "", "Total", _rs(s.total_payable)])
     story.append(table(rows, [8 * mm, 40 * mm, 24 * mm, 36 * mm, 32 * mm, 30 * mm, 19 * mm, 26 * mm, 31 * mm, 26 * mm], (7, 9)))
 
@@ -161,7 +162,7 @@ def statement_xlsx(s: CommissionStatement) -> bytes:
     ws.cell(ws.max_row, 1).font = bold
     header(["#", "Policy No", "Reg No", "Insured", "Insurer", "Product", "Risk start", "Net premium", "Commission %", "Commission", "Rule"])
     for i, l in enumerate(s.lines, 1):
-        ws.append([i, l.policy_number, l.reg_no, l.insured_name, l.insurer, l.product, l.start_date, l.net_premium, l.commission_rate or "-", l.payable, l.rule_name])
+        ws.append([i, l.policy_number, l.reg_no, l.insured_name, l.insurer, display_product(l.product), l.start_date, l.net_premium, l.commission_rate or "-", l.payable, l.rule_name])
     ws.append(["", "", "", "", "", "", "", "", "Total", s.total_payable])
     ws.cell(ws.max_row, 10).font = bold
     ws.append([])

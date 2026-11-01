@@ -12,6 +12,7 @@ import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { AgentPayableRow, AgentPayablesIn, AgentPayablesView, CommissionRule, CompareRates, RateKey, RuleToolResult } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 const KEYS: { key: RateKey; label: string }[] = [
   { key: "od_percent", label: "OD %" }, { key: "tp_percent", label: "TP %" }, { key: "net_percent", label: "Net %" },
@@ -167,7 +168,7 @@ export function AgentPayablesTab() {
                   return (
                     <tr key={r.key} data-testid={`agent-payable-row-${r.agent_id}-${r.receivable_id}`} className={cn("border-t border-border/60 align-top", r.source === "missing" && "bg-red-500/5")}>
                       <td className="max-w-64 px-2 py-1.5">
-                        <div className="font-medium">{r.insurer ?? "All companies"} · {r.product}</div>
+                        <div className="font-medium">{r.insurer ?? "All companies"} · {productLabel(r.product)}</div>
                         <div className="text-[10px] text-muted-foreground">{[!single && r.agent_label, r.broker && `via ${r.broker}`, ...r.conditions].filter(Boolean).join(" · ") || r.receivable_name}</div>
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5 font-mono">{rateText(r.receivable)}</td>

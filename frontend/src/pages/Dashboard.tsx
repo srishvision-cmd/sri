@@ -17,6 +17,7 @@ import { RateAlerts } from "@/components/RateAlerts";
 import { HoldNotice } from "@/components/HoldNotice";
 import { MissingPayablesAlert } from "@/components/MissingPayablesAlert";
 import { ApprovalAlert } from "@/components/ApprovalAlert";
+import { productLabel } from "@/lib/productNames";
 
 const LOW_NET = 10000; // partners below this net premium are highlighted
 const BAR_COLORS = ["#2563EB", "#10B981", "#2DD4BF", "#FACC15", "#F9A8B4", "#A78BFA", "#38BDF8", "#FB923C"];
@@ -108,8 +109,8 @@ function HBars({ data, value, testId, lowBelow }: { data: GroupStat[]; value: "s
         const low = lowBelow != null && r.premium < lowBelow;
         return (
           <li key={r.label} className="grid grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 text-[13px]" data-testid={`${testId}-row-${i}`}
-            title={`${r.label}\nNet premium: ${money(r.premium)}${low ? ` (below ${compactInr(lowBelow!)})` : ""}\nPolicies: ${r.count}\nShare of net premium: ${r.share}%`}>
-            <span className="truncate text-[#0F2747]">{r.label}</span>
+            title={`${productLabel(r.label)}\nNet premium: ${money(r.premium)}${low ? ` (below ${compactInr(lowBelow!)})` : ""}\nPolicies: ${r.count}\nShare of net premium: ${r.share}%`}>
+            <span className="truncate text-[#0F2747]">{productLabel(r.label)}</span>
             <span className="h-3.5 overflow-hidden rounded-sm bg-[#F1F5F9]">
               <span className="block h-full rounded-sm transition-[width] duration-500" style={{ width: `${Math.max(2, (r.premium / max) * 100)}%`, background: low ? "#DC2626" : BAR_COLORS[i % BAR_COLORS.length] }} />
             </span>

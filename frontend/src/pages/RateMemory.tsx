@@ -11,6 +11,7 @@ import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { ExtractOut, MemoryAddon, RateMemory, RateMemoryIn, RateMemoryPage, User } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 const PRODUCTS = ["Private Car", "Two Wheeler", "PCV", "GCV", "Misc D"] as const;
 const FUELS = ["Petrol", "Diesel", "CNG", "LPG", "Electric", "Hybrid"] as const;
@@ -178,7 +179,7 @@ export default function RateMemoryScreen() {
             <div className="flex flex-wrap items-center gap-3 px-3 py-2">
               {me.role === "admin" && <Checkbox data-testid={`rm-select-${r.id}`} checked={sel.includes(r.id)} onCheckedChange={(c) => setSel((p) => (c ? [...p, r.id] : p.filter((x) => x !== r.id)))} />}
               <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setOpen(open === r.id ? null : r.id)} data-testid={`rm-toggle-${r.id}`}>
-                <div className="text-[13px] font-semibold text-[#0F172A]">{r.insurer} · {r.product_code} · {r.policy_type}</div>
+                <div className="text-[13px] font-semibold text-[#0F172A]">{r.insurer} · {productLabel(r.product_code)} · {r.policy_type}</div>
                 <div className="text-[12px] text-[#475569]">{r.make} {r.model}{r.variant ? ` ${r.variant}` : ""} · {r.fuel} · {slabLabel(r.age_slab_min, r.age_slab_max)} · {r.ncb_applicable ? `NCB ${r.ncb_percent}%` : "Without NCB"} · Zone {r.zone}
                   {r.od_discount_percent != null && <> · <b>OD disc {r.od_discount_percent}%</b></>} · {r.addons.length} add-on(s)</div>
               </button>

@@ -16,13 +16,14 @@ import { ROLE_LABEL, useAgentGroups, useBrokers, useMeta } from "@/lib/auth";
 import { errorMessage, fmtDate } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { CommissionHold, Credentials, User, UserCreate } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 /** Holds that hide (or will hide) rates on this partner's rate card: all-partner holds, holds naming them, or their group. */
 const holdsFor = (u: User, holds: CommissionHold[], today: string) => holds.filter((h) =>
   (!h.released_on || h.released_on > today)
   && ((!h.agent_ids.length && !h.agent_groups.length) || h.agent_ids.includes(u.id) || (!!u.agent_group && h.agent_groups.includes(u.agent_group))));
-const holdLabel = (h: CommissionHold) => `${h.insurer ?? "All companies"} · ${h.product ?? h.product_type ?? "All products"}${h.reason ? ` — ${h.reason}` : ""}`;
+const holdLabel = (h: CommissionHold) => `${h.insurer ?? "All companies"} · ${productLabel(h.product) ?? h.product_type ?? "All products"}${h.reason ? ` — ${h.reason}` : ""}`;
 
 interface FormState {
   full_name: string;

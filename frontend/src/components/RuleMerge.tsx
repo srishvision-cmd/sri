@@ -8,8 +8,9 @@ import { apiGet, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { MergeAllResult, MergeGroup, MergeIn, MergeLogEntry, MergeResult, RuleKind } from "@/lib/types";
+import { productLabel } from "@/lib/productNames";
 
-const list = (v: string[], all: string) => (v.length ? v.join(", ") : all);
+const list = (v: string[], all: string) => (v.length ? productLabel(v.join(", ")) : all);
 
 /** "Find mergeable rules": groups differing only in vehicle age (GCV / PCV sub-products = one family), merged into one rule after a dry run. */
 export function RuleMergeButton({ kind }: { kind: RuleKind }) {
