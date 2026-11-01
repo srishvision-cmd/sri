@@ -1921,6 +1921,8 @@ export interface AddonCond {
   fuel?: string | null;
   age_band?: string | null;
   zone?: string | null;
+  rto_code?: string | null;
+  rto_base?: string | null;
 }
 export interface AddonHoldLine {
   cover: string;
@@ -1954,9 +1956,11 @@ export interface AddonMatchLine {
   status: "matched" | "partial";
   memory: AddonMemory;
   differs: string[];
+  rto_base?: string | null;
 }
 export interface AddonMatchOut {
   by_insurer: Record<string, AddonMatchLine[]>;
+  rto_base: Record<string, string | null>;
 }
 
 export interface InsurerInputs {
@@ -2284,6 +2288,8 @@ export interface RateMemoryIn {
   basic_tp_premium?: number | null;
   addons: MemoryAddon[];
   reg_no?: string | null;
+  rto_code?: string | null;
+  rto_base?: string | null;
   idv?: number | null;
   source_ref?: string | null;
   rate_source?: string | null;

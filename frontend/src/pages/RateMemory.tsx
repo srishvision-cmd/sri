@@ -91,6 +91,7 @@ function VerifyForm({ initial, extracted, editId, onDone }: { initial: Draft; ex
         <Field label="NCB" req><div className="flex h-9 items-center gap-2"><SimpleSelect testId="rm-ncb" className="h-9 w-36" value={d.ncb_applicable ? "with" : "without"} onChange={(x) => setD((p) => ({ ...p, ncb_applicable: x === "with", ncb_percent: x === "with" ? p.ncb_percent : 0 }))} placeholder="With / Without" options={[{ value: "without", label: "Without NCB" }, { value: "with", label: "With NCB" }]} />
           {d.ncb_applicable && <Input data-testid="rm-ncb_percent" type="number" className="h-9 w-20" value={d.ncb_percent} onChange={(e) => set("ncb_percent", num(e.target.value) ?? 0)} />}{d.ncb_applicable && "%"}</div></Field>
         <Field label="Zone" req><SimpleSelect testId="rm-zone" className="h-9 w-full" value={d.zone} onChange={(x) => set("zone", x)} placeholder="A / B / C" options={opt(["A", "B", "C"])} /></Field>
+        <Field label="RTO Code">{inp("rto_code")}</Field>
         <Field label="Make" req>{inp("make")}</Field>
         <Field label="Model" req>{inp("model")}</Field>
         <Field label="Variant">{inp("variant")}</Field>
@@ -194,7 +195,7 @@ export default function RateMemoryScreen() {
                   <span className="text-[#334155]">{a.basis === "rate" || (a.basis === "unknown" && a.rate_percent != null) ? `${a.rate_percent ?? "—"}% of IDV` : a.basis === "fixed" ? `Fixed ₹${a.premium ?? "—"} (verify before reuse)` : `₹${a.premium ?? "—"} (basis not clear — verify)`}</span></div>) : <span className="text-slate-500">None</span>}</div>
                 <div className="space-y-0.5"><p className="mb-1 font-semibold">Source & audit</p>
                   <div>Source: {r.source_ref ?? "—"} ({r.rate_source ?? "—"}) · verified {r.verification_date ?? "—"}</div>
-                  <div>Basic OD rate: {r.basic_od_rate_percent ?? "—"}% · Basic TP: {r.basic_tp_premium ?? "—"} · Reg: {r.reg_no ?? "—"} · IDV (ref only): {r.idv ?? "—"}</div>
+                  <div>Basic OD rate: {r.basic_od_rate_percent ?? "—"}% · Basic TP: {r.basic_tp_premium ?? "—"} · Reg: {r.reg_no ?? "—"} · RTO: {r.rto_code ?? "—"} · <b data-testid={`rm-rto-base-${r.id}`}>RTO Base: {r.rto_base ?? "not in App Master"}</b> · IDV (ref only): {r.idv ?? "—"}</div>
                   {r.history.map((h, i) => <div key={i} className="text-[11.5px] text-[#64748B]">{new Date(h.at).toLocaleString("en-IN")} · {h.by_name} · {h.action}{Object.keys(h.changes).length ? ` (${Object.keys(h.changes).join(", ")})` : ""}</div>)}
                 </div>
               </div>)}

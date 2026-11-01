@@ -9,12 +9,13 @@ from typing import Optional
 from lib.auth import current_user, require_roles
 from lib.dates import today_iso
 from lib.db import db
+from lib.rto_base import rto_resolver
 from models.addon_memory import COND_KEYS, AddonHoldIn, AddonMemoryEdit, AddonMatchIn, AddonMatchLine, AddonMatchOut, AddonMemory
 from models.common import now_utc
 from models.user import User
 
 router = APIRouter(prefix="/calculator/addon-memory", tags=["addon-memory"])
-LABEL = {"product_type": "Product", "product_code": "Sub category", "make": "Make", "model": "Model", "fuel": "Fuel", "age_band": "Vehicle age", "zone": "Zone"}
+LABEL = {"product_type": "Product", "product_code": "Sub category", "make": "Make", "model": "Model", "fuel": "Fuel", "age_band": "Vehicle age", "zone": "Zone", "rto_base": "RTO Base"}
 
 
 def _n(s) -> str:
@@ -28,6 +29,7 @@ def _key(insurer: str, cover: str, cond: dict) -> dict:
 @router.post("/hold", response_model=List[AddonMemory])
 async def hold(body: AddonHoldIn, user: User = Depends(current_user)):
     """Hold & Save for ONE insurer: upserts only that insurer's lines (same insurer + cover + conditions) — never another insurer's."""
+    body.cond.rto_base = (await rto_resolver()).base(body.cond.rto_code, body.insurer)
     cond = body.cond.model_dump()
     out: List[AddonMemory] = []
     for ln in body.lines:
@@ -57,20 +59,26 @@ async def match(body: AddonMatchIn, _: User = Depends(current_user)):
     """Per insurer + cover: 'matched' only when EVERY condition is equal; otherwise the closest row for the same insurer,
     product and sub category is offered as 'partial' (for confirmation, never auto-applied)."""
     cond = body.cond.model_dump()
-    want = {k: _n(cond.get(k)) for k in COND_KEYS}
+    rto = await rto_resolver()
     res: Dict[str, List[AddonMatchLine]] = {}
+    bases: Dict[str, Optional[str]] = {}
     today = today_iso()
     for ins in body.insurers:
+        bases[ins] = rto.base(cond.get("rto_code"), ins)  # insurer-specific RTO groups first
+        want = {k: _n(cond.get(k)) for k in COND_KEYS} | {"rto_base": _n(bases[ins])}
         live = {"deleted": {"$ne": True}, "$or": [{"expires_on": None}, {"expires_on": {"$exists": False}}, {"expires_on": {"$gte": today}}]}
         rows = await db.addon_memory.find({"insurer_n": _n(ins), "product_type_n": want["product_type"], "product_code_n": want["product_code"], **live}, {"_id": 0}).sort("saved_at", -1).to_list(2000)
         best: Dict[str, tuple] = {}
         for r in rows:
+            if "rto_base_n" not in r:  # saved before RTO Base: read it from the saved RTO via App Master
+                r["rto_base"] = rto.base(r.get("rto_code"), r["insurer"])
+                r["rto_base_n"] = _n(r["rto_base"])
             diff = [k for k in COND_KEYS if r.get(f"{k}_n", "") != want[k]]
             if r["cover"] not in best or len(diff) < len(best[r["cover"]][1]):
                 best[r["cover"]] = (r, diff)
         res[ins] = [AddonMatchLine(cover=c, status="partial" if diff else "matched", memory=AddonMemory(**r),
-                                   differs=[f"{LABEL[k]} (saved: {r.get(k) or '—'})" for k in diff]) for c, (r, diff) in best.items()]
-    return AddonMatchOut(by_insurer=res)
+                                   differs=[f"{LABEL[k]} (saved: {r.get(k) or '—'})" for k in diff], rto_base=bases[ins]) for c, (r, diff) in best.items()]
+    return AddonMatchOut(by_insurer=res, rto_base=bases)
 
 
 admin = require_roles("admin")

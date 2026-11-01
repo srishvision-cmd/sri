@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from models.common import UtcDatetime
 
 AddonBasis = Literal["percent", "flat"]  # % of IDV | Flat Amount
-COND_KEYS = ["product_type", "product_code", "make", "model", "fuel", "age_band", "zone"]  # + insurer + cover → the memory key
+COND_KEYS = ["product_type", "product_code", "make", "model", "fuel", "age_band", "zone", "rto_base"]  # + insurer + cover → the memory key
 
 
 class AddonCond(BaseModel):
@@ -17,6 +17,8 @@ class AddonCond(BaseModel):
     fuel: Optional[str] = None
     age_band: Optional[str] = None
     zone: Optional[str] = None
+    rto_code: Optional[str] = None  # quote RTO → RTO Base via App Master (raw codes need not be equal)
+    rto_base: Optional[str] = None  # set by the server — never trusted from the client
 
 
 class AddonHoldLine(BaseModel):
@@ -50,6 +52,8 @@ class AddonMemory(BaseModel):
     fuel: Optional[str] = None
     age_band: Optional[str] = None
     zone: Optional[str] = None
+    rto_code: Optional[str] = None
+    rto_base: Optional[str] = None
     source: str
     saved_by_name: str
     saved_at: UtcDatetime
@@ -74,7 +78,9 @@ class AddonMatchLine(BaseModel):
     status: Literal["matched", "partial"]
     memory: AddonMemory
     differs: List[str] = []  # partial only: "Fuel (saved: Petrol)"
+    rto_base: Optional[str] = None  # RTO Base compared for this insurer
 
 
 class AddonMatchOut(BaseModel):
     by_insurer: Dict[str, List[AddonMatchLine]] = {}
+    rto_base: Dict[str, Optional[str]] = {}  # insurer → the quote's RTO Base

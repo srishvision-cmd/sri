@@ -73,7 +73,7 @@ function AddonTab() {
           <div className="overflow-x-auto rounded-md border border-[#E2E8F0]">
             <table className="w-full min-w-[980px] text-[12px]">
               <thead className="bg-[#F8FAFC] text-left text-[#475569]"><tr>
-                {["Cover / Bundle", "Basis", "Rate / Amount", "Product · Sub category", "Make · Model", "Fuel · Age · Zone", "Expiry", "Saved", ""].map((h) => <th key={h} className="px-2 py-1.5 font-semibold">{h}</th>)}
+                {["Cover / Bundle", "Basis", "Rate / Amount", "Product · Sub category", "Make · Model", "Fuel · Age · Zone · RTO Base", "Expiry", "Saved", ""].map((h) => <th key={h} className="px-2 py-1.5 font-semibold">{h}</th>)}
               </tr></thead>
               <tbody>
                 {items.map((r) => {
@@ -97,7 +97,7 @@ function AddonTab() {
                       )}
                       <td className="px-2 py-1.5">{r.product_type}<div className="text-[11px] text-[#64748B]">{r.product_code ?? "—"}</div></td>
                       <td className="px-2 py-1.5">{r.make ?? "—"}<div className="text-[11px] text-[#64748B]">{r.model ?? "—"}</div></td>
-                      <td className="px-2 py-1.5 text-[11px]">{r.fuel ?? "—"} · {r.age_band ?? "—"} · {r.zone ? `Zone ${r.zone}` : "—"}</td>
+                      <td className="px-2 py-1.5 text-[11px]">{r.fuel ?? "—"} · {r.age_band ?? "—"} · {r.zone ? `Zone ${r.zone}` : "—"}<div data-testid={`memory-rto-base-${r.id}`}>RTO Base: {r.rto_base ?? "—"}{r.rto_code ? ` (${r.rto_code})` : ""}</div></td>
                       <td className="px-2 py-1.5">{edit === r.id ? <Input data-testid="memory-edit-expiry" type="date" className="h-8 w-36" value={d.expires} onChange={(e) => setD({ ...d, expires: e.target.value })} />
                         : <span className={cn(expired && "font-semibold text-[#DC2626]")} data-testid={`memory-expiry-${r.id}`}>{r.expires_on ? `${r.expires_on}${expired ? " (expired)" : ""}` : "No expiry"}</span>}</td>
                       <td className="px-2 py-1.5 text-[11px] text-[#64748B]">{new Date(r.saved_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}<div>{r.saved_by_name} · {r.source}</div></td>

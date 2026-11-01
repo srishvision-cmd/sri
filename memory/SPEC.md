@@ -642,3 +642,7 @@ Calculator: Make/Model dropdowns merge Calculator Masters make_models + vehicle 
 ## Quote Memory Manager (admin, /calculator/memory)
 Tabs: Add-on Rates (by insurer: edit basis / rate / flat / expiry, soft delete; expired or deleted rates are not matched) and Vehicle Price Master (search, import price list, remove).
 API: GET /api/calculator/addon-memory?insurer · PUT /{id} · DELETE /{id} (admin).
+
+## RTO Base in Insurer Quote Memory (rate_memory + addon_memory)
+lib/rto_base.py resolves an RTO code / reg no / RTO name → RTO Base from App Master only: Commission Grid → RTO groups (company_zones; same-insurer group first, then all-company), then Masters RTO_ZONES (Chennai RTOs / Coimbatore RTOs / ROTN). Names normalised ("Chennai RTOs" → "Chennai", "ROTN (Rest of Tamil Nadu)" → "ROTN").
+Saved on every memory record (`rto_base`, plus `rto_code`); matching compares RTO Base, not raw codes (TN09 record matches a TN01 quote). Older records without rto_base are resolved from their saved RTO / reg no at match time. All other conditions unchanged. Match responses return the compared rto_base; shown on add-on cards, Memory Manager and the Insurer Quote Memory list.

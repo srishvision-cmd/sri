@@ -933,7 +933,7 @@ export default function Calculator() {
                 <p className="mt-1.5 flex justify-center gap-6 text-[11px] text-[#334155]"><span className="flex items-center gap-1"><Mark a="available" testId="calc-legend-yes" /> Available (Yes)</span><span className="flex items-center gap-1"><Mark a="not_available" testId="calc-legend-no" /> Not Available (No)</span><span className="flex items-center gap-1"><Mark a="unknown" testId="calc-legend-unknown" /> Unknown / Unverified</span></p>
               </div>
               {hasOD && <AddonPricingSection cols={cols} inp={inp} setIn={setIn} qOf={qOf} covers={covers} idv={v.idv} setIdv={(x) => { setIdvManual(true); set("idv", x); }} quoteId={savedId}
-                cond={{ product_type: v.product_type, product_code: v.product_code ?? null, make: v.make ?? null, model: v.model ?? null, fuel: v.fuel ?? null, age_band: ageBand(v.manufacture_year, v.registration_date), zone: zoneShown === "—" ? null : zoneShown }}
+                cond={{ product_type: v.product_type, product_code: v.product_code ?? null, make: v.make ?? null, model: v.model ?? null, fuel: v.fuel ?? null, age_band: ageBand(v.manufacture_year, v.registration_date), zone: zoneShown === "—" ? null : zoneShown, rto_code: v.rto_code ?? null }}
                 head={(n) => <InsurerHead name={n} has={hasLogo(n)} />} />}
             </div>
           )}

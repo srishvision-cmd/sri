@@ -9,6 +9,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
+from lib.rto_base import RtoBaseResolver, rto_resolver
 from lib.auth import require_roles
 from lib.db import db
 from lib.ocr import extract_motor_doc
@@ -62,6 +63,7 @@ async def approve(body: RateMemoryIn, user: User = Depends(verifier)):
         raise HTTPException(status_code=400, detail="Vehicle age slab 'to' must be greater than 'from'")
     if not body.ncb_applicable and body.ncb_percent:
         raise HTTPException(status_code=400, detail="NCB % must be 0 when 'Without NCB' is selected")
+    body.rto_base = (await rto_resolver()).base(body.rto_code or body.reg_no, body.insurer)
     m = RateMemory(**body.model_dump(), verified_by_name=user.full_name,
                    history=[RateMemoryHistory(at=now_utc(), by_name=user.full_name, action="approved")])
     await db.rate_memory.insert_one(m.model_dump())
@@ -93,6 +95,7 @@ async def edit(id: str, body: RateMemoryIn, user: User = Depends(verifier)):
     old = await db.rate_memory.find_one({"id": id, "deleted": {"$ne": True}}, {"_id": 0})
     if not old:
         raise HTTPException(status_code=404, detail="Memory record not found")
+    body.rto_base = (await rto_resolver()).base(body.rto_code or body.reg_no, body.insurer)
     new = body.model_dump(exclude={"original_extracted"})
     changes = {k: {"from": old.get(k), "to": v} for k, v in new.items() if old.get(k) != v}
     hist = RateMemoryHistory(at=now_utc(), by_name=user.full_name, action="edited", changes=changes).model_dump()
@@ -120,7 +123,7 @@ async def bulk_delete(ids: List[str], user: User = Depends(admin)):
     return {"deleted": r.modified_count}
 
 
-def strict_match(rec: dict, m: MatchIn) -> bool:
+def strict_match(rec: dict, m: MatchIn, rto: Optional[RtoBaseResolver] = None) -> bool:
     """Every condition must be equal; age must fall inside the record's own insurer slab; IDV is never compared."""
     if not (_n(rec["insurer"]) == _n(m.insurer) and rec["product_type"] == m.product_type and _n(rec["product_code"]) == _n(m.product_code)
             and rec["policy_type"] == m.policy_type and rec["zone"] == m.zone and _n(rec["make"]) == _n(m.make) and _n(rec["model"]) == _n(m.model)
@@ -130,6 +133,10 @@ def strict_match(rec: dict, m: MatchIn) -> bool:
         return False
     if rec.get("variant") and m.variant and _n(rec["variant"]) != _n(m.variant):
         return False
+    if rto is not None:  # RTO Base (App Master) must be the same — raw RTO codes may differ
+        rec_base = rec.get("rto_base") or rto.base(rec.get("rto_code") or rec.get("reg_no"), rec["insurer"])
+        if _n(rec_base) != _n(rto.base(m.rto_code or m.reg_no, m.insurer)):
+            return False
     return True
 
 
@@ -139,8 +146,10 @@ async def match(body: MatchIn, _: User = Depends(require_roles("admin", "backoff
     if missing:
         return MatchOut(status="insufficient", message=INSUFFICIENT, missing=missing)
     cands = await db.rate_memory.find({"product_type": body.product_type, "policy_type": body.policy_type, "zone": body.zone, "deleted": {"$ne": True}}, {"_id": 0}).to_list(2000)
-    hits = [RateMemory(**c) for c in cands if strict_match(c, body)]
+    rto = await rto_resolver()
+    base = rto.base(body.rto_code or body.reg_no, body.insurer)
+    hits = [RateMemory(**c) for c in cands if strict_match(c, body, rto)]
     hits.sort(key=lambda r: r.verified_at, reverse=True)
     if not hits:
-        return MatchOut(status="no_match", message="No verified historical rate matches all conditions")
-    return MatchOut(status="match", message="Verified historical rate found — suggestion only, confirm before use", matches=hits[:5])
+        return MatchOut(status="no_match", message="No verified historical rate matches all conditions", rto_base=base)
+    return MatchOut(status="match", message=f"Verified historical rate found{f' · RTO Base {base}' if base else ''} — suggestion only, confirm before use", matches=hits[:5], rto_base=base)

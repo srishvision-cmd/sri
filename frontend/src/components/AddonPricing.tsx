@@ -108,7 +108,7 @@ export function AddonPricingSection({ cols, inp, setIn, qOf, covers, idv, setIdv
         </span>
       </div>
       <div className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
-        {cols.map((n) => <InsurerCard key={n} name={n} i={inp(n)} q={qOf(n)} covers={covers} matches={byIns?.[n] ?? []} matched={!!byIns}
+        {cols.map((n) => <InsurerCard key={n} name={n} i={inp(n)} q={qOf(n)} covers={covers} matches={byIns?.[n] ?? []} matched={!!byIns} rtoBase={match.data?.rto_base?.[n] ?? null}
           setIn={(patch) => setIn(n, patch)} idv={idv} cond={cond} quoteId={quoteId} head={head(n)} />)}
       </div>
     </section>
@@ -120,8 +120,8 @@ const fromMemory = (m: AddonMemory, saved: boolean): AddonPriceLine => ({
   source: "memory", memory_id: m.id, saved_at: m.saved_at, saved_by_name: m.saved_by_name, saved,
 });
 
-function InsurerCard({ name, i, q, covers, matches, matched, setIn, idv, cond, quoteId, head }: {
-  name: string; i: InsurerInputs; q: InsurerQuote | undefined; covers: string[]; matches: AddonMatchLine[]; matched: boolean;
+function InsurerCard({ name, i, q, covers, matches, matched, rtoBase, setIn, idv, cond, quoteId, head }: {
+  name: string; i: InsurerInputs; q: InsurerQuote | undefined; covers: string[]; matches: AddonMatchLine[]; matched: boolean; rtoBase: string | null;
   setIn: (p: Partial<InsurerInputs>) => void; idv: number | null | undefined; cond: AddonCond; quoteId: string | null; head: React.ReactNode;
 }) {
   const p: AddonPricing = i.addon_pricing ?? { lines: {}, calc_idv: idv ?? null };
@@ -181,6 +181,7 @@ function InsurerCard({ name, i, q, covers, matches, matched, setIn, idv, cond, q
           <status.icon className="size-4" /><span><b className="block leading-tight">{status.t}</b>{status.s}</span>
         </span>
       </div>
+      <p className="mb-1 text-[11px] text-[#475569]" data-testid={`addon-rto-base-${slug(name)}`}>RTO Base (App Master): <b>{rtoBase ?? (cond.rto_code ? `${cond.rto_code} not in any RTO group` : "—")}</b>{cond.rto_code ? ` · RTO ${cond.rto_code}` : ""}</p>
       <label className="mb-2 flex items-center gap-2 text-[12px] text-[#334155]">Insurer Portal IDV (₹)
         <Input data-testid={`addon-portal-idv-${slug(name)}`} type="number" className="h-8 w-36 font-mono" value={p.portal_idv ?? ""} onChange={(e) => setPortalIdv(num(e.target.value))} />
       </label>
@@ -239,7 +240,7 @@ function InsurerCard({ name, i, q, covers, matches, matched, setIn, idv, cond, q
         <Save className="size-4" />{hold.isPending ? "Saving…" : `Hold & Save Add-ons (${name})`}
       </Button>
       <p className={cn("mt-2 rounded-md border px-2 py-1.5 text-[11px]", tone)} data-testid={`addon-memory-note-${slug(name)}`}>
-        {status.tone === "green" ? <>This rate is {fromMem.length ? "applied from" : "saved to"} Insurer Quote Memory.{last && <span className="block text-[10px] opacity-80">Saved on {new Date(last.saved_at!).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}{last.saved_by_name ? ` · Updated by ${last.saved_by_name}` : ""}</span>}</>
+        {status.tone === "green" ? <>This rate is {fromMem.length ? "applied from" : "saved to"} Insurer Quote Memory{rtoBase ? ` · matched on RTO Base ${rtoBase}` : ""}.{last && <span className="block text-[10px] opacity-80">Saved on {new Date(last.saved_at!).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}{last.saved_by_name ? ` · Updated by ${last.saved_by_name}` : ""}</span>}</>
           : status.tone === "blue" ? "Rate calculated and ready to save for this insurer. Saved only after Hold & Save."
           : partial.size ? "Only a partial match was found — confirm with Use, or enter portal values."
           : "No matching rate found in Insurer Quote Memory. Enter portal add-on premiums and save for future quotes."}

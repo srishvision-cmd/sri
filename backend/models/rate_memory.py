@@ -37,6 +37,8 @@ class RateMemoryIn(BaseModel):
     basic_tp_premium: Optional[float] = Field(default=None, ge=0)
     addons: List[MemoryAddon] = []
     reg_no: Optional[str] = None
+    rto_code: Optional[str] = None  # RTO of the source quote (else read from reg_no)
+    rto_base: Optional[str] = None  # set by the server from App Master RTO groups / zones (e.g. Chennai, Coimbatore, ROTN)
     idv: Optional[float] = None  # reference only
     source_ref: Optional[str] = Field(default=None, max_length=200)  # insurer quote / tariff reference + file name
     rate_source: Optional[str] = Field(default=None, max_length=120)  # e.g. "Insurer quotation PDF", "Portal screenshot"
@@ -86,10 +88,13 @@ class MatchIn(BaseModel):
     model: Optional[str] = None
     variant: Optional[str] = None
     fuel: Optional[str] = None
+    rto_code: Optional[str] = None  # quote RTO (or reg no) → RTO Base via App Master
+    reg_no: Optional[str] = None
 
 
 class MatchOut(BaseModel):
     status: Literal["match", "no_match", "insufficient"]
     message: str
+    rto_base: Optional[str] = None  # the quote's RTO Base that was compared
     missing: List[str] = []
     matches: List[RateMemory] = []
