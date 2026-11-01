@@ -212,7 +212,7 @@ export default function AppShell() {
               const shut = openGroup !== g.key;
               const active = g.items.some((n) => !n.noActive && (n.to === "/" || n.to === "/calculator" ? location.pathname === n.to : location.pathname.startsWith(n.to)));
               return (
-                <section key={g.key} data-testid={`nav-group-${g.key}`} data-active={active || undefined} className="min-w-0 shrink-0 py-2 md:min-w-[190px] md:px-3 md:first:pl-0 lg:flex-1">
+                <section key={g.key} data-testid={`nav-group-${g.key}`} data-active={active || undefined} className="min-w-0 shrink-0 py-2 md:min-w-[190px] md:px-3 md:first:pl-0 lg:flex-[1_0_auto]">
                   <button type="button" onClick={() => toggle(g.key)} data-testid={`nav-group-toggle-${g.key}`} aria-expanded={!shut}
                     className={cn("relative flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[14.5px] font-semibold transition-colors duration-150",
                       !shut && "mb-1", active ? "bg-[#ECFDF3] text-[#166534]" : "text-[#0F2747] hover:bg-[#F8FAFC]")}>
