@@ -440,6 +440,10 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
         incomplete.append(f"CNG/LPG Kit = Yes but fuel is {v.fuel or 'not selected'} — select CNG or LPG as the fuel")
     elif kit_applies(v) and not v.kit_type:
         incomplete.append("Select the CNG/LPG kit type — Internal (factory-fitted) or External (retrofitted)")
+    elif kit_ext_product(v) and not v.electric and v.cng_kit and not v.kit_type:
+        incomplete.append("Select the CNG/LPG kit type — Internal (factory-fitted) or External (retrofitted)")
+    elif kit_ext_product(v) and not v.electric and v.cng_kit and v.kit_type == "External" and not v.kit_idv:
+        incomplete.append("Enter the External CNG/LPG kit IDV / declared value")
     elif kit_ext_product(v) and not v.electric and kit_fuel(v) and not v.cng_kit:  # warning only — the ₹60 kit TP liability still applies to CNG/LPG fuel
         reasons.append(f"Fuel is {v.fuel} but CNG/LPG Kit = No — please verify (the compulsory ₹{s.kit_tp_liability:g} kit TP liability applies to CNG/LPG).")
     if has_od:
@@ -507,13 +511,12 @@ def compute(v: VehicleDetails, inp: InsurerInputs, ctx: dict) -> InsurerQuote:
             applied["kit"] = {**how, "kit_type": v.kit_type, "fuel": v.fuel, "amount": _f(k), "settings_version": ctx.get("settings_version")}
         elif kit_ext_applies(v) and applied.get("od_rate"):  # Private Car / PCV Taxi / GCV Truck: ONE kit method, part of Basic OD (discount + NCB apply to vehicle + kit OD)
             veh_od = D(str(b.base_od))
-            if (v.kit_idv or 0) > 0:
+            if v.cng_kit and v.kit_type == "External" and (v.kit_idv or 0) > 0:  # retrofitted kit with declared value → 4% of kit IDV
                 k, how = _m(D(str(v.kit_idv)) * D(str(s.kit_external_od_rate_percent)) / 100), {"method": "declared_kit_value", "percent": s.kit_external_od_rate_percent, "on": v.kit_idv}
             elif v.product_type != "GCV":
                 k, how = _m(veh_od * D(str(s.kit_undeclared_od_loading_percent)) / 100), {"method": "loading", "percent": s.kit_undeclared_od_loading_percent, "on": _f(veh_od)}
-            else:
+            else:  # GCV Truck: kit OD only on a declared external kit value (internal kit is part of the vehicle IDV)
                 k, how = D(0), {"method": "none"}
-                reasons.append(f"Enter the declared CNG/LPG gas-kit value to add the {s.kit_external_od_rate_percent:g}% kit OD")
             if k > 0:
                 basic += k
                 b.kit_od = _f(k)
