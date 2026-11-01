@@ -2,7 +2,7 @@ import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-route
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { MonthExtBanner } from "@/components/MonthExtBanner";
 import { ArrowLeft, BadgePercent, Bot, CalendarClock, Database, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -93,9 +93,25 @@ export default function AppShell() {
   const [pwOpen, setPwOpen] = useState(false);
   // one section open at a time; every section starts collapsed and closes again after a page is picked
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const scrollFrom = useRef<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false); // mobile
-  useEffect(() => { setMenuOpen(false); setOpenGroup(null); }, [location.pathname]);
-  const toggle = (k: string) => setOpenGroup((o) => (o === k ? null : k));
+  useEffect(() => { setMenuOpen(false); setOpenGroup(null); scrollFrom.current = null; }, [location.pathname]);
+  // Tree-view groups: opening may scroll down to reveal the expanded list; closing smoothly restores the scroll position
+  // the user started from. Pure UI — no route change, reload or page-state reset (destination links inside stay links).
+  const toggle = (k: string) => {
+    const closing = openGroup === k;
+    if (closing) {
+      setOpenGroup(null);
+      if (scrollFrom.current != null) { const y = scrollFrom.current; scrollFrom.current = null; requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "smooth" })); }
+      return;
+    }
+    if (scrollFrom.current == null) scrollFrom.current = window.scrollY;
+    setOpenGroup(k);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-testid="nav-group-items-${k}"]`);
+      if (el && el.getBoundingClientRect().bottom > window.innerHeight) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }));
+  };
   const groups = GROUPS.map((g) => ({ ...g, items: navItems.filter((n) => n.group === g.key) })).filter((g) => g.items.length);
   const link = (n: NavItem) => (
     <NavLink key={n.testId} to={n.to} end={n.to === "/" || n.to === "/calculator"} data-testid={n.testId}
@@ -205,7 +221,7 @@ export default function AppShell() {
                     <span className="flex-1 whitespace-nowrap">{g.label}</span>
                     <ChevronDown className={cn("size-4 shrink-0 text-[#64748B] transition-transform duration-200", shut && "-rotate-90")} />
                   </button>
-                  {!shut && <div className="flex flex-col gap-0.5">{g.items.map(link)}</div>}
+                  {!shut && <div className="flex flex-col gap-0.5" data-testid={`nav-group-items-${g.key}`}>{g.items.map(link)}</div>}
                 </section>
               );
             })}

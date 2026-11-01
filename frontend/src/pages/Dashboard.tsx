@@ -329,6 +329,16 @@ export default function Dashboard() {
         </p>
       )}
 
+      <nav className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7" data-testid="dashboard-quick-actions">
+        {QUICK.filter((q) => q.roles.includes(me.role)).map((q) => (
+          <Link key={q.testId} to={q.to} data-testid={q.testId} title={q.title}
+            className="card-soft group flex items-center gap-3 px-3.5 py-3.5 transition-[transform,border-color] duration-150 hover:-translate-y-0.5 hover:border-[#16A34A]/50">
+            <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", ICON_TONES[q.tone])}><q.icon className="size-5" /></span>
+            <span className="text-[13px] font-medium leading-snug text-[#0F2747]">{q.label}</span>
+          </Link>
+        ))}
+      </nav>
+
 
       {me.role === "agent" && <HoldNotice />}
       {me.role === "admin" && <ApprovalAlert />}
@@ -371,16 +381,6 @@ export default function Dashboard() {
       </div>
 
       <TrendCard d={cmp} trend={trend} setTrend={setTrend} />
-
-      <nav className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7" data-testid="dashboard-quick-actions">
-        {QUICK.filter((q) => q.roles.includes(me.role)).map((q) => (
-          <Link key={q.testId} to={q.to} data-testid={q.testId} title={q.title}
-            className="card-soft group flex items-center gap-3 px-3.5 py-3.5 transition-[transform,border-color] duration-150 hover:-translate-y-0.5 hover:border-[#16A34A]/50">
-            <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", ICON_TONES[q.tone])}><q.icon className="size-5" /></span>
-            <span className="text-[13px] font-medium leading-snug text-[#0F2747]">{q.label}</span>
-          </Link>
-        ))}
-      </nav>
 
       <section className="card-soft overflow-hidden" data-testid="recent-policies">
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">
