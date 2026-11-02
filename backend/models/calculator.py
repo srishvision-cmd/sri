@@ -564,6 +564,7 @@ class PreviewOut(BaseModel):
 class CalcMeta(BaseModel):
     products: List[str] = CALC_PRODUCTS
     product_subcategories: Dict[str, List[str]] = {}  # category → existing Product Master codes
+    pcv_kind_of: Dict[str, str] = {}  # PCV sub category → PCV Type (same map the server applies to every calculation / save)
     unmapped_products: List[str] = []  # Product Master codes with no verified calculator category (Admin review)
     tp_bands: List[dict] = []  # 1-year TP master rows in force (CC / GVW / seating dropdowns are built from these)
     rto_locations: Dict[str, str] = {}  # RTO code → location (from the existing RTO master)

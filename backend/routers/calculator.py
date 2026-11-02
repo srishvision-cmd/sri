@@ -472,7 +472,7 @@ async def meta(user: User = Depends(staff)):
     cfg = await _insurer_cfg()
     ins = [CalcInsurer(**{**cfg.get(n, {}), "name": n}) for n in await _insurer_names()]
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
-                    addon_covers=await _addon_names(), product_subcategories={c: active_products(v) for c, v in _subcats().items()}, unmapped_products=_unmapped() if user.role == "admin" else [],
+                    addon_covers=await _addon_names(), product_subcategories={c: active_products(v) for c, v in _subcats().items()}, pcv_kind_of=PCV_KIND_OF, unmapped_products=_unmapped() if user.role == "admin" else [],
                     tp_bands=[{"id": r["id"], **r["data"]} for r in (await _masters_today()).get("tp_rates", []) if int(r["data"].get("term_years") or 1) == 1],
                     rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES})
 

@@ -18,7 +18,8 @@ import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
 import { AddonPricingSection, ageBand } from "@/components/AddonPricing";
 import { depreciationFor, idvFrom, vehicleAgeMonths } from "@/lib/depreciation";
 
-const PCV_KIND_OF: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W" };
+// fallback only — the server map (meta.pcv_kind_of) is the source of truth and is applied to every calculation / save
+const PCV_KIND_FALLBACK: Record<string, VehicleDetails["pcv_kind"]> = { "PCV - Taxi": "Taxi", "PCV - Bus": "Bus", "PCV - School Bus": "School Bus", "PCV - 3W Auto": "3W", "PCV - Staff Bus": "Bus", "PCV - Maxi Cab": "Bus" };
 const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: string }[] = [
   { key: "Two Wheeler", label: "Two Wheeler", icon: Bike, color: "text-[#1E293B]" }, { key: "Private Car", label: "Private Car", icon: Car, color: "text-[#2563EB]" },
   { key: "PCV", label: "PCV (Bus/Taxi)", icon: Bus, color: "text-[#475569]" }, { key: "GCV", label: "GCV (Truck)", icon: Truck, color: "text-[#EA580C]" },
@@ -382,9 +383,18 @@ export default function Calculator() {
   };
   const coverFixed = v.product_type === "Private Car" || v.product_type === "Two Wheeler";
   const odYears = Number(/(\d)\s*\+\s*\d/.exec(v.product_code ?? "")?.[1] ?? 1);  // same rule as the engine's terms_of()
+  const kindOf = (code: string | null | undefined) => (code ? (meta.data?.pcv_kind_of ?? PCV_KIND_FALLBACK)[code] : undefined);
+  // keep PCV Type in step with the sub category everywhere (pick, load / edit of a saved quote, meta arriving late);
+  // a stale Taxi CC / kW band is cleared so no hidden Taxi value reaches the quote
+  const syncKind = v.product_type === "PCV" ? kindOf(v.product_code) : undefined;
+  const subName = productLabel(v.product_code ?? "").replace(/^PCV - /, "");
+  const pcvFixedLabel = !subName || subName === pcvKindLabel(v.pcv_kind) ? pcvKindLabel(v.pcv_kind) : `${subName} · ${v.pcv_kind} tariff`;
+  useEffect(() => {
+    if (syncKind) setV((p) => (p.pcv_kind === syncKind ? p : { ...p, pcv_kind: syncKind, cc: null }));
+  }, [syncKind]);
   const pickSub = (code: string) => setV((p) => ({ ...p, product_code: code || null,
     ...(coverFixed && code ? { policy_type: code.endsWith("SAOD") ? "SAOD" : code.endsWith("SATP") ? "SATP" : "Package" } : {}),
-    ...(PCV_KIND_OF[code] ? { pcv_kind: PCV_KIND_OF[code] } : {}), ...(p.product_code !== code ? { cc: null } : {}) }));  // subtype change clears the CC / kW band
+    ...(kindOf(code) ? { pcv_kind: kindOf(code)! } : {}), ...(p.product_code !== code ? { cc: null } : {}) }));  // subtype change clears the CC / kW band
   const isGCV = v.product_type === "GCV";
   const settings = meta.data?.settings;
   const evTpRaw = v.electric && v.product_type === "PCV" ? quotes.find((q) => q.applied?.tp_rate)?.applied.tp_rate : undefined;
@@ -535,7 +545,7 @@ export default function Calculator() {
             {isGCV && !gvw3w && <Field label="GCV Class (insurer sheet)"><SimpleSelect testId="calc-gcv-class" className="w-full" value={v.gcv_class ?? ""} onChange={(x) => set("gcv_class", (x || null) as VehicleDetails["gcv_class"])} placeholder="LCV / MCV / HCV" options={[{ value: "", label: "Not specified" }, ...["LCV", "MCV", "HCV"].map((k) => ({ value: k, label: k }))]} /></Field>}
             {isGCV && !gvw3w && <Field label="Hazardous goods"><SimpleSelect testId="calc-gcv-hazardous" className="w-full" value={v.hazardous == null ? "" : v.hazardous ? "yes" : "no"} onChange={(x) => set("hazardous", x === "" ? null : x === "yes")} placeholder="Not specified" options={[{ value: "", label: "Not specified" }, { value: "no", label: "No" }, { value: "yes", label: "Yes" }]} /></Field>}
             {isGCV && <Field label="Carrier"><SimpleSelect testId="calc-gcv-carrier" className="w-full" value={v.gcv_carrier} onChange={(x) => set("gcv_carrier", x as VehicleDetails["gcv_carrier"])} placeholder="Carrier" options={[{ value: "Public", label: "Public carrier" }, { value: "Private", label: "Private carrier" }]} /></Field>}
-            {v.product_type === "PCV" && <Field label="PCV Type" req>{pcvFixed ? <Input data-testid="calc-pcv-kind-fixed" readOnly className="h-9 bg-[#F1F5F9]" value={pcvKindLabel(v.pcv_kind)} title="Set by the Product Sub Category" />
+            {v.product_type === "PCV" && <Field label="PCV Type" req>{pcvFixed ? <Input data-testid="calc-pcv-kind-fixed" readOnly className="h-9 bg-[#F1F5F9]" value={pcvFixedLabel} title="Set by the Product Sub Category" />
               : <SimpleSelect testId="calc-pcv-kind" className="w-full" value={v.pcv_kind} onChange={(x) => setV((p) => ({ ...p, pcv_kind: x as VehicleDetails["pcv_kind"], cc: null }))} placeholder="Type" options={["Taxi", "Bus", "School Bus", "3W"].map((k) => ({ value: k, label: pcvKindLabel(k) }))} />}</Field>}
             {v.product_type === "PCV" && <Field label="Seating as per RC (incl. driver)" req err={miss.seats}><Input data-testid="calc-seating-cv" type="number" min={1} className="h-9" value={v.seating ?? ""} onChange={(e) => set("seating", num(e.target.value))} />
               {!!v.seating && <span data-testid="calc-passengers" className="block text-[10px] text-[#64748B]">{Math.max(v.seating - 1, 0)} passenger(s) + 1 driver for TP</span>}</Field>}

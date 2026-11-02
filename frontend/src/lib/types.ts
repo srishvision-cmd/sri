@@ -2111,6 +2111,7 @@ export interface CalcSettingsDoc extends CalcSettings {
 export interface CalcMeta {
   products: CalcProduct[];
   product_subcategories: Record<string, string[]>;
+  pcv_kind_of?: Record<string, VehicleDetails["pcv_kind"]>;
   unmapped_products: string[];
   tp_bands: TpBand[];
   rto_locations: Record<string, string>;
