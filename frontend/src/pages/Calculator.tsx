@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bike, Bus, Car, Check, ChevronDown, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X } from "lucide-react";
@@ -133,9 +133,11 @@ export default function Calculator() {
   const [portalEdit, setPortalEdit] = useState(false);
   const [addonEdit, setAddonEdit] = useState(false);
   const [viewProducts, setViewProducts] = useState<string | null>(null);
-  const [yearAuto, setYearAuto] = useState(true);  // Manufacturing Year is blank or still derived from the Registration Date
+  const [yearAuto, setYearAuto] = useState(true);
+  const skipLoad = useRef(false);  // Manufacturing Year is blank or still derived from the Registration Date
 
   useEffect(() => {
+    if (existing.data && skipLoad.current) { skipLoad.current = false; return; }  // Undo of Clear All restored the unsaved form — keep it
     if (existing.data) {
       const ev = existing.data.vehicle;
       setYearAuto(ev.manufacture_year == null || ev.manufacture_year === yearOf(ev.registration_date));
@@ -322,13 +324,19 @@ export default function Calculator() {
   const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); nav("/calculator"); };
   /** Clear All: clean new quotation for the current product — the active form only; saved quotes, masters and insurer memory are untouched. */
   const clearAll = () => {
+    const snap = { v, ins, savedId, agentId, pdfPick, yearAuto, idvManual, otherMake, otherModel, editId };
     setV({ ...blankQuote(), product_type: v.product_type });
     setIns([]);
     setSavedId(null);
     if (me.role !== "agent") setAgentId("");
     clearExtras();
     if (editId) nav("/calculator");
-    toast.success("Form cleared — new quotation");
+    toast.success("Form cleared — new quotation", { duration: 8000, action: { label: "Undo", onClick: () => {
+      setV(snap.v); setIns(snap.ins); setSavedId(snap.savedId); setAgentId(snap.agentId); setPdfPick(snap.pdfPick);
+      setYearAuto(snap.yearAuto); setIdvManual(snap.idvManual); setOtherMake(snap.otherMake); setOtherModel(snap.otherModel);
+      if (snap.editId) { skipLoad.current = true; nav(`/calculator?id=${snap.editId}`); }
+      toast.info("Clear All undone — form restored");
+    } } });
   };
   const showComm = meta.data?.can_see_commission ?? false;
   const covers = meta.data?.addon_covers ?? [];
