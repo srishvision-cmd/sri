@@ -658,3 +658,8 @@ Frontend selects matched insurers (restricted ones skipped), fills Portal IDV an
 PolicyFields.issue_date ("Policy issued date", OCR-extracted from "Policy issued on" / date of issue; editable on policy review). Month Extension eligibility uses issue_date when present, else start_date (risk start); MonthExtInfo.issue_source records which one was used and is shown under the date on the Month Extension page.
 Existing uploads have no issue_date until it is typed on the policy (save re-evaluates) or the policy is re-extracted.
 - PCV Type sync: CalcMeta.pcv_kind_of (server PCV_KIND_OF: Taxi→Taxi, Bus→Bus, School Bus→School Bus, 3W Auto→3W, Staff Bus→Bus, Maxi Cab→Bus) drives the calculator; an effect keeps pcv_kind in step with the sub category (pick / load / edit) and clears a stale CC/kW band. Fixed PCV Type shows e.g. "Staff Bus · Bus tariff". Server already re-applies the map on every preview / save.
+
+## Insurer Portals → Policy Issuance User ID by Partner (Back Office only)
+Expanded portal row shows "Policy Issuance User ID by Partner" (components/PortalPartnerIds.tsx) only for role backoffice; API enforces backoffice-only (admin / agent get 403).
+Collections: portal_partner_ids (portal_id, insurer, partner_id/name/username, user_id, updated_by_name/at, soft-delete `deleted`), portal_partner_audit (added / changed / removed, old → new User ID, by_name/role, at).
+API: GET /api/portals/partner-ids/partners · GET/POST /api/portals/{portal_id}/partner-ids · PUT/DELETE /api/portals/partner-ids/{id}. Portal must be within the user's portal scope (same as the Insurer Portals list). Stores the User ID only — no passwords / OTPs. Duplicate partner + User ID for the same portal → 409.

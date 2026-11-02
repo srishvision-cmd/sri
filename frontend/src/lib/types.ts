@@ -2385,3 +2385,37 @@ export interface AddonExtractOut {
   file_name: string;
   insurers: ExtractedInsurer[];
 }
+
+export interface PartnerUserIdIn {
+  partner_id: string;
+  user_id: string;
+}
+export interface PartnerUserId {
+  id: string;
+  portal_id: string;
+  insurer: string;
+  partner_id: string;
+  partner_name: string;
+  partner_username: string | null;
+  user_id: string;
+  updated_by_name: string;
+  updated_at: string;
+}
+export interface PartnerOption {
+  id: string;
+  full_name: string;
+  username: string;
+}
+export interface PartnerUserIdAudit {
+  action: string;
+  partner_name: string;
+  old_user_id: string | null;
+  new_user_id: string | null;
+  by_name: string;
+  by_role: string;
+  at: string;
+}
+export interface PartnerUserIdList {
+  rows: PartnerUserId[];
+  audit: PartnerUserIdAudit[];
+}

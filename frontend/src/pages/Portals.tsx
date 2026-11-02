@@ -13,6 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiDelete, apiGet, apiPost, apiPut, ApiError } from "@/lib/api";
 import { errorMessage, fmtDateTime } from "@/lib/fields";
 import { cn } from "@/lib/utils";
+import { PortalPartnerIds } from "@/components/PortalPartnerIds";
 import type { MailboxIn, MailboxSettings, MailboxTest, OtpClaim, OtpFeed, OtpRequestIn, Portal, PortalIn, PortalSecret, PortalView, User } from "@/lib/types";
 
 const copy = (v: string, what: string) => navigator.clipboard.writeText(v).then(() => toast.success(`${what} copied`), () => toast.error("Copy failed"));
@@ -112,7 +113,7 @@ function OtpFeed() {
   );
 }
 
-function PortalCard({ p, isAdmin, pinned, onEdit }: { p: Portal; isAdmin: boolean; pinned: boolean; onEdit: () => void }) {
+function PortalCard({ p, isAdmin, isBackoffice, pinned, onEdit }: { p: Portal; isAdmin: boolean; isBackoffice: boolean; pinned: boolean; onEdit: () => void }) {
   const qc = useQueryClient();
   const pin = useMutation({
     mutationFn: () => apiPost<string[]>(`/portals/${p.id}/pin`, {}),
@@ -196,6 +197,7 @@ function PortalCard({ p, isAdmin, pinned, onEdit }: { p: Portal; isAdmin: boolea
             <div className="lg:border-l lg:border-border lg:pl-3">{actions("x-")}</div>
           </div>
           {p.notes && <p className="text-xs text-muted-foreground" data-testid={`portal-notes-${p.id}`}>{p.notes}</p>}
+          {isBackoffice && <PortalPartnerIds portalId={p.id} insurer={p.insurer} />}
           {isAdmin && (
             <p className="text-xs text-muted-foreground">
               <span data-testid={`portal-visibility-label-${p.id}`}>{p.all_agents ? "All partners & backoffice" : p.agent_ids.length ? `${p.agent_ids.length} selected user(s)` : "Hidden from everyone"}</span> · OTP: <span data-testid={`portal-mailbox-label-${p.id}`}>{p.mailbox_email ?? "default mailbox"}</span> · filter: {p.otp_filters.length ? p.otp_filters.join(", ") : p.insurer}
@@ -404,7 +406,7 @@ export default function Portals() {
       </div>
       <OtpFeed />
       <div className="space-y-2" data-testid="portal-list">
-        {list.map((p) => <PortalCard key={p.id} p={p} isAdmin={isAdmin} pinned={(pins.data ?? []).includes(p.id)} onEdit={() => setDialog({ editing: p, key: Date.now() })} />)}
+        {list.map((p) => <PortalCard key={p.id} p={p} isAdmin={isAdmin} isBackoffice={me.role === "backoffice"} pinned={(pins.data ?? []).includes(p.id)} onEdit={() => setDialog({ editing: p, key: Date.now() })} />)}
         {!portals.isLoading && list.length === 0 && <p data-testid="portal-empty" className="col-span-full py-8 text-center text-sm text-muted-foreground">No insurer portals yet{isAdmin ? " — click Add portal." : "."}</p>}
       </div>
       {isAdmin && <MailboxCard />}

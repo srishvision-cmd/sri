@@ -37,6 +37,7 @@ from routers import month_ext as month_ext_router
 from routers import dashboard as dashboard_router
 from routers import addon_memory as addon_memory_router
 from routers import vehicle_master as vehicle_master_router
+from routers import portal_partner as portal_partner_router
 from routers import rule_tools as rule_tools_router
 from routers import payable_duplicates as payable_duplicates_router
 from routers import product_remap as product_remap_router
@@ -174,6 +175,7 @@ api_router.include_router(month_ext_router.router)
 api_router.include_router(dashboard_router.router)
 api_router.include_router(addon_memory_router.router)
 api_router.include_router(vehicle_master_router.router)
+api_router.include_router(portal_partner_router.router)
 
 # Include the router in the main app
 app.include_router(api_router)
