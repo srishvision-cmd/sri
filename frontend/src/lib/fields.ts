@@ -165,7 +165,15 @@ export function fmtDate(iso: string | null | undefined): string {
 export function errorMessage(err: unknown, fallback = "Something went wrong"): string {
   const body = (err as { body?: { detail?: unknown } } | null)?.body;
   if (body && typeof body.detail === "string") return body.detail;
-  if (body && Array.isArray(body.detail)) return "Please check the highlighted fields";
+  if (body && Array.isArray(body.detail)) {
+    // name the field(s) the server rejected instead of a generic message
+    const LABEL: Record<string, string> = { url: "Portal URL", insurer: "Insurance company", username: "User ID", password: "Password", mailbox_host: "IMAP host", mailbox_port: "Port", mailbox_email: "Email", mailbox_password: "Mailbox password", notes: "Notes" };
+    const parts = (body.detail as { loc?: unknown[]; msg?: string }[]).slice(0, 3).map((d) => {
+      const key = String(d.loc?.[d.loc.length - 1] ?? "");
+      return `${LABEL[key] ?? key.replace(/_/g, " ")}: ${String(d.msg ?? "invalid").replace(/^Value error, /, "")}`;
+    });
+    return parts.length ? `Please check — ${parts.join(" · ")}` : "Please check the highlighted fields";
+  }
   const status = (err as { status?: number } | null)?.status;
   if (status === 401) return "Session expired — please sign in again";
   if (status === 413) return "File too large for the server";

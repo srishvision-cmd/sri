@@ -29,7 +29,7 @@ class Portal(BaseModel):
 
 class PortalIn(BaseModel):
     insurer: str = Field(min_length=1, max_length=120)
-    url: str = Field(min_length=4, max_length=500)
+    url: str = Field(min_length=4, max_length=4000)  # insurer login links (e.g. Auth0) can be very long
     username: str = Field(min_length=1, max_length=200)
     password: Optional[str] = Field(default=None, max_length=200)  # omit on edit to keep the current one
 

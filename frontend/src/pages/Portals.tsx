@@ -281,7 +281,7 @@ function PortalDialog({ editing, onClose }: { editing: Portal | null; onClose: (
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1"><Label className="text-xs">Email</Label>
                 <Input data-testid="portal-mb-email-input" value={f.mbEmail} onChange={set("mbEmail")} placeholder="otp-email@gmail.com" />
-                <p className="text-[11px] text-muted-foreground">Gmail → host imap.gmail.com · herosite → glory.herosite.pro. Type only one host.</p></div>
+                <p className="text-[11px] text-muted-foreground">Gmail → imap.gmail.com · herosite → glory.herosite.pro. Type only the host name.</p></div>
               <div className="space-y-1"><Label className="text-xs">Password{editing?.has_mailbox_password ? " (blank = keep)" : ""}</Label>
                 <Input data-testid="portal-mb-password-input" type="password" autoComplete="new-password" value={f.mbPassword} onChange={set("mbPassword")}
                   placeholder={gmail ? "16-letter App Password" : "Mailbox password"} /></div>
