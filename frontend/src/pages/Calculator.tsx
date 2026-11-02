@@ -27,8 +27,10 @@ const PRODUCTS: { key: CalcProduct; label: string; icon: typeof Car; color: stri
 ];
 const BLANK: VehicleDetails = { product_type: "Private Car", vehicle_status: "New", policy_type: "Package", customer_type: "Individual", customer_name: "", electric: false, pcv_kind: "Taxi",
   gcv_carrier: "Public", previous_ncb: 0, claim_last_year: false, name_transfer: false };
-/** New Vehicle defaults: this year (IST) as manufacturing year and 0% previous NCB. */
-const newVehicleDefaults = (): Pick<VehicleDetails, "manufacture_year" | "previous_ncb"> => ({ manufacture_year: new Date(Date.now() + 5.5 * 3600e3).getUTCFullYear(), previous_ncb: 0 });
+/** New Vehicle defaults: 0% previous NCB (Manufacturing Year is never pre-filled — it follows the Registration Date or is typed). */
+const newVehicleDefaults = (): Pick<VehicleDetails, "previous_ncb"> => ({ previous_ncb: 0 });
+/** Year of a complete ISO date (yyyy-mm-dd); null while the date is still being typed. */
+const yearOf = (d: string | null | undefined) => { const y = Number((d ?? "").slice(0, 4)); return y >= 1900 ? y : null; };
 const blankQuote = (): VehicleDetails => ({ ...BLANK, ...newVehicleDefaults() });
 /** New Vehicle: RTO Code required (Reg. No. optional). Registered Vehicle: Reg. No. or RTO Code — not both. */
 const vehicleIdError = (v: VehicleDetails): string | null => {
@@ -131,9 +133,12 @@ export default function Calculator() {
   const [portalEdit, setPortalEdit] = useState(false);
   const [addonEdit, setAddonEdit] = useState(false);
   const [viewProducts, setViewProducts] = useState<string | null>(null);
+  const [yearAuto, setYearAuto] = useState(true);  // Manufacturing Year is blank or still derived from the Registration Date
 
   useEffect(() => {
     if (existing.data) {
+      const ev = existing.data.vehicle;
+      setYearAuto(ev.manufacture_year == null || ev.manufacture_year === yearOf(ev.registration_date));
       setV({ ...existing.data.vehicle, vehicle_status: existing.data.vehicle.vehicle_status ?? ((existing.data.vehicle.reg_no ?? "").trim() ? "Registered" : "New") });
       setIns(existing.data.quotes.map((q) => q.inputs));
       setAgentId(existing.data.agent_id ?? "");
@@ -154,14 +159,14 @@ export default function Calculator() {
     if (pt === v.product_type) return;
     const { vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
       previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no } = v;
+    const kept = ins.filter((i) => !restrictedFor(i.insurer, pt)).map((i) => i.insurer);
+    const dropped = ins.map((i) => i.insurer).filter((n) => !kept.includes(n));
     setV({ ...BLANK, product_type: pt, product_code: null, vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
       registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no });
-    setIns((p) => p.map((i) => newInputs(i.insurer)));
-    setPdfPick([]);
-    setPortalEdit(false);
-    setAddonEdit(false);
-    qc.removeQueries({ queryKey: ["calc-preview"] });
+    setIns(kept.map(newInputs));
+    clearExtras();
     toast.info(`Switched to ${PRODUCTS.find((x) => x.key === pt)?.label ?? pt} — previous quotation cleared. Select the Product Sub Category to calculate.`);
+    if (dropped.length) toast.warning(`Removed for ${pt} (restricted for this product): ${dropped.join(", ")} — select another insurance company.`);
   };
   const setIn = (name: string, patch: Partial<InsurerInputs>) => setIns((p) => p.map((i) => (i.insurer === name ? { ...i, ...patch } : i)));
   const body: QuoteIn = { vehicle: v, insurers: ins, agent_id: agentId || null };
@@ -171,7 +176,7 @@ export default function Calculator() {
   const preview = useQuery({
     queryKey: ["calc-preview", JSON.stringify(debounced)],
     queryFn: () => apiPost<PreviewOut>("/calculator/preview", debounced),
-    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2 && !vehicleIdError(debounced.vehicle) && !!debounced.vehicle.make?.trim() && !!debounced.vehicle.model?.trim(),
+    enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2 && !vehicleIdError(debounced.vehicle),
     placeholderData: (p, pq) => {
       const pv = pq ? (JSON.parse(String(pq.queryKey[1])) as QuoteIn).vehicle : null;
       return pv && pv.product_type === debounced.vehicle.product_type && pv.product_code === debounced.vehicle.product_code ? p : undefined;
@@ -183,11 +188,11 @@ export default function Calculator() {
   const qOf = (name: string) => quotes.find((q) => q.insurer === name);
   const insurers = meta.data?.insurers ?? [];
   const hasLogo = (n: string) => !!insurers.find((i) => i.name === n)?.has_logo;
-  const restrictedFor = (n: string) => {
+  const restrictedFor = (n: string, pt: VehicleDetails["product_type"] = v.product_type) => {
     const r = insurers.find((i) => i.name === n);
     if (!r || r.status !== "restricted" || !r.restriction) return null;
     if (r.restriction.effective_from > new Date().toISOString().slice(0, 10)) return null;
-    return r.restriction.scope === "global" || r.restriction.product_types.includes(v.product_type) ? r.restriction.reason : null;
+    return r.restriction.scope === "global" || r.restriction.product_types.includes(pt) ? r.restriction.reason : null;
   };
   const cols = ins.map((i) => i.insurer);
   const [insQ, setInsQ] = useState("");
@@ -246,10 +251,6 @@ export default function Calculator() {
     }
     if (idErr) {
       toast.error(idErr);
-      return;
-    }
-    if (!v.make?.trim() || !v.model?.trim()) {
-      toast.error("Select the Make and Model (or Other / Not Listed and type them)");
       return;
     }
     if (me.role !== "agent" && !agentId) {
@@ -313,7 +314,22 @@ export default function Calculator() {
   const waState = waPath ? pdfState(waPath) : "idle";
   const waPreparing = !!savedId && (waState === "idle" || waState === "preparing");
   useEffect(() => { if (waPath && savedId && savedNo && waState === "idle") preparePdf(waPath, savedNo); }, [waPath, savedId, savedNo, waState]);  // PDF ready before the WhatsApp tap (and again after a share)
-  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); setPdfPick([]); nav("/calculator"); };
+  /** Everything derived from the previous product / form: PDF picks, open editors, manual Make/Model boxes, typed IDV flag, calculated results. */
+  const clearExtras = () => {
+    setPdfPick([]); setPortalEdit(false); setAddonEdit(false); setOtherMake(false); setOtherModel(false); setIdvManual(false); setYearAuto(true);
+    qc.removeQueries({ queryKey: ["calc-preview"] });
+  };
+  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); nav("/calculator"); };
+  /** Clear All: clean new quotation for the current product — the active form only; saved quotes, masters and insurer memory are untouched. */
+  const clearAll = () => {
+    setV({ ...blankQuote(), product_type: v.product_type });
+    setIns([]);
+    setSavedId(null);
+    if (me.role !== "agent") setAgentId("");
+    clearExtras();
+    if (editId) nav("/calculator");
+    toast.success("Form cleared — new quotation");
+  };
   const showComm = meta.data?.can_see_commission ?? false;
   const covers = meta.data?.addon_covers ?? [];
   const isTW = v.product_type === "Two Wheeler";
@@ -464,7 +480,7 @@ export default function Calculator() {
         {/* 1 — Vehicle & Customer */}
         <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card" className="lg:row-span-2 2xl:row-span-1"
           right={<div className="flex items-center gap-3">
-            <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={() => setV({ ...blankQuote(), product_type: v.product_type })}>Clear All</Button></div>}>
+            <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={clearAll}>Clear All</Button></div>}>
           <div className="min-w-0">
             <p className="mb-1 text-[12px] text-[#334155]">Product Category <span className="text-[#DC2626]">*</span></p>
                 <div className="grid max-w-[620px] grid-cols-5 gap-1.5">
@@ -531,8 +547,10 @@ export default function Calculator() {
             </div>
           </div>
           <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] items-start gap-x-3 gap-y-2.5">
-            <Field label="Registration Date" err={miss.year}><Input data-testid="calc-reg-date" type="date" className="h-9" value={v.registration_date ?? ""} onChange={(e) => set("registration_date", e.target.value || null)} /></Field>
-            <Field label="Manufacturing Year" err={miss.year}><Input data-testid="calc-year" type="number" className="h-9" placeholder="or Reg. date" value={v.manufacture_year ?? ""} onChange={(e) => set("manufacture_year", num(e.target.value))} /></Field>
+            <Field label="Registration Date" err={miss.year}><Input data-testid="calc-reg-date" type="date" className="h-9" value={v.registration_date ?? ""} onChange={(e) => { const d = e.target.value || null; const y = yearOf(d);
+              setV((p) => ({ ...p, registration_date: d, ...((yearAuto || p.manufacture_year == null) && (y != null || !d) ? { manufacture_year: y } : {}) }));
+              if (yearAuto || v.manufacture_year == null) setYearAuto(true); }} /></Field>
+            <Field label="Manufacturing Year" err={miss.year}><Input data-testid="calc-year" type="number" className="h-9" placeholder="or Reg. date" value={v.manufacture_year ?? ""} onChange={(e) => { const y = num(e.target.value); set("manufacture_year", y); setYearAuto(y == null); }} /></Field>
             {ccShown && (
               <Field label={v.electric ? "Battery (kW) band" : "Engine Capacity (CC)"} req err={miss.cc}>
                 <SimpleSelect testId="calc-cc-band" className="w-full" value={ccBand?.id ?? ""} onChange={(id) => { const r = ccBands.find((x) => x.id === id); set("cc", r ? rep(r.min_cc, r.max_cc) : null); }} placeholder="Select band"
@@ -562,13 +580,13 @@ export default function Calculator() {
             {(is3w || kitExt) && kitMismatch && <p data-testid="calc-kit-warning" className="col-span-full rounded-md border border-[#F59E0B] bg-[#FFFBEB] px-3 py-1.5 text-[11px] text-[#92400E]">{kitMismatch}</p>}
             <Field label="Policy Type" req>{coverFixed ? <Input data-testid="calc-policy-type-fixed" className="h-9 bg-[#F1F5F9]" readOnly value={{ Package: "Package (OD + TP)", SAOD: "Standalone OD", SATP: "Liability only (SATP)" }[v.policy_type]} title="Set by the Product Sub Category" /> : <SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
               options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} />}</Field>
-            <Field label="Make" req err={chk && !(v.make ?? "").trim()}>
+            <Field label="Make (optional)">
               <SimpleSelect testId="calc-make" searchable className="w-full" value={makeOther ? OTHER : v.make ?? ""} placeholder="Search make"
                 onChange={(x) => { setOtherMake(x === OTHER); setOtherModel(x === OTHER); setV((p) => ({ ...p, make: x && x !== OTHER ? x : null, model: null })); }}
                 options={[...makeList.map((m) => ({ value: m, label: m })), { value: OTHER, label: "Other / Not Listed" }]} />
               {makeOther && <Input data-testid="calc-make-input" className="mt-1 h-8" placeholder="Type the make" value={v.make ?? ""} onChange={(e) => set("make", e.target.value || null)} />}
             </Field>
-            <Field label="Model" req err={chk && !(v.model ?? "").trim()}>
+            <Field label="Model (optional)">
               <SimpleSelect testId="calc-model" searchable className="w-full" value={modelOther ? OTHER : vmPicked && !modelList.some((m) => m.data.model === v.model) ? `vm:${vmPicked.id}` : v.model ?? ""} placeholder={v.make || makeOther ? "Search model" : "Select the make first"}
                 onChange={(x) => { setOtherModel(x === OTHER); if (x === OTHER) set("model", null); else if (x.startsWith("vm:")) pickVm(x.slice(3)); else pickModel(x); }}
                 options={[...(makeOther ? [] : [...modelList.map((m) => ({ value: String(m.data.model), label: String(m.data.model) })),
@@ -702,15 +720,7 @@ export default function Calculator() {
 
         {/* right column: summary + quick actions */}
         <div className="space-y-3 2xl:row-span-2">
-          <Card title="Customer & Vehicle Summary" testId="calc-summary-card" right={<button type="button" data-testid="calc-summary-edit" className="text-[12px] text-[#2563EB] underline" onClick={() => document.querySelector("[data-testid='calc-customer-name']")?.scrollIntoView({ behavior: "smooth", block: "center" })}>Edit</button>}>
-            <dl className="grid grid-cols-[104px_10px_1fr] gap-y-1.5 text-[13px]">
-              {([["Customer Type", v.customer_type], ["Customer Name", v.customer_name], ["Mobile No.", v.mobile], ["Vehicle No.", v.reg_no], ["RTO", v.rto_code ? `${v.rto_code}${v.rto_location ? ` · ${v.rto_location}` : ""}` : null], ["Product", v.product_code ? `${v.product_type} · ${productLabel(v.product_code)}` : v.product_type],
-                ["Make & Model", [v.make, v.model].filter(Boolean).join(" - ")], ["Variant", v.variant], ["Year", v.manufacture_year], ["Fuel Type", v.fuel], [v.electric ? "kW" : "CC", ccShown ? ccBand?.label ?? null : null], ...(isGCV ? [["GVW", gvwBand?.label ?? null]] : []), ...(v.product_type === "PCV" ? [["Seating (RC)", v.seating]] : []),
-                ["IDV (₹)", v.idv != null ? inr(v.idv) : null], ...(hasOD ? [["Eligible NCB", q0Ncb != null ? `${q0Ncb}%` : null]] : []), ["Policy Type", v.policy_type]] as [string, unknown][]).map(([k, val]) => (
-                <div key={k} className="contents"><dt className="text-[#334155]">{k}</dt><dd className="text-[#64748B]">:</dd><dd data-testid={`calc-summary-${slug(k)}`} className={cn("text-[#0F172A]", (k === "Mobile No." || k === "Vehicle No.") && "font-semibold", (k === "IDV (₹)" || k === "Eligible NCB") && "w-fit rounded bg-[#DBEAFE] px-1.5 font-mono text-[14px] font-bold text-[#1D4ED8]")}>{val != null && val !== "" ? String(val) : "—"}</dd></div>
-              ))}
-            </dl>
-          </Card>
+          {/* Customer & Vehicle Summary is printed in the quotation PDF (Customer / Vehicle / Policy Details) — not shown on the input page */}
           <Card title="Quick Actions" testId="calc-actions-card">
             <div className="space-y-2">
               {cols.length > 1 && (

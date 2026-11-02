@@ -663,3 +663,10 @@ Existing uploads have no issue_date until it is typed on the policy (save re-eva
 Expanded portal row shows "Policy Issuance User ID by Partner" (components/PortalPartnerIds.tsx) only for role backoffice; API enforces backoffice-only (admin / agent get 403).
 Collections: portal_partner_ids (portal_id, insurer, partner_id/name/username, user_id, updated_by_name/at, soft-delete `deleted`), portal_partner_audit (added / changed / removed, old → new User ID, by_name/role, at).
 API: GET /api/portals/partner-ids/partners · GET/POST /api/portals/{portal_id}/partner-ids · PUT/DELETE /api/portals/partner-ids/{id}. Portal must be within the user's portal scope (same as the Insurer Portals list). Stores the User ID only — no passwords / OTPs. Duplicate partner + User ID for the same portal → 409.
+
+## Quotation page fixes (latest)
+- Manufacturing Year is never pre-filled (no current-year default, also for New Vehicle). Registration Date change → year = date's year when the year is blank or still auto-derived (`yearAuto` state); a typed year is kept. Loaded quotes: auto if year blank or equal to reg-date year.
+- Make / Model optional for every product (no required marker, no save/preview block); backend VehicleDetails already Optional.
+- Product Category switch: vehicle/product fields, insurer inputs, PDF picks, manual make/model, typed-IDV flag and preview results reset; customer/registration/NCB history and partner carry over; ticked insurers restricted for the new product are dropped with a warning toast.
+- Clear All: clean new quote for the current product (form, insurers, partner for non-agents, saved-quote link, results); never deletes saved quotes, masters or insurer memory.
+- Customer & Vehicle Summary panel removed from the input page; the PDF already prints Customer / Vehicle / Policy Details boxes.
