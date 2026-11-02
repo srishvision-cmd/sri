@@ -159,7 +159,7 @@ export default function MonthExtension() {
                     <td className="px-3 py-2 font-mono">{r.policy_number ?? "—"}</td>
                     <td className="px-3 py-2 font-mono">{r.vehicle_reg_no ?? "—"}</td>
                     <td className="px-3 py-2">{r.agent_name ?? "—"}<div className="text-[11px] text-[#64748B]">{r.agent_code}</div></td>
-                    <td className="px-3 py-2" data-testid={`month-ext-issue-${r.policy_id}`}>{dmy(r.issue_date)}</td>
+                    <td className="px-3 py-2" data-testid={`month-ext-issue-${r.policy_id}`}>{dmy(r.issue_date)}{r.ext.issue_source && <span className="block text-[10px] text-muted-foreground" data-testid={`month-ext-issue-src-${r.policy_id}`}>{r.ext.issue_source}</span>}</td>
                     <td className="px-3 py-2 whitespace-nowrap">{when(r.uploaded_at)}</td>
                     <td className="px-3 py-2">{monthLabel(r.ext.original_month)}</td>
                     <td className="px-3 py-2 font-semibold" data-testid={`month-ext-mis-${r.policy_id}`}>{r.mis_month ? monthLabel(r.mis_month) : monthLabel(r.ext.original_month)}</td>

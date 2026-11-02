@@ -30,7 +30,7 @@ Return ONLY a JSON object (no markdown) of the form:
 "fields" must contain exactly these keys: {", ".join(_FIELD_KEYS)}.
 Rules:
 - Use null for anything not present in the document. Never invent values.
-- Dates as YYYY-MM-DD (start_date = risk start / policy from, end_date = expiry / policy to).
+- Dates as YYYY-MM-DD (start_date = risk start / policy from, end_date = expiry / policy to, issue_date = "Policy issued on" / date of issue / issuance date — NOT the risk start date; null if not printed).
 - Monetary and numeric values as plain numbers (no commas, no currency symbols). ncb_percent as a number like 20.
 - gst = total tax (IGST or CGST+SGST). net_premium = premium before tax. gross_premium = total premium payable incl. tax.
 - lob must be one of: {", ".join(LOBS)}.

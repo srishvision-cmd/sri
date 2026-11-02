@@ -51,6 +51,7 @@ class PolicyFields(BaseModel):
     insured_name: Optional[str] = None
     mobile: Optional[str] = None
     email: Optional[str] = None
+    issue_date: Optional[str] = None  # YYYY-MM-DD — "Policy issued on" / date of issue printed on the policy
     start_date: Optional[str] = None  # YYYY-MM-DD
     end_date: Optional[str] = None
     tp_end_date: Optional[str] = None  # TP cover expiry — 3 / 5 years for bundled & long-term policies

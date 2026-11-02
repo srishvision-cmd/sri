@@ -28,7 +28,8 @@ class MonthExtAudit(BaseModel):
 class MonthExtInfo(BaseModel):
     """Stored on the policy (policies.month_ext) — the policy-linked allocation record."""
     accounting_month: str
-    issue_date: Optional[str] = None  # actual policy issue / start date read by OCR (never changed)
+    issue_date: Optional[str] = None  # policy issued date if printed, else risk start date (never changed)
+    issue_source: Optional[str] = None  # "Policy issued date" | "Risk start date"
     uploaded_at: datetime  # actual upload timestamp (= created_at)
     original_month: str  # month the upload falls in
     status: ExtStatus

@@ -50,6 +50,15 @@ async def get_config() -> Optional[MonthExtConfig]:
     return MonthExtConfig(**d["value"]) if d and d.get("value") else None
 
 
+def issue_of(fields: dict) -> tuple[Optional[str], Optional[str]]:
+    """Policy issued date when the policy has one; otherwise the risk start date."""
+    if fields.get("issue_date"):
+        return fields["issue_date"], "Policy issued date"
+    if fields.get("start_date"):
+        return fields["start_date"], "Risk start date"
+    return None, None
+
+
 def classify(issue: Optional[str], m: str) -> str:
     if not issue:
         return "needs_verification"
@@ -65,7 +74,7 @@ async def evaluate(policy_id: str) -> None:
     cfg = await get_config()
     if not cfg or not cfg.active:
         return
-    d = await db.policies.find_one({"id": policy_id, **LIVE}, {"_id": 0, "created_at": 1, "fields.start_date": 1, "month_ext": 1})
+    d = await db.policies.find_one({"id": policy_id, **LIVE}, {"_id": 0, "created_at": 1, "fields.start_date": 1, "fields.issue_date": 1, "month_ext": 1})
     if not d:
         return
     up = _aware(d["created_at"])
@@ -73,8 +82,8 @@ async def evaluate(policy_id: str) -> None:
     old = d.get("month_ext") or {}
     if not (start <= up <= end) or (old.get("accounting_month") == cfg.accounting_month and old.get("status") in ("approved", "rejected")):
         return
-    issue = (d.get("fields") or {}).get("start_date")
-    info = MonthExtInfo(accounting_month=cfg.accounting_month, issue_date=issue, uploaded_at=up, original_month=up.astimezone(IST).strftime("%Y-%m"),
+    issue, src = issue_of(d.get("fields") or {})
+    info = MonthExtInfo(accounting_month=cfg.accounting_month, issue_date=issue, issue_source=src, uploaded_at=up, original_month=up.astimezone(IST).strftime("%Y-%m"),
                         status=classify(issue, cfg.accounting_month), history=old.get("history") or [])
     await db.policies.update_one({"id": policy_id, "month_ext.status": {"$nin": ["approved", "rejected"]}}, {"$set": {"month_ext": info.model_dump()}})
 
@@ -149,13 +158,14 @@ async def approve(body: MonthExtActionIn, user: User = Depends(admin_only)):
         raise HTTPException(status_code=400, detail="Month Extension is not configured")
     m, done, skipped = cfg.accounting_month, 0, []
     for pid in body.policy_ids:
-        d = await db.policies.find_one({"id": pid, **LIVE}, {"_id": 0, "fields.start_date": 1, "fields.policy_number": 1, "month_ext": 1, "commission_statement_id": 1})
+        d = await db.policies.find_one({"id": pid, **LIVE}, {"_id": 0, "fields.start_date": 1, "fields.issue_date": 1, "fields.policy_number": 1, "month_ext": 1, "commission_statement_id": 1})
         ext = (d or {}).get("month_ext") or {}
         num = ((d or {}).get("fields") or {}).get("policy_number") or pid
         if not d or ext.get("accounting_month") != m or ext.get("status") not in ("pending", "needs_verification"):
             skipped.append(f"{num}: not pending for {m}")
             continue
-        if classify(d["fields"].get("start_date"), m) != "pending":  # issue date must be inside the full accounting month
+        issue, src = issue_of(d["fields"])
+        if classify(issue, m) != "pending":  # issue date must be inside the full accounting month
             skipped.append(f"{num}: policy issue date is not in {m}")
             continue
         if d.get("commission_statement_id"):  # already in a commission statement — never moved automatically
@@ -163,7 +173,7 @@ async def approve(body: MonthExtActionIn, user: User = Depends(admin_only)):
             continue
         res = await db.policies.update_one(  # atomic: only one approval can win; one policy → one MIS month
             {"id": pid, "month_ext.status": {"$in": ["pending", "needs_verification"]}, "commission_statement_id": {"$in": [None]}},
-            {"$set": {"mis_at": mis_instant(m), "mis_month": m, "month_ext.status": "approved", "month_ext.issue_date": d["fields"].get("start_date"),
+            {"$set": {"mis_at": mis_instant(m), "mis_month": m, "month_ext.status": "approved", "month_ext.issue_date": issue, "month_ext.issue_source": src,
                       "month_ext.approved_month": m, "month_ext.approved_by_name": user.full_name, "month_ext.approved_at": now_utc(), "month_ext.reason": body.reason.strip()},
              "$push": {"month_ext.history": _audit(user, f"Approved for {m} MIS", body.reason)}})
         done += res.modified_count

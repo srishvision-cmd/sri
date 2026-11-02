@@ -78,6 +78,7 @@ export interface PolicyFields {
   insured_name: string | null;
   mobile: string | null;
   email: string | null;
+  issue_date: string | null;
   start_date: string | null;
   end_date: string | null;
   tp_end_date: string | null;
@@ -2328,7 +2329,7 @@ export interface MonthExtConfigIn { accounting_month: string; deadline: string; 
 export interface MonthExtConfig extends MonthExtConfigIn { updated_by_name: string | null; updated_at: string | null }
 export interface MonthExtAudit { action: string; by_name: string; at: string; reason: string | null }
 export interface MonthExtInfo {
-  accounting_month: string; issue_date: string | null; uploaded_at: string; original_month: string; status: MonthExtStatus;
+  accounting_month: string; issue_date: string | null; issue_source?: string | null; uploaded_at: string; original_month: string; status: MonthExtStatus;
   approved_month: string | null; approved_by_name: string | null; approved_at: string | null; reason: string | null; history: MonthExtAudit[];
 }
 export interface MonthExtRow {

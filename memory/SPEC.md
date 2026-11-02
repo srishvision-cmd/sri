@@ -653,3 +653,7 @@ Saved on every memory record (`rto_base`, plus `rto_code`); matching compares RT
 Returns per insurer: printed name, matched calculator insurer (same_family), IDV, covers with their own premium (PA / liability excluded), addon_total + bundled_covers when only a combined premium is printed.
 Frontend selects matched insurers (restricted ones skipped), fills Portal IDV and lines (% of IDV, rate = premium ÷ IDV, 6-decimal precision so the same IDV reproduces the exact amount); combined premiums become one "Bundle: …" line (never split). Lines are unsaved until that insurer's Hold & Save.
 - Top nav tree groups (AppShell): opening a group may smooth-scroll to reveal its list; closing it smoothly restores the scroll position from before it opened. No route change / state reset; links inside navigate as before. Dashboard quick-action buttons sit right below the header (above alerts and KPI cards).
+
+## Policy issued date (Month Extension)
+PolicyFields.issue_date ("Policy issued date", OCR-extracted from "Policy issued on" / date of issue; editable on policy review). Month Extension eligibility uses issue_date when present, else start_date (risk start); MonthExtInfo.issue_source records which one was used and is shown under the date on the Month Extension page.
+Existing uploads have no issue_date until it is typed on the policy (save re-evaluates) or the policy is re-extracted.

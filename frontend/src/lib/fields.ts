@@ -27,6 +27,7 @@ export const FIELD_GROUPS: FieldGroup[] = [
       { key: "lob", label: "Line of business", kind: "select", metaKey: "lobs" },
       { key: "product_name", label: "Product", kind: "text" },
       { key: "product_category", label: "Common product (commission)", kind: "select", metaKey: "product_categories" },
+      { key: "issue_date", label: "Policy issued date", kind: "date" },
       { key: "start_date", label: "Risk start date", kind: "date" },
       { key: "end_date", label: "Risk end date", kind: "date" },
       { key: "tp_end_date", label: "TP end date (bundle / long term)", kind: "date" },
