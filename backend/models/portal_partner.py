@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -41,4 +41,13 @@ class PartnerUserIdAudit(BaseModel):
 
 class PartnerUserIdList(BaseModel):
     rows: List[PartnerUserId] = []
-    audit: List[PartnerUserIdAudit] = []
+    audit: List[PartnerUserIdAudit] = []  # admin only (empty for Back Office)
+    can_manage: bool = False  # admin
+
+
+class PartnerUserIdLookup(BaseModel):
+    status: Literal["ok", "missing", "ambiguous"]
+    insurer: str
+    partner_name: str
+    user_id: Optional[str] = None  # only when exactly one is assigned
+    message: Optional[str] = None

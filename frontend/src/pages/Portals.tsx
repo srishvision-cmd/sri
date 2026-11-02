@@ -197,7 +197,7 @@ function PortalCard({ p, isAdmin, isBackoffice, pinned, onEdit }: { p: Portal; i
             <div className="lg:border-l lg:border-border lg:pl-3">{actions("x-")}</div>
           </div>
           {p.notes && <p className="text-xs text-muted-foreground" data-testid={`portal-notes-${p.id}`}>{p.notes}</p>}
-          {isBackoffice && <PortalPartnerIds portalId={p.id} insurer={p.insurer} />}
+          {(isAdmin || isBackoffice) && <PortalPartnerIds portalId={p.id} insurer={p.insurer} />}
           {isAdmin && (
             <p className="text-xs text-muted-foreground">
               <span data-testid={`portal-visibility-label-${p.id}`}>{p.all_agents ? "All partners & backoffice" : p.agent_ids.length ? `${p.agent_ids.length} selected user(s)` : "Hidden from everyone"}</span> · OTP: <span data-testid={`portal-mailbox-label-${p.id}`}>{p.mailbox_email ?? "default mailbox"}</span> · filter: {p.otp_filters.length ? p.otp_filters.join(", ") : p.insurer}

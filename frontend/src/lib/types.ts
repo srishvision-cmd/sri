@@ -2417,5 +2417,13 @@ export interface PartnerUserIdAudit {
 }
 export interface PartnerUserIdList {
   rows: PartnerUserId[];
-  audit: PartnerUserIdAudit[];
+  audit: PartnerUserIdAudit[];  // admin only
+  can_manage: boolean;
+}
+export interface PartnerUserIdLookup {
+  status: "ok" | "missing" | "ambiguous";
+  insurer: string;
+  partner_name: string;
+  user_id: string | null;
+  message: string | null;
 }
