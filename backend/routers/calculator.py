@@ -20,7 +20,7 @@ from lib.quote_match import apply_match, reg_norm
 from lib.storage import get_object, put_object
 from models.calculator import (GcvInsurerRuleRow, ADDON_COVERS, CALC_PRODUCTS, TpRateRow, QuotePage, RuleTestIn, RuleTestOut, CoverageCell, CoverageRow, MASTER_KINDS, MASTER_MODELS, AuditEntry, BulkRateAccepted, BulkRateError, BulkRateResult, OdDiscountRow, PaOwnerRateRow, AddonRateRow, MakeModelRow, AddonBundleRow, OdRateRow, RtoZoneRow, RTO_PRODUCTS, CalcInsurer, CalcInsurerIn, CalcMeta,
                                CalcSettings, Conversion, FinaliseIn, InsurerQuote, MasterIn, MasterKind, MasterRow, PreviewOut, QuoteIn, Quotation, Revision,
-                               SettingsDoc)
+                               SettingsDoc, EligibilityIn, EligibilityRow)
 from models.common import now_utc
 from models.masters import PRODUCT_TYPES, RTO_STATES
 from lib.product_names import active_products
@@ -465,6 +465,80 @@ async def _require_partner(agent_id: Optional[str]) -> dict:
     return a
 
 
+# ---------- product → eligible insurers (Admin) ----------
+GCV_SEED = ["HDFC ERGO", "IndusInd General", "United India Insurance"]
+
+
+def _elig_key(pt: str, code: Optional[str]) -> str:
+    return f"{pt}|{code}" if code else pt
+
+
+async def _eligibility() -> dict:
+    """{key: [insurers]} — one-time seed: GCV = HDFC ERGO, IndusInd General, United India Insurance (Admin can change it)."""
+    if not await db.calc_migrations.find_one({"id": "gcv_eligibility_v1"}):
+        names = set(await _insurer_names())
+        if not await db.calc_insurer_eligibility.find_one({"key": "GCV"}):
+            await db.calc_insurer_eligibility.insert_one({"key": "GCV", "product_type": "GCV", "product_code": None, "insurers": [n for n in GCV_SEED if n in names],
+                                                          "updated_by_name": "System (initial setup)", "updated_at": now_utc()})
+        await db.calc_migrations.update_one({"id": "gcv_eligibility_v1"}, {"$set": {"id": "gcv_eligibility_v1", "at": now_utc()}}, upsert=True)
+    return {d["key"]: d["insurers"] async for d in db.calc_insurer_eligibility.find({}, {"_id": 0})}
+
+
+async def eligible_for(pt: str, code: Optional[str]) -> Optional[set]:
+    """Eligible insurers for a product (sub category list wins over the category list); None = not configured = all."""
+    e = await _eligibility()
+    lst = e.get(_elig_key(pt, code)) if code and _elig_key(pt, code) in e else e.get(pt)
+    return None if lst is None else set(lst)
+
+
+async def _check_eligible(body: QuoteIn, allowed: set = frozenset()) -> None:
+    ok = await eligible_for(body.vehicle.product_type, body.vehicle.product_code)
+    if ok is None:
+        return
+    if not ok:
+        raise HTTPException(status_code=400, detail=f"No insurance company is enabled for {body.vehicle.product_code or body.vehicle.product_type} — contact Admin")
+    bad = [i.insurer for i in body.insurers if i.insurer not in ok and i.insurer not in allowed]
+    if bad:  # enforced here, not just hidden in the UI
+        raise HTTPException(status_code=400, detail=f"{', '.join(bad)} not enabled by Admin for {body.vehicle.product_code or body.vehicle.product_type}")
+
+
+@router.get("/eligibility", response_model=List[EligibilityRow])
+async def list_eligibility(_: User = Depends(staff)):
+    await _eligibility()
+    return [EligibilityRow(**d) async for d in db.calc_insurer_eligibility.find({}, {"_id": 0}).sort("key", 1)]
+
+
+@router.put("/eligibility", response_model=EligibilityRow)
+async def set_eligibility(body: EligibilityIn, user: User = Depends(admin_only)):
+    if body.product_type not in CALC_PRODUCTS:
+        raise HTTPException(status_code=400, detail="Unknown product category")
+    if body.product_code and body.product_code not in _subcats().get(body.product_type, []):
+        raise HTTPException(status_code=400, detail="That sub category does not belong to this product category")
+    names = set(await _insurer_names())
+    unknown = [n for n in body.insurers if n not in names]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f"Not in the Insurer Master: {', '.join(unknown)}")
+    key = _elig_key(body.product_type, body.product_code)
+    row = EligibilityRow(key=key, product_type=body.product_type, product_code=body.product_code, insurers=sorted(set(body.insurers)),
+                         updated_by_name=user.full_name, updated_at=now_utc())
+    await _eligibility()
+    await db.calc_insurer_eligibility.update_one({"key": key}, {"$set": row.model_dump()}, upsert=True)
+    await _audit(user, "eligibility", key, "insurers set", f"{len(row.insurers)}: {', '.join(row.insurers) or 'none'}")
+    return row
+
+
+@router.delete("/eligibility")
+async def clear_eligibility(product_type: str, product_code: Optional[str] = None, user: User = Depends(admin_only)):
+    """Remove the list → that product falls back to the category list (sub category) or to all insurers (category)."""
+    key = _elig_key(product_type, product_code)
+    await _eligibility()
+    r = await db.calc_insurer_eligibility.delete_one({"key": key})
+    if not r.deleted_count:
+        raise HTTPException(status_code=404, detail="No list set for this product")
+    await _audit(user, "eligibility", key, "list removed", "falls back to " + ("the category list" if product_code else "all insurers"))
+    return {"ok": True}
+
+
 # ---------- meta / settings ----------
 @router.get("/meta", response_model=CalcMeta)
 async def meta(user: User = Depends(staff)):
@@ -474,7 +548,7 @@ async def meta(user: User = Depends(staff)):
     return CalcMeta(insurers=ins, settings=await _settings(), can_see_commission=user.role in COMMISSION_ROLES, can_manage_masters=user.role == "admin",
                     addon_covers=await _addon_names(), product_subcategories={c: active_products(v) for c, v in _subcats().items()}, pcv_kind_of=PCV_KIND_OF, unmapped_products=_unmapped() if user.role == "admin" else [],
                     tp_bands=[{"id": r["id"], **r["data"]} for r in (await _masters_today()).get("tp_rates", []) if int(r["data"].get("term_years") or 1) == 1],
-                    rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES})
+                    rto_locations=_rto_locations(), rto_states={c: n for c, n, _ in RTO_STATES}, eligibility=await _eligibility())
 
 
 @router.put("/settings", response_model=SettingsDoc)
@@ -642,6 +716,9 @@ async def create_quote(body: QuoteIn, user: User = Depends(staff)):
     _check_override(body, user)
     _apply_product(body.vehicle)
     agent_id = _agent_for(body, user)
+    await _check_eligible(body)
+    if not body.insurers:
+        raise HTTPException(status_code=400, detail="Select at least one insurance company")
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes)
     _check_customer_discount(quotes, user)
@@ -750,6 +827,9 @@ async def edit_quote(id: str, body: QuoteIn, user: User = Depends(staff)):
     _apply_product(body.vehicle)
     agent_id = doc.get("agent_id") if user.role == "agent" else (body.agent_id or doc.get("agent_id"))
     agent = await _require_partner(agent_id)
+    await _check_eligible(body, allowed={q["insurer"] for q in doc["quotes"]} if doc["vehicle"]["product_code"] == body.vehicle.product_code else set())
+    if not body.insurers:
+        raise HTTPException(status_code=400, detail="Select at least one insurance company")
     quotes = await _calc(QuoteIn(**{**body.model_dump(), "agent_id": agent_id}), user)
     _no_restricted(quotes, allowed={q["insurer"] for q in doc["quotes"]})  # newly added restricted insurers are refused
     _check_customer_discount(quotes, user, doc["quotes"])

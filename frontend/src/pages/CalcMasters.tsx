@@ -12,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiDelete, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import type { GcvRuleFlag, GcvRuleImportOut, BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
+import type { EligibilityIn, EligibilityRow, GcvRuleFlag, GcvRuleImportOut, BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 import { productLabel } from "@/lib/productNames";
 
 type Src = "ages" | "fuels" | "makes" | "subcats" | "covers" | "models";
@@ -517,6 +517,7 @@ export default function CalcMasters() {
       <Tabs defaultValue="insurers">
         <TabsList className="!h-auto mb-3 flex w-full flex-wrap justify-start gap-1 p-1">
           <TabsTrigger value="insurers" className="flex-none" data-testid="masters-tab-insurers">Insurance Companies</TabsTrigger>
+          <TabsTrigger value="product-insurers" className="flex-none" data-testid="masters-tab-product-insurers">Product-wise Insurers</TabsTrigger>
           {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsTrigger key={k} value={k} className="flex-none" data-testid={`masters-tab-${k}`}>{FIELDS[k].title}</TabsTrigger>)}
           <TabsTrigger value="pcv-matrix" className="flex-none" data-testid="masters-tab-pcv-matrix">PCV Rate Matrix</TabsTrigger>
           <TabsTrigger value="settings" className="flex-none" data-testid="masters-tab-settings">GST / PA / TPPD Rules</TabsTrigger>
@@ -532,6 +533,7 @@ export default function CalcMasters() {
         </TabsContent>
         {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}>{k === "gcv_insurer_rules" && <GcvRuleTools />}<MasterTable kind={k} insurers={names} /></TabsContent>)}
         <TabsContent value="coverage"><RateCoverage /></TabsContent>
+        <TabsContent value="product-insurers">{meta.data && <Eligibility meta={meta.data} />}</TabsContent>
         <TabsContent value="pcv-matrix"><PcvMatrix /></TabsContent>
         <TabsContent value="settings">{meta.data && <SettingsForm key={meta.data.settings.version} meta={meta.data} />}</TabsContent>
         <TabsContent value="audit">
@@ -621,6 +623,60 @@ function GcvRuleTools() {
         {!review.data?.length ? <span className="text-emerald-700" data-testid="gcv-rule-review-ok">none found</span>
           : <ul className="ml-4 list-disc text-[12px] text-red-700">{review.data.map((f, i) => <li key={i} data-testid={`gcv-rule-flag-${i}`}><b>{f.type}</b> — {f.message}</li>)}</ul>}
       </div>
+    </div>
+  );
+}
+
+
+/** Admin: which insurance companies can be quoted for each product category / sub category (quote page + API enforce it). */
+function Eligibility({ meta }: { meta: CalcMeta }) {
+  const qc = useQueryClient();
+  const rows = useQuery({ queryKey: ["calc-eligibility"], queryFn: () => apiGet<EligibilityRow[]>("/calculator/eligibility") });
+  const [pt, setPt] = useState<string>("GCV");
+  const [code, setCode] = useState("");
+  const [q, setQ] = useState("");
+  const key = code ? `${pt}|${code}` : pt;
+  const row = rows.data?.find((r) => r.key === key);
+  const cat = rows.data?.find((r) => r.key === pt);
+  const names = meta.insurers.map((i) => i.name);
+  const [pick, setPick] = useState<string[] | null>(null);
+  const current = pick ?? row?.insurers ?? (code && cat ? cat.insurers : names);
+  const changeProduct = (p: string, c: string) => { setPt(p); setCode(c); setPick(null); };
+  const done = (m: string) => { qc.invalidateQueries({ queryKey: ["calc-eligibility"] }); qc.invalidateQueries({ queryKey: ["calc-meta"] }); qc.invalidateQueries({ queryKey: ["calc-audit"] }); setPick(null); toast.success(m); };
+  const save = useMutation({ mutationFn: () => apiPut<EligibilityRow>("/calculator/eligibility", { product_type: pt, product_code: code || null, insurers: current } satisfies EligibilityIn),
+    onSuccess: (r) => done(`${r.insurers.length} insurance compan${r.insurers.length === 1 ? "y" : "ies"} enabled for ${code || pt}`), onError: (e) => toast.error(errorMessage(e)) });
+  const clear = useMutation({ mutationFn: () => apiDelete<{ ok: boolean }>(`/calculator/eligibility?product_type=${encodeURIComponent(pt)}${code ? `&product_code=${encodeURIComponent(code)}` : ""}`),
+    onSuccess: () => done(code ? `${code} now follows the ${pt} list` : `${pt} now allows every insurer that is not restricted`), onError: (e) => toast.error(errorMessage(e)) });
+  const shown = names.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()));
+  const toggle = (n: string, on: boolean) => setPick(on ? [...new Set([...current, n])] : current.filter((x) => x !== n));
+  const source = row ? `Own list · set by ${row.updated_by_name ?? "—"}${row.updated_at ? ` on ${new Date(row.updated_at).toLocaleDateString("en-IN")}` : ""}` : code && cat ? `No own list — follows the ${pt} category list` : "No list — every insurer that is not restricted can be quoted";
+  return (
+    <div className="space-y-3 rounded-lg border border-blue-100 bg-white p-3" data-testid="eligibility-panel">
+      <div className="flex flex-wrap items-end gap-3">
+        <div><p className="mb-1 text-xs text-slate-500">Product Category</p>
+          <SimpleSelect testId="eligibility-product" className="h-9 w-48" value={pt} onChange={(v) => changeProduct(v || "GCV", "")} placeholder="Product"
+            options={meta.products.map((p) => ({ value: p, label: productLabel(p) }))} /></div>
+        <div><p className="mb-1 text-xs text-slate-500">Product Sub Category</p>
+          <SimpleSelect testId="eligibility-subcategory" className="h-9 w-64" value={code} onChange={(v) => changeProduct(pt, v)} allLabel="Whole category" placeholder="Whole category" searchable
+            options={(meta.product_subcategories[pt] ?? []).map((c) => ({ value: c, label: c }))} /></div>
+        <p className="text-xs text-slate-500" data-testid="eligibility-source">{source}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input className="h-8 w-64" placeholder="Search insurance company…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="eligibility-search" />
+        <label className="flex items-center gap-1.5 text-xs"><Checkbox data-testid="eligibility-select-all" checked={names.length > 0 && names.every((n) => current.includes(n))} onCheckedChange={(c) => setPick(c ? names : [])} />Select All</label>
+        <span className="text-xs font-semibold text-blue-800" data-testid="eligibility-count">{current.length} of {names.length} enabled</span>
+        <Button size="sm" className="ml-auto" disabled={save.isPending} onClick={() => save.mutate()} data-testid="eligibility-save">Save list for {code || pt}</Button>
+        {row && <Button size="sm" variant="outline" disabled={clear.isPending} onClick={() => clear.mutate()} data-testid="eligibility-clear">{code ? "Use category list" : "Allow all insurers"}</Button>}
+      </div>
+      {current.length === 0 && <p className="text-xs text-amber-700" data-testid="eligibility-empty-warning">Saving an empty list blocks quotes for {code || pt} — users will be asked to contact Admin.</p>}
+      <div className="grid gap-x-4 sm:grid-cols-2 lg:grid-cols-3">
+        {shown.map((n) => (
+          <label key={n} className="flex items-center gap-2 rounded px-1.5 py-1 text-[13px] hover:bg-slate-50" data-testid={`eligibility-insurer-${n.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}>
+            <Checkbox checked={current.includes(n)} onCheckedChange={(c) => toggle(n, !!c)} />{n}
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-slate-500">A sub-category list overrides the category list. Restricted companies (Insurance Companies tab) stay blocked even if ticked here. Saved quotations keep their insurers.</p>
     </div>
   );
 }

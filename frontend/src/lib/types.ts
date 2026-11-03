@@ -2128,6 +2128,7 @@ export interface CalcMeta {
   can_see_commission: boolean;
   can_manage_masters: boolean;
   future_workflows_enabled: boolean;
+  eligibility: Record<string, string[]>; // "GCV" or "GCV|<sub category>" → eligible insurers; no key = all (not restricted)
 }
 export interface MasterIn {
   data: Record<string, unknown>;
@@ -2476,3 +2477,9 @@ export interface PartnerStatementSummary {
   last_emailed_at: string | null; last_emailed_to: string | null;
 }
 export interface PartnerStatementMeta { today: string; month_start: string; prev_month_start: string; prev_month_end: string; can_approve: boolean }
+
+export interface EligibilityIn { product_type: string; product_code?: string | null; insurers: string[] }
+export interface EligibilityRow { key: string; product_type: string; product_code: string | null; insurers: string[]; updated_by_name: string | null; updated_at: string | null }
+/** Eligible insurers for a product: sub category list wins, then category list; null = not configured (all). */
+export const eligibleList = (e: Record<string, string[]> | undefined, pt: string, code: string | null | undefined): string[] | null =>
+  (code && e?.[`${pt}|${code}`]) || e?.[pt] || null;

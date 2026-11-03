@@ -575,6 +575,24 @@ class CalcMeta(BaseModel):
     can_see_commission: bool
     can_manage_masters: bool
     future_workflows_enabled: bool = False
+    # Admin product → eligible insurers. Key "GCV" (whole category) or "GCV|<sub category>" (overrides the category).
+    # No key for a product = every insurer not restricted (existing behaviour).
+    eligibility: Dict[str, List[str]] = {}
+
+
+class EligibilityIn(BaseModel):
+    product_type: str
+    product_code: Optional[str] = None  # None = whole category
+    insurers: List[str] = []  # may be empty = nobody may quote this product (contact Admin)
+
+
+class EligibilityRow(BaseModel):
+    key: str
+    product_type: str
+    product_code: Optional[str] = None
+    insurers: List[str] = []
+    updated_by_name: Optional[str] = None
+    updated_at: Optional[UtcDatetime] = None
 
 
 class BulkRateError(BaseModel):

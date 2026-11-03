@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { ApiError, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
 import { downloadAndOpenWhatsApp, pdfState, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, subscribePdf, getPdfVersion, waNumber } from "@/lib/whatsapp";
@@ -13,6 +14,7 @@ import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
+import { eligibleList } from "@/lib/types";
 import type { VehicleMasterRow, GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
 import { AddonPricingSection, ageBand } from "@/components/AddonPricing";
@@ -112,6 +114,53 @@ function InsurerHead({ name, has, compact }: { name: string; has: boolean; compa
   );
 }
 
+/** Select Insurance Companies — one multi-select under Product Category; only insurers Admin enabled for the product (and not restricted). */
+function InsurerPicker({ selectable, selected, onToggle, onAll, allSelected, none, product, hasLogo }: {
+  selectable: string[]; selected: string[]; onToggle: (n: string) => void; onAll: (on: boolean) => void; allSelected: boolean; none: boolean; product: string; hasLogo: (n: string) => boolean;
+}) {
+  const [q, setQ] = useState("");
+  const shown = selectable.filter((n) => n.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div className="mt-3 max-w-[620px]" data-testid="calc-insurer-picker">
+      <p className="mb-1 text-[12px] text-[#334155]">Select Insurance Companies <span className="text-[#DC2626]">*</span></p>
+      {none ? (
+        <p data-testid="calc-insurer-none" className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[12px] text-amber-800">No insurance company is enabled for {product} — please contact Admin.</p>
+      ) : (
+        <Popover onOpenChange={(o) => !o && setQ("")}>
+          <PopoverTrigger data-testid="calc-insurer-dropdown" className={cn("flex min-h-9 w-full items-center gap-1.5 rounded-md border bg-white px-2 py-1 text-left text-[12px] transition-[border-color] duration-150 hover:border-[#93C5FD]", selected.length ? "border-[#2563EB]/50" : "border-input")}>
+            <span className="flex min-w-0 flex-1 flex-wrap gap-1">
+              {selected.length === 0 && <span className="text-muted-foreground">Select insurance companies ({selectable.length} available)</span>}
+              {selected.slice(0, 4).map((n) => <span key={n} className="rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[11px] font-medium text-[#1D4ED8]" data-testid={`calc-insurer-chip-${slug(n)}`}>{n}</span>)}
+              {selected.length > 4 && <span className="rounded bg-[#E2E8F0] px-1.5 py-0.5 text-[11px] text-[#334155]">+{selected.length - 4} more</span>}
+            </span>
+            <span className="shrink-0 text-[11px] font-semibold text-[#1D4ED8]" data-testid="calc-insurer-count">{selected.length} selected</span>
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] min-w-72 p-2">
+            <Input data-testid="calc-insurer-search" className="mb-1.5 h-8" placeholder="Search insurance company…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <label className="flex items-center gap-2 border-b border-[#F1F5F9] px-1.5 py-1.5 text-[12px] font-semibold text-[#1E3A8A]">
+              <Checkbox data-testid="calc-select-all" checked={allSelected} onCheckedChange={(c) => onAll(!!c)} /> Select All ({selectable.length})
+            </label>
+            <ul className="max-h-72 overflow-y-auto">
+              {shown.map((n) => (
+                <li key={n}>
+                  <label className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-[12px] transition-colors duration-100 hover:bg-[#F1F5F9]">
+                    <Checkbox data-testid={`calc-insurer-${slug(n)}`} checked={selected.includes(n)} onCheckedChange={() => onToggle(n)} />
+                    <span className="flex h-6 w-10 shrink-0 items-center justify-center">{hasLogo(n) ? <img src={logoUrl(n)} alt="" className="max-h-6 max-w-10 object-contain" /> : <span className="text-[9px] font-bold text-[#94A3B8]">{n.slice(0, 4).toUpperCase()}</span>}</span>
+                    {n}
+                  </label>
+                </li>
+              ))}
+              {!shown.length && <li className="px-1.5 py-2 text-[12px] text-muted-foreground">No insurance company found</li>}
+            </ul>
+          </PopoverContent>
+        </Popover>
+      )}
+      {!none && selected.length === 0 && <p className="mt-1 text-[11px] text-[#DC2626]" data-testid="calc-insurer-required">Select at least one insurance company to compare and generate the quotation.</p>}
+    </div>
+  );
+}
+
 export default function Calculator() {
   const me = useOutletContext<User>();
   const qc = useQueryClient();
@@ -132,7 +181,6 @@ export default function Calculator() {
   const [savedId, setSavedId] = useState<string | null>(editId);
   const [portalEdit, setPortalEdit] = useState(false);
   const [addonEdit, setAddonEdit] = useState(false);
-  const [viewProducts, setViewProducts] = useState<string | null>(null);
   const [yearAuto, setYearAuto] = useState(true);
   const skipLoad = useRef(false);  // Manufacturing Year is blank or still derived from the Registration Date
 
@@ -161,14 +209,14 @@ export default function Calculator() {
     if (pt === v.product_type) return;
     const { vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
       previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no } = v;
-    const kept = ins.filter((i) => !restrictedFor(i.insurer, pt)).map((i) => i.insurer);
+    const kept = ins.filter((i) => !restrictedFor(i.insurer, pt) && isEligible(i.insurer, pt, null)).map((i) => i.insurer);
     const dropped = ins.map((i) => i.insurer).filter((n) => !kept.includes(n));
     setV({ ...BLANK, product_type: pt, product_code: null, vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
       registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no });
     setIns(kept.map(newInputs));
     clearExtras();
     toast.info(`Switched to ${PRODUCTS.find((x) => x.key === pt)?.label ?? pt} — previous quotation cleared. Select the Product Sub Category to calculate.`);
-    if (dropped.length) toast.warning(`Removed for ${pt} (restricted for this product): ${dropped.join(", ")} — select another insurance company.`);
+    if (dropped.length) toast.warning(`Removed for ${pt} (not enabled / restricted for this product): ${dropped.join(", ")} — select another insurance company.`);
   };
   const setIn = (name: string, patch: Partial<InsurerInputs>) => setIns((p) => p.map((i) => (i.insurer === name ? { ...i, ...patch } : i)));
   const body: QuoteIn = { vehicle: v, insurers: ins, agent_id: agentId || null };
@@ -196,15 +244,20 @@ export default function Calculator() {
     if (r.restriction.effective_from > new Date().toISOString().slice(0, 10)) return null;
     return r.restriction.scope === "global" || r.restriction.product_types.includes(pt) ? r.restriction.reason : null;
   };
+  const isEligible = (n: string, pt: string = v.product_type, code: string | null | undefined = v.product_code) => {
+    const l = eligibleList(meta.data?.eligibility, pt, code);
+    return l === null || l.includes(n);
+  };
+  const eligibleNone = eligibleList(meta.data?.eligibility, v.product_type, v.product_code)?.length === 0;
   const cols = ins.map((i) => i.insurer);
-  const [insQ, setInsQ] = useState("");
   const toggleInsurer = (n: string) => {
     if (cols.includes(n)) return setIns((p) => p.filter((i) => i.insurer !== n));
+    if (!isEligible(n)) return toast.error(`${n} is not enabled by Admin for this product`);
     const why = restrictedFor(n);
     if (why) return toast.error(`This insurance company is currently restricted. Please select another company. (${why})`);
     setIns((p) => [...p, newInputs(n)]);
   };
-  const selectable = insurers.filter((i) => !restrictedFor(i.name)).map((i) => i.name);
+  const selectable = insurers.filter((i) => !restrictedFor(i.name) && isEligible(i.name)).map((i) => i.name);
   const allSelected = selectable.length > 0 && selectable.every((n) => cols.includes(n));
   const selectAll = (on: boolean) => setIns(on ? [...ins, ...selectable.filter((n) => !cols.includes(n)).map(newInputs)] : []);
 
@@ -416,9 +469,13 @@ export default function Calculator() {
   useEffect(() => {
     if (syncKind) setV((p) => (p.pcv_kind === syncKind ? p : { ...p, pcv_kind: syncKind, cc: null }));
   }, [syncKind]);
-  const pickSub = (code: string) => setV((p) => ({ ...p, product_code: code || null,
+  const pickSub = (code: string) => {
+    const drop = cols.filter((n) => !isEligible(n, v.product_type, code || null));
+    if (drop.length) { setIns((p) => p.filter((i) => !drop.includes(i.insurer))); setPdfPick((p) => p.filter((n) => !drop.includes(n))); toast.warning(`Removed (not enabled for ${code}): ${drop.join(", ")}`); }
+    setV((p) => ({ ...p, product_code: code || null,
     ...(coverFixed && code ? { policy_type: code.endsWith("SAOD") ? "SAOD" : code.endsWith("SATP") ? "SATP" : "Package" } : {}),
     ...(kindOf(code) ? { pcv_kind: kindOf(code)! } : {}), ...(p.product_code !== code ? { cc: null } : {}) }));  // subtype change clears the CC / kW band
+  };
   const isGCV = v.product_type === "GCV";
   const settings = meta.data?.settings;
   const evTpRaw = v.electric && v.product_type === "PCV" ? quotes.find((q) => q.applied?.tp_rate)?.applied.tp_rate : undefined;
@@ -484,9 +541,9 @@ export default function Calculator() {
         </div>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_330px_270px]">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
         {/* 1 — Vehicle & Customer */}
-        <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card" className="lg:row-span-2 2xl:row-span-1"
+        <Card n={1} title="Vehicle & Customer Details" testId="calc-vehicle-card" className="lg:row-span-2"
           right={<div className="flex items-center gap-3">
             <Button size="sm" variant="outline" className="h-7 text-xs" data-testid="calc-clear-all" onClick={clearAll}>Clear All</Button></div>}>
           <div className="min-w-0">
@@ -500,6 +557,8 @@ export default function Calculator() {
                   </button>
                 ))}
               </div>
+            <InsurerPicker selectable={selectable} selected={cols} onToggle={toggleInsurer} onAll={selectAll} allSelected={allSelected} none={eligibleNone}
+              product={v.product_code ?? productLabel(v.product_type)} hasLogo={hasLogo} />
           </div>
           {/* common top section — same order and positions for every product category */}
           <div className="mt-3 grid items-start gap-x-4 gap-y-3 md:grid-cols-3" data-testid="calc-top-row">
@@ -698,36 +757,8 @@ export default function Calculator() {
           </div>
         </Card>
 
-        {/* 2 — Select Insurance Companies */}
-        <Card n={2} title="Select Insurance Companies" testId="calc-insurer-card"
-          right={<label className="flex items-center gap-1.5 whitespace-nowrap text-[12px] text-[#334155]"><Checkbox data-testid="calc-select-all" checked={allSelected} onCheckedChange={(c) => selectAll(!!c)} /> Select All</label>}>
-          <Input data-testid="calc-insurer-search" className="mb-1.5 h-8" placeholder="Search insurance company…" value={insQ} onChange={(e) => setInsQ(e.target.value)} />
-          <ul className="max-h-[392px] divide-y divide-[#F1F5F9] overflow-auto pr-1">
-            {insurers.filter((i) => (!restrictedFor(i.name) || cols.includes(i.name)) && i.name.toLowerCase().includes(insQ.trim().toLowerCase())).map((i) => {
-              const why = restrictedFor(i.name);
-              return (
-                <li key={i.name} className={cn(why && "opacity-60")}>
-                  <div className="flex items-center gap-2 py-1.5">
-                    <Checkbox data-testid={`calc-insurer-${slug(i.name)}`} checked={cols.includes(i.name)} onCheckedChange={() => toggleInsurer(i.name)} />
-                    <span className="flex h-7 w-12 shrink-0 items-center justify-center">{i.has_logo ? <img src={logoUrl(i.name)} alt="" className="max-h-7 max-w-12 object-contain" /> : <span className="text-[9px] font-bold text-[#94A3B8]">{i.name.slice(0, 4).toUpperCase()}</span>}</span>
-                    <span className="flex-1 text-[12px] leading-tight text-[#0F172A]">{i.name}{why && <span className="ml-1 rounded bg-[#FEE2E2] px-1 text-[10px] font-semibold text-[#B91C1C]" title={why}>Restricted</span>}</span>
-                    <button type="button" data-testid={`calc-view-products-${slug(i.name)}`} onClick={() => setViewProducts(viewProducts === i.name ? null : i.name)} className="text-[11px] text-[#2563EB] hover:underline">View Products</button>
-                  </div>
-                  {viewProducts === i.name && (
-                    <p data-testid={`calc-products-${slug(i.name)}`} className="mb-1.5 ml-6 rounded bg-[#F8FAFC] px-2 py-1 text-[11px] text-[#475569]">
-                      {(meta.data?.products ?? []).filter((p) => !(i.status === "restricted" && i.restriction && (i.restriction.scope === "global" || i.restriction.product_types.includes(p))))
-                        .map((p) => <span key={p} className="mr-2 inline-block text-[#166534]">{p}</span>)}
-                      {i.restriction && i.status === "restricted" && <span className="block text-[#B91C1C]">Restricted: {i.restriction.reason}</span>}
-                    </p>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-
         {/* right column: summary + quick actions */}
-        <div className="space-y-3 2xl:row-span-2">
+        <div className="space-y-3">
           {/* Customer & Vehicle Summary is printed in the quotation PDF (Customer / Vehicle / Policy Details) — not shown on the input page */}
           <Card title="Quick Actions" testId="calc-actions-card">
             <div className="space-y-2">
@@ -963,7 +994,7 @@ export default function Calculator() {
               {hasOD && <AddonPricingSection cols={cols} inp={inp} setIn={setIn} qOf={qOf} covers={covers} idv={v.idv} setIdv={(x) => { setIdvManual(true); set("idv", x); }} quoteId={savedId}
                 cond={{ product_type: v.product_type, product_code: v.product_code ?? null, make: v.make ?? null, model: v.model ?? null, fuel: v.fuel ?? null, age_band: ageBand(v.manufacture_year, v.registration_date), zone: zoneShown === "—" ? null : zoneShown, rto_code: v.rto_code ?? null }}
                 head={(n) => <InsurerHead name={n} has={hasLogo(n)} />}
-                addInsurer={(n) => { if (restrictedFor(n)) return null; const x = newInputs(n); setIns((p) => (p.some((i) => i.insurer === n) ? p : [...p, x])); return x; }} />}
+                addInsurer={(n) => { if (restrictedFor(n) || !isEligible(n)) return null; const x = newInputs(n); setIns((p) => (p.some((i) => i.insurer === n) ? p : [...p, x])); return x; }} />}
             </div>
           )}
         </Card>
