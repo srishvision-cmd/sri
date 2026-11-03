@@ -10,7 +10,7 @@ from models.user import AgentOption, Credentials, User, UserCreate, UserUpdate
 router = APIRouter(tags=["users"])
 admin_only = require_roles("admin")
 
-PREFIX = {"agent": ("agt", 1000), "backoffice": ("bo", 2000)}
+PREFIX = {"agent": ("agt", 1000), "backoffice": ("bo", 2000), "accounts": ("acc", 3000)}
 
 
 async def _next_username(role: str) -> str:
@@ -67,6 +67,8 @@ async def onboard_user(body: UserCreate, _: User = Depends(admin_only)):
         broker_id=(body.broker_id or None) if body.role == "agent" else None,
         allowed_broker_ids=await _valid_brokers(body.allowed_broker_ids) if body.role == "backoffice" else [],
         portal_access=body.portal_access if body.role == "backoffice" else True,
+        can_partner_statements=body.can_partner_statements if body.role == "accounts" else False,
+        can_premium_recon=body.can_premium_recon if body.role == "accounts" else False,
         must_change_password=True,
     )
     for _ in range(5):  # parallel onboarding can race on the next sequential username
@@ -103,6 +105,11 @@ async def update_user(id: str, body: UserUpdate, admin: User = Depends(admin_onl
             updates.pop("portal_access", None)
         elif "allowed_broker_ids" in updates:
             updates["allowed_broker_ids"] = await _valid_brokers(updates["allowed_broker_ids"])
+    if "can_partner_statements" in updates or "can_premium_recon" in updates:  # accounts-only rights
+        target = await db.users.find_one({"id": id}, {"_id": 0, "role": 1})
+        if not target or target["role"] != "accounts":
+            updates.pop("can_partner_statements", None)
+            updates.pop("can_premium_recon", None)
     if id == admin.id and updates.get("active") is False:
         raise HTTPException(status_code=400, detail="You cannot deactivate yourself")
     if updates:

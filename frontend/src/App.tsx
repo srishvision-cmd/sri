@@ -4,6 +4,7 @@ import AppShell from "@/components/AppShell";
 import Login from "@/pages/Login";
 import type { ReactNode } from "react";
 import type { User } from "@/lib/types";
+import { canPartnerStatements, canPremiumRecon } from "@/lib/auth";
 
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Upload = lazy(() => import("@/pages/Upload"));
@@ -19,6 +20,7 @@ const UsagePage = lazy(() => import("@/pages/Usage"));
 const Commission = lazy(() => import("@/pages/Commission"));
 const Statements = lazy(() => import("@/pages/Statements"));
 const Recon = lazy(() => import("@/pages/Recon"));
+const PartnerStatements = lazy(() => import("@/pages/PartnerStatements"));
 const Portals = lazy(() => import("@/pages/Portals"));
 const MyRates = lazy(() => import("@/pages/MyRates"));
 const OnSpot = lazy(() => import("@/pages/OnSpot"));
@@ -36,6 +38,11 @@ function NotBackoffice({ children }: { children: ReactNode }) {
 function AdminOnly({ children }: { children: ReactNode }) {
   const me = useOutletContext<User>();
   return me.role === "admin" ? <>{children}</> : <Navigate to="/" replace />;
+}
+
+function Allowed({ ok, children }: { ok: (u: User) => boolean; children: ReactNode }) {
+  const me = useOutletContext<User>();
+  return ok(me) ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 function Page({ children }: { children: ReactNode }) {
@@ -60,7 +67,8 @@ export default function App() {
         <Route path="/month-extension" element={<AdminOnly><Page><MonthExtension /></Page></AdminOnly>} />
         <Route path="/usage" element={<AdminOnly><Page><UsagePage /></Page></AdminOnly>} />
         <Route path="/portals" element={<Page><Portals /></Page>} />
-        <Route path="/recon" element={<AdminOnly><Page><Recon /></Page></AdminOnly>} />
+        <Route path="/recon" element={<Allowed ok={canPremiumRecon}><Page><Recon /></Page></Allowed>} />
+        <Route path="/partner-statements" element={<Allowed ok={canPartnerStatements}><Page><PartnerStatements /></Page></Allowed>} />
         <Route path="/onspot" element={<AdminOnly><Page><OnSpot /></Page></AdminOnly>} />
         <Route path="/statements" element={<NotBackoffice><Page><Statements /></Page></NotBackoffice>} />
         <Route path="/commission" element={<AdminOnly><Page><Commission /></Page></AdminOnly>} />

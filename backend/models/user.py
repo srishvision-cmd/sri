@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 
 from models.common import UtcDatetime, now_utc
 
-Role = Literal["admin", "agent", "backoffice"]
+Role = Literal["admin", "agent", "backoffice", "accounts"]
 
 
 class User(BaseModel):
@@ -21,6 +21,9 @@ class User(BaseModel):
     broker_id: Optional[str] = None  # default broker for this agent's policies
     allowed_broker_ids: List[str] = []  # backoffice: brokers they may use / see (empty = all brokers)
     portal_access: bool = True  # backoffice: may open Insurer Portals & OTP
+    # accounts: rights given by Admin (accounts users see nothing else)
+    can_partner_statements: bool = False
+    can_premium_recon: bool = False
     active: bool = True
     must_change_password: bool = False  # set for temp passwords; cleared after the user picks their own
     created_at: UtcDatetime = Field(default_factory=now_utc)
@@ -28,7 +31,7 @@ class User(BaseModel):
 
 class UserCreate(BaseModel):
     full_name: str = Field(min_length=2)
-    role: Literal["agent", "backoffice"]
+    role: Literal["agent", "backoffice", "accounts"]
     branch: str = Field(min_length=1)
     email: Optional[str] = None
     mobile: Optional[str] = None
@@ -37,6 +40,8 @@ class UserCreate(BaseModel):
     broker_id: Optional[str] = None
     allowed_broker_ids: List[str] = []
     portal_access: bool = True
+    can_partner_statements: bool = False  # accounts only
+    can_premium_recon: bool = False  # accounts only
 
 
 class UserUpdate(BaseModel):
@@ -49,6 +54,8 @@ class UserUpdate(BaseModel):
     broker_id: Optional[str] = None  # "" clears
     allowed_broker_ids: Optional[List[str]] = None
     portal_access: Optional[bool] = None
+    can_partner_statements: Optional[bool] = None  # accounts only
+    can_premium_recon: Optional[bool] = None  # accounts only
     active: Optional[bool] = None
 
 

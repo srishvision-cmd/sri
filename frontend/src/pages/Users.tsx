@@ -27,7 +27,7 @@ const holdLabel = (h: CommissionHold) => `${h.insurer ?? "All companies"} · ${p
 
 interface FormState {
   full_name: string;
-  role: "agent" | "backoffice";
+  role: "agent" | "backoffice" | "accounts";
   branch: string;
   email: string;
   mobile: string;
@@ -36,10 +36,12 @@ interface FormState {
   broker_id: string;
   allowed_broker_ids: string[];
   portal_access: boolean;
+  can_partner_statements: boolean;
+  can_premium_recon: boolean;
   active: boolean;
 }
 
-const BLANK: FormState = { full_name: "", role: "agent", branch: "", email: "", mobile: "", assigned_agent_ids: [], agent_group: "", broker_id: "", allowed_broker_ids: [], portal_access: true, active: true };
+const BLANK: FormState = { full_name: "", role: "agent", branch: "", email: "", mobile: "", assigned_agent_ids: [], agent_group: "", broker_id: "", allowed_broker_ids: [], portal_access: true, can_partner_statements: true, can_premium_recon: false, active: true };
 
 function UserFormDialog({
   open,
@@ -62,7 +64,7 @@ function UserFormDialog({
     editing
       ? {
           full_name: editing.full_name,
-          role: editing.role === "backoffice" ? "backoffice" : "agent",
+          role: editing.role === "backoffice" || editing.role === "accounts" ? editing.role : "agent",
           branch: editing.branch ?? "",
           email: editing.email ?? "",
           mobile: editing.mobile ?? "",
@@ -71,6 +73,8 @@ function UserFormDialog({
           broker_id: editing.broker_id ?? "",
           allowed_broker_ids: editing.allowed_broker_ids ?? [],
           portal_access: editing.portal_access ?? true,
+          can_partner_statements: editing.can_partner_statements ?? false,
+          can_premium_recon: editing.can_premium_recon ?? false,
           active: editing.active,
         }
       : BLANK,
@@ -89,6 +93,7 @@ function UserFormDialog({
           assigned_agent_ids: form.assigned_agent_ids,
           ...(editing.role === "agent" ? { agent_group: form.agent_group, broker_id: form.broker_id } : {}),
           ...(editing.role === "backoffice" ? { allowed_broker_ids: form.allowed_broker_ids, portal_access: form.portal_access } : {}),
+          ...(editing.role === "accounts" ? { can_partner_statements: form.can_partner_statements, can_premium_recon: form.can_premium_recon } : {}),
           active: form.active,
         });
         return null;
@@ -104,6 +109,8 @@ function UserFormDialog({
         broker_id: form.role === "agent" ? form.broker_id || null : null,
         allowed_broker_ids: form.role === "backoffice" ? form.allowed_broker_ids : [],
         portal_access: form.role === "backoffice" ? form.portal_access : true,
+        can_partner_statements: form.role === "accounts" && form.can_partner_statements,
+        can_premium_recon: form.role === "accounts" && form.can_premium_recon,
       };
       return apiPost<Credentials>("/users", body);
     },
@@ -119,6 +126,7 @@ function UserFormDialog({
 
   const isBackoffice = editing ? editing.role === "backoffice" : form.role === "backoffice";
   const isAdminUser = editing?.role === "admin";
+  const isAccounts = editing ? editing.role === "accounts" : form.role === "accounts";
   const valid = form.full_name.trim().length >= 2 && form.branch;
 
   return (
@@ -140,13 +148,14 @@ function UserFormDialog({
               <Label>Role</Label>
               <SimpleSelect
                 value={form.role}
-                onChange={(v) => set("role", v === "backoffice" ? "backoffice" : "agent")}
+                onChange={(v) => set("role", v === "backoffice" || v === "accounts" ? v : "agent")}
                 placeholder="Role"
                 testId="user-form-role"
                 className="w-full"
                 options={[
                   { value: "agent", label: "Partner" },
                   { value: "backoffice", label: "Backoffice" },
+                  { value: "accounts", label: "Accounts" },
                 ]}
               />
             </div>
@@ -170,7 +179,21 @@ function UserFormDialog({
             <Label>Mobile</Label>
             <Input data-testid="user-form-mobile" value={form.mobile} onChange={(e) => set("mobile", e.target.value)} />
           </div>
-          {!isBackoffice && !isAdminUser && (
+          {isAccounts && (
+            <div className="space-y-2 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] p-3 sm:col-span-2" data-testid="user-form-accounts-rights">
+              <Label>Accounts rights (given by Admin)</Label>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox data-testid="user-form-right-partner-statements" checked={form.can_partner_statements} onCheckedChange={(c) => set("can_partner_statements", !!c)} />
+                Partner Statements — generate, view, download; propose adjustments (Admin approves)
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox data-testid="user-form-right-premium-recon" checked={form.can_premium_recon} onCheckedChange={(c) => set("can_premium_recon", !!c)} />
+                Premium Recon — record partner receipts and allocate them to policies
+              </label>
+              <p className="text-xs text-muted-foreground">Accounts users see nothing else (no MIS, upload, commission or portals).</p>
+            </div>
+          )}
+          {!isBackoffice && !isAdminUser && !isAccounts && (
             <>
               <div className="space-y-1.5">
                 <Label>Commission group</Label>
@@ -341,7 +364,9 @@ export default function Users() {
                     ? [`All ${u.branch} partners`, ...u.assigned_agent_ids.map((id) => byId[id]?.full_name).filter(Boolean)].join(", ")
                     : u.role === "agent" && u.agent_group
                       ? `Group ${u.agent_group}`
-                      : "—"}
+                      : u.role === "accounts"
+                        ? [u.can_partner_statements && "Partner Statements", u.can_premium_recon && "Premium Recon"].filter(Boolean).join(", ") || "No rights given"
+                        : "—"}
                 </TableCell>
                 <TableCell>
                   <span className={cn("text-xs", u.active ? "text-emerald-300" : "text-red-300")}>{u.active ? "Active" : "Inactive"}</span>

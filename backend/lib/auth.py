@@ -95,8 +95,35 @@ async def current_user(request: Request) -> User:
     if int(doc.get("session_epoch") or 0) != int(payload.get("ver") or 0):
         raise HTTPException(status_code=401, detail="Session ended — please sign in again")
     user = User(**doc)
+    if user.role == "accounts" and not _accounts_may(user, request.url.path):
+        raise HTTPException(status_code=403, detail="Not permitted for your role")
     VIEWER_ROLE.set(user.role)
     return user
+
+
+# Accounts users may reach ONLY these API areas (everything else → 403, whatever the endpoint's own role check says).
+ACCOUNTS_OPEN = ("/api/auth/", "/api/agents", "/api/brokers", "/api/agent-groups", "/api/month-extension/banner")
+ACCOUNTS_RIGHTS = {"partner_statements": ("can_partner_statements", "/api/partner-statements"), "recon": ("can_premium_recon", "/api/recon/")}
+
+
+def has_access(user: User, feature: str) -> bool:
+    """Admin always; Accounts only with the right Admin gave them; every other role never."""
+    return user.role == "admin" or (user.role == "accounts" and bool(getattr(user, ACCOUNTS_RIGHTS[feature][0])))
+
+
+def _accounts_may(user: User, path: str) -> bool:
+    if path.startswith(ACCOUNTS_OPEN):
+        return True
+    return any(path.startswith(prefix) and has_access(user, f) for f, (_, prefix) in ACCOUNTS_RIGHTS.items())
+
+
+def require_access(feature: str):
+    async def dep(user: User = Depends(current_user)) -> User:
+        if not has_access(user, feature):
+            raise HTTPException(status_code=403, detail="Not permitted for your role")
+        return user
+
+    return dep
 
 
 def require_roles(*roles: str):

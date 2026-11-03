@@ -1,6 +1,6 @@
 // Hand-written mirrors of backend Pydantic models (models/user.py, models/policy.py). Keep in sync.
 
-export type Role = "admin" | "agent" | "backoffice";
+export type Role = "admin" | "agent" | "backoffice" | "accounts";
 
 export interface User {
   id: string;
@@ -15,6 +15,8 @@ export interface User {
   broker_id: string | null;
   allowed_broker_ids: string[]; // backoffice: empty = all brokers
   portal_access: boolean; // backoffice: Insurer Portals & OTP
+  can_partner_statements: boolean; // accounts: right given by Admin
+  can_premium_recon: boolean; // accounts: right given by Admin
   active: boolean;
   must_change_password: boolean;
   created_at: string;
@@ -27,7 +29,7 @@ export interface ChangePasswordIn {
 
 export interface UserCreate {
   full_name: string;
-  role: "agent" | "backoffice";
+  role: "agent" | "backoffice" | "accounts";
   branch: string;
   email?: string | null;
   mobile?: string | null;
@@ -36,6 +38,8 @@ export interface UserCreate {
   broker_id?: string | null;
   allowed_broker_ids?: string[];
   portal_access?: boolean;
+  can_partner_statements?: boolean;
+  can_premium_recon?: boolean;
 }
 
 export interface UserUpdate {
@@ -49,6 +53,8 @@ export interface UserUpdate {
   allowed_broker_ids?: string[];
   portal_access?: boolean;
   active?: boolean;
+  can_partner_statements?: boolean;
+  can_premium_recon?: boolean;
 }
 
 export interface Credentials {
@@ -2427,3 +2433,38 @@ export interface PartnerUserIdLookup {
   user_id: string | null;
   message: string | null;
 }
+
+// ---- Partner Premium Statements (models/partner_statement.py) ----
+export interface PartnerStatementIn { partner_id: string; period_from: string; period_to: string; as_of?: string | null }
+export interface PSPolicyLine {
+  policy_id: string; policy_number: string | null; reg_no: string | null; insured_name: string | null; insurer: string | null;
+  policy_date: string; date_source: "issue" | "upload"; payment_mode: string | null; premium: number; paid: number; outstanding: number;
+}
+export interface PSReceiptAllocation { policy_id: string; policy_number: string | null; reg_no: string | null; policy_date: string; amount: number }
+export interface PSReceipt {
+  key: string; paid_on: string; mode: string; reference: string | null; received_by: string | null; amount: number;
+  receipt_total: number | null; on_account: number; allocations: PSReceiptAllocation[];
+}
+export type AdjStatus = "pending" | "approved" | "rejected";
+export interface PremiumAdjustmentIn { partner_id: string; policy_id?: string | null; date: string; amount: number; reason: string }
+export interface PremiumAdjustment {
+  id: string; partner_id: string; partner_name: string; policy_id: string | null; policy_number: string | null; date: string; amount: number; reason: string;
+  status: AdjStatus; created_by_id: string; created_by_name: string; created_by_role: string; created_at: string;
+  decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
+}
+export interface PartnerStatement {
+  id: string; number: string | null; saved: boolean; partner_id: string; partner_name: string; partner_code: string;
+  period_from: string; period_to: string; as_of: string;
+  opening_lines: PSPolicyLine[]; opening_adjustments: number; opening_total: number;
+  issued_lines: PSPolicyLine[]; issued_total: number;
+  receipts: PSReceipt[]; payments_total: number;
+  adjustments: PremiumAdjustment[]; adjustments_total: number;
+  closing_lines: PSPolicyLine[]; closing_adjustments: number; closing_total: number;
+  pending_adjustments: number; generated_by_name: string | null; generated_at: string;
+}
+export interface PartnerStatementSummary {
+  id: string; number: string; partner_id: string; partner_name: string; partner_code: string; period_from: string; period_to: string; as_of: string;
+  opening_total: number; issued_total: number; payments_total: number; adjustments_total: number; closing_total: number;
+  generated_by_name: string | null; generated_at: string;
+}
+export interface PartnerStatementMeta { today: string; month_start: string; prev_month_start: string; prev_month_end: string; can_approve: boolean }

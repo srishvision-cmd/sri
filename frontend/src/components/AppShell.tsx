@@ -8,7 +8,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ROLE_LABEL, useMe } from "@/lib/auth";
+import { ROLE_LABEL, canPartnerStatements, canPremiumRecon, useMe } from "@/lib/auth";
 import { endSession, startIdleLogout } from "@/lib/session";
 import { cn } from "@/lib/utils";
 import type { Role } from "@/lib/types";
@@ -26,10 +26,10 @@ const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
   "nav-calculator": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
   "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-recon": "commission",
-  "nav-onspot": "commission", "nav-statements": "commission", "nav-calc-masters": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
+  "nav-onspot": "commission", "nav-statements": "commission", "nav-partner-statements": "commission", "nav-calc-masters": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
 const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
-  "nav-my-rates", "nav-outstanding", "nav-recon", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
+  "nav-my-rates", "nav-outstanding", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
   { to: "/upload", label: "Upload & OCR", icon: UploadCloud, roles: ["admin", "agent", "backoffice"], testId: "nav-upload" },
@@ -41,7 +41,8 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/calculator/analysis", label: "Quote Analysis", icon: BarChart3, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-analysis" },
   { to: "/calculator/masters", label: "Calculator Masters", icon: SlidersHorizontal, roles: ["admin"], testId: "nav-calc-masters" },
   { to: "/calculator/memory", label: "Quote Memory Manager", icon: Database, roles: ["admin"], testId: "nav-calc-memory" },
-  { to: "/recon", label: "Premium Recon", icon: Scale, roles: ["admin"], testId: "nav-recon" },
+  { to: "/recon", label: "Premium Recon", icon: Scale, roles: ["admin", "accounts"], testId: "nav-recon" },
+  { to: "/partner-statements", label: "Partner Statements", icon: Wallet, roles: ["admin", "accounts"], testId: "nav-partner-statements" },
   { to: "/onspot", label: "On-Spot Bank Check", icon: Landmark, roles: ["admin"], testId: "nav-onspot" },
   { to: "/statements", label: "Commission Statements", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-statements" },
   { to: "/commission", label: "Commission Grid", icon: Percent, roles: ["admin"], testId: "nav-commission" },
@@ -69,6 +70,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/commission/, "Commission Grid"],
   [/^\/statements/, "Commission Statements"],
   [/^\/recon/, "Premium Recon"],
+  [/^\/partner-statements/, "Partner Statements"],
   [/^\/portals/, "Insurer Portals & OTP"],
   [/^\/onspot/, "On-Spot Bank Check"],
   [/^\/calculator\/quotes/, "Quote List"],
@@ -87,7 +89,8 @@ export default function AppShell() {
   useEffect(() => (meId ? startIdleLogout() : undefined), [meId]); // auto sign-out after 15 min idle (startIdleLogout is a module import)
   // sidebar + mobile nav share one role-filtered list
   const navItems = useMemo(
-    () => NAV.filter((n) => !me || (n.roles.includes(me.role) && !(n.to === "/portals" && me.role === "backoffice" && me.portal_access === false))),
+    () => NAV.filter((n) => !me || (n.roles.includes(me.role) && !(n.to === "/portals" && me.role === "backoffice" && me.portal_access === false)
+      && !(me.role === "accounts" && ((n.to === "/recon" && !canPremiumRecon(me)) || (n.to === "/partner-statements" && !canPartnerStatements(me)))))),
     [me],
   );
   const [pwOpen, setPwOpen] = useState(false);
@@ -128,6 +131,10 @@ export default function AppShell() {
   );
 
   if (isError) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  // Accounts users only reach the areas Admin granted (Partner Statements / Premium Recon)
+  const accountsHome = me?.role === "accounts" ? (navItems.find((n) => n.to === "/partner-statements") ?? navItems[0])?.to ?? null : undefined;
+  const accountsBlocked = me?.role === "accounts" && !navItems.some((n) => location.pathname.startsWith(n.to));
+  if (accountsBlocked && accountsHome) return <Navigate to={accountsHome} replace />;
 
   const title = TITLES.find(([rx]) => rx.test(location.pathname))?.[1] ?? "";
 
@@ -156,7 +163,7 @@ export default function AppShell() {
             <span className="hidden text-[#64748B] xl:inline">/</span>
             <h1 data-testid="page-title" className="max-w-24 truncate font-heading text-sm font-semibold text-[#0F2747] sm:max-w-none">{title}</h1>
           </div>
-          <form
+          {me?.role !== "accounts" && <form
             data-testid="global-policy-search-form"
             className="relative ml-auto mr-3 hidden w-full min-w-0 max-w-sm sm:block"
             onSubmit={(e) => {
@@ -173,7 +180,7 @@ export default function AppShell() {
               placeholder="Search policy no., customer, vehicle… ↵"
               className="h-10 rounded-lg border-[#E2E8F0] bg-white pl-8 text-[13px]"
             />
-          </form>
+          </form>}
           {me && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -236,7 +243,9 @@ export default function AppShell() {
           ) : (
             <>
               {(me.role === "agent" || me.role === "backoffice") && <MonthExtBanner />}
-              <Outlet context={me} />
+              {accountsBlocked ? (
+                <p className="rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-4 text-sm text-[#92400E]" data-testid="accounts-no-rights">No area has been given to your Accounts login yet — ask Admin to grant Partner Statements or Premium Recon access.</p>
+              ) : <Outlet context={me} />}
             </>
           )}
         </main>

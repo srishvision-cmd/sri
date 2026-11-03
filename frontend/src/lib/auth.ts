@@ -39,4 +39,9 @@ export const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
   agent: "Partner",
   backoffice: "Backoffice",
+  accounts: "Accounts",
 };
+
+/** Accounts users only reach what Admin granted; Admin always. */
+export const canPartnerStatements = (u: User) => u.role === "admin" || (u.role === "accounts" && u.can_partner_statements);
+export const canPremiumRecon = (u: User) => u.role === "admin" || (u.role === "accounts" && u.can_premium_recon);

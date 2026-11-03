@@ -12,7 +12,7 @@ from fastapi.responses import Response
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 
-from lib.auth import current_user, require_roles
+from lib.auth import current_user, require_access
 from lib.dates import today_iso
 from lib.db import db
 from models.common import now_utc
@@ -24,7 +24,7 @@ from lib.history import history
 from lib.product_names import display_product
 
 router = APIRouter(prefix="/recon", tags=["recon"])
-admin_only = require_roles("admin")
+admin_only = require_access("recon")  # Admin, or Accounts users Admin gave Premium Recon rights
 LIVE = {"is_deleted": {"$ne": True}, "status": {"$nin": ["duplicate", "uploaded", "processing", "failed"]}}
 
 
