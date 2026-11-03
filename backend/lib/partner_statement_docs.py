@@ -12,7 +12,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from lib.excel_safe import neutralise_formulas
-from models.partner_statement import PartnerStatement
+from models.partner_statement import AllPartnerSummary, PartnerStatement
 
 
 def _rs(v: float) -> str:
@@ -109,6 +109,31 @@ def partner_statement_xlsx(s: PartnerStatement) -> bytes:
         ws.append([])
         ws.append([f"{s.pending_adjustments} adjustment(s) awaiting Admin approval are not included."])
     for col, w in zip("ABCDEFGH", (40, 18, 16, 22, 22, 50, 14, 16)):
+        ws.column_dimensions[col].width = w
+    neutralise_formulas(wb)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def all_partner_xlsx(s: AllPartnerSummary) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "All partners"
+    bold = Font(bold=True)
+    ws.append([f"Partner Premium Outstanding — {_dt(s.period_from)} to {_dt(s.period_to)} (as of {_dt(s.as_of)})"])
+    ws["A1"].font = Font(bold=True, size=13)
+    ws.append([])
+    ws.append(["Partner", "Code", "Opening outstanding", "Issued this period", "Payments allocated", "Approved adjustments", "Closing outstanding", "Pending adjustments"])
+    for c in ws[ws.max_row]:
+        c.font = bold
+    for r in s.rows + [s.totals]:
+        ws.append([r.partner_name, r.partner_code, r.opening_total, r.issued_total, r.payments_total, r.adjustments_total, r.closing_total, r.pending_adjustments])
+        for c in ws[ws.max_row][2:7]:
+            c.number_format = "#,##0.00"
+    for c in ws[ws.max_row]:
+        c.font = bold
+    for col, w in zip("ABCDEFGH", (32, 14, 20, 20, 20, 20, 20, 18)):
         ws.column_dimensions[col].width = w
     neutralise_formulas(wb)
     out = io.BytesIO()

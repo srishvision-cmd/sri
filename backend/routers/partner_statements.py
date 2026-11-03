@@ -17,9 +17,12 @@ from fastapi.responses import Response
 from lib.auth import require_access, require_roles
 from lib.dates import today_iso
 from lib.db import db
-from lib.partner_statement_docs import partner_statement_pdf, partner_statement_xlsx
+from html import escape
+
+from lib.email import from_name, send_email
+from lib.partner_statement_docs import all_partner_xlsx, partner_statement_pdf, partner_statement_xlsx
 from models.common import now_utc
-from models.partner_statement import (AdjustmentDecision, PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary,
+from models.partner_statement import (AllPartnerRow, AllPartnerSummary, StatementEmail, AdjustmentDecision, PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary,
                                       PolicyLine, PremiumAdjustment, PremiumAdjustmentIn, Receipt, ReceiptAllocation)
 from models.policy import OUTSTANDING_MODES, Policy
 from models.recon import Settlement
@@ -68,14 +71,14 @@ def _mode_of(ref: Optional[str]) -> str:
     return r.split(" · ")[0] if r else "Payment"
 
 
-async def build(body: PartnerStatementIn, user: User) -> PartnerStatement:
+async def build(body: PartnerStatementIn, user: User, u: Optional[dict] = None) -> PartnerStatement:
     frm, to = _d(body.period_from, "Period from"), _d(body.period_to, "Period to")
     as_of = _d(body.as_of or to, "As of")
     if frm > to:
         raise HTTPException(status_code=400, detail="Period from must be on or before Period to")
     if as_of < frm:
         raise HTTPException(status_code=400, detail="As-of date cannot be before the start of the period")
-    u = await _partner(body.partner_id)
+    u = u or await _partner(body.partner_id)
     cutoff = min(to, as_of)  # policies dated after the as-of date are not due yet
     docs = await db.policies.find({**LIVE, "agent_id": u["id"], "payment_mode": {"$in": OUTSTANDING_MODES}}, {"_id": 0}).to_list(50000)
     opening, issued, closing = [], [], []
@@ -170,7 +173,39 @@ async def generate(body: PartnerStatementIn, user: User = Depends(access)):
 @router.get("", response_model=List[PartnerStatementSummary])
 async def list_statements(partner_id: Optional[str] = None, _: User = Depends(access)):
     q = {"partner_id": partner_id} if partner_id else {}
-    return [PartnerStatementSummary(**d) for d in await db.partner_statements.find(q, {"_id": 0}).sort("generated_at", -1).to_list(1000)]
+    out = []
+    for d in await db.partner_statements.find(q, {"_id": 0}).sort("generated_at", -1).to_list(1000):
+        last = (d.get("emails") or [None])[-1]
+        out.append(PartnerStatementSummary(**d, last_emailed_at=last and last["sent_at"], last_emailed_to=last and last["to"]))
+    return out
+
+
+async def _all_partners(frm: str, to: str, as_of: Optional[str], user: User) -> AllPartnerSummary:
+    """Every partner's opening / issued / paid / adjustments / closing for one period (live figures, same rules as one statement)."""
+    rows = []
+    async for u in db.users.find({"role": "agent"}, {"_id": 0, "id": 1, "full_name": 1, "username": 1, "email": 1}).sort("full_name", 1):
+        s = await build(PartnerStatementIn(partner_id=u["id"], period_from=frm, period_to=to, as_of=as_of), user, u)
+        if any(abs(v) > 0.009 for v in (s.opening_total, s.issued_total, s.payments_total, s.adjustments_total, s.closing_total)) or s.pending_adjustments:
+            rows.append(AllPartnerRow(partner_id=u["id"], partner_name=u["full_name"], partner_code=s.partner_code, partner_email=u.get("email"),
+                                      opening_total=s.opening_total, issued_total=s.issued_total, payments_total=s.payments_total,
+                                      adjustments_total=s.adjustments_total, closing_total=s.closing_total, pending_adjustments=s.pending_adjustments))
+    tot = lambda k: round(sum(getattr(r, k) for r in rows), 2)  # noqa: E731
+    totals = AllPartnerRow(partner_id="", partner_name="All partners", partner_code="", opening_total=tot("opening_total"), issued_total=tot("issued_total"),
+                           payments_total=tot("payments_total"), adjustments_total=tot("adjustments_total"), closing_total=tot("closing_total"),
+                           pending_adjustments=sum(r.pending_adjustments for r in rows))
+    return AllPartnerSummary(period_from=frm, period_to=to, as_of=as_of or to, rows=rows, totals=totals)
+
+
+@router.get("/all-partners", response_model=AllPartnerSummary)
+async def all_partners(period_from: str, period_to: str, as_of: Optional[str] = None, user: User = Depends(access)):
+    return await _all_partners(period_from, period_to, as_of, user)
+
+
+@router.get("/all-partners/excel")
+async def all_partners_excel(period_from: str, period_to: str, as_of: Optional[str] = None, user: User = Depends(access)):
+    s = await _all_partners(period_from, period_to, as_of, user)
+    return Response(all_partner_xlsx(s), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="Partner_Outstanding_{s.period_from}_to_{s.period_to}.xlsx"'})
 
 
 # ---- adjustments (Admin: counted at once; Accounts: pending until Admin approves) ----
@@ -239,6 +274,34 @@ async def get_statement(id: str, _: User = Depends(access)):
 async def get_pdf(id: str, _: User = Depends(access)):
     s = await _load(id)
     return Response(partner_statement_pdf(s), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{s.number}_{s.partner_code}.pdf"'})
+
+
+@router.post("/{id}/email", response_model=StatementEmail)
+async def email_statement(id: str, user: User = Depends(access)):
+    """Send this saved statement's PDF to the partner's email on file (recipient from the user record only)."""
+    s = await _load(id)
+    u = await db.users.find_one({"id": s.partner_id}, {"_id": 0, "email": 1, "full_name": 1})
+    to = (u or {}).get("email")
+    if not to:
+        raise HTTPException(status_code=400, detail=f"No email address on file for {s.partner_name} — Admin can add it in Users & Access")
+    brand = from_name()
+    period = f"{s.period_from[8:]}-{s.period_from[5:7]}-{s.period_from[:4]} to {s.period_to[8:]}-{s.period_to[5:7]}-{s.period_to[:4]}"
+    row = lambda k, v, b=False: f'<tr><td style="padding:4px 12px 4px 0;color:#475569">{k}</td><td style="padding:4px 0;text-align:right;{"font-weight:bold;" if b else ""}">Rs. {v:,.2f}</td></tr>'  # noqa: E731
+    html = (f'<table role="presentation" width="100%"><tr><td style="padding:24px;font-family:Arial,sans-serif;color:#0F2747">'
+            f'<p>Dear {escape(s.partner_name)},</p>'
+            f'<p>Please find attached your premium statement <strong>{escape(s.number or "")}</strong> for {escape(period)} (as of {escape(s.as_of)}).</p>'
+            f'<table role="presentation" style="border-collapse:collapse;font-size:14px">'
+            f'{row("Opening premium outstanding", s.opening_total)}{row("Policies issued this period", s.issued_total)}'
+            f'{row("Payments received this period", s.payments_total)}{row("Approved adjustments", s.adjustments_total)}'
+            f'{row("Closing premium outstanding", s.closing_total, True)}</table>'
+            f'<p>For any difference, please contact our accounts team.</p>'
+            f'<p style="font-size:12px;color:#888">Sent by {escape(brand)}. We never ask for your password or card details by email.</p>'
+            f'</td></tr></table>')
+    eid = await send_email(to=to, subject=f"{brand} — Premium statement {s.number} ({period})", html=html,
+                           attachments=[(f"{s.number}_{s.partner_code}.pdf", partner_statement_pdf(s))])
+    e = StatementEmail(to=to, sent_by_name=user.full_name, email_id=eid)
+    await db.partner_statements.update_one({"id": id}, {"$push": {"emails": e.model_dump()}})
+    return e
 
 
 @router.get("/{id}/excel")

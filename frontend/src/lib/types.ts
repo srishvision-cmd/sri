@@ -2461,10 +2461,18 @@ export interface PartnerStatement {
   adjustments: PremiumAdjustment[]; adjustments_total: number;
   closing_lines: PSPolicyLine[]; closing_adjustments: number; closing_total: number;
   pending_adjustments: number; generated_by_name: string | null; generated_at: string;
+  emails: StatementEmail[];
 }
+export interface StatementEmail { to: string; sent_by_name: string; sent_at: string; email_id: string | null }
+export interface AllPartnerRow {
+  partner_id: string; partner_name: string; partner_code: string; partner_email: string | null;
+  opening_total: number; issued_total: number; payments_total: number; adjustments_total: number; closing_total: number; pending_adjustments: number;
+}
+export interface AllPartnerSummary { period_from: string; period_to: string; as_of: string; rows: AllPartnerRow[]; totals: AllPartnerRow }
 export interface PartnerStatementSummary {
   id: string; number: string; partner_id: string; partner_name: string; partner_code: string; period_from: string; period_to: string; as_of: string;
   opening_total: number; issued_total: number; payments_total: number; adjustments_total: number; closing_total: number;
   generated_by_name: string | null; generated_at: string;
+  last_emailed_at: string | null; last_emailed_to: string | null;
 }
 export interface PartnerStatementMeta { today: string; month_start: string; prev_month_start: string; prev_month_end: string; can_approve: boolean }

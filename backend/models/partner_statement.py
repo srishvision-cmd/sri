@@ -110,6 +110,14 @@ class PartnerStatement(BaseModel):
     pending_adjustments: int = 0  # awaiting Admin approval — NOT counted
     generated_by_name: Optional[str] = None
     generated_at: UtcDatetime = Field(default_factory=now_utc)
+    emails: List["StatementEmail"] = []  # every send of this saved statement
+
+
+class StatementEmail(BaseModel):
+    to: str
+    sent_by_name: str
+    sent_at: UtcDatetime = Field(default_factory=now_utc)
+    email_id: Optional[str] = None
 
 
 class PartnerStatementSummary(BaseModel):
@@ -128,6 +136,29 @@ class PartnerStatementSummary(BaseModel):
     closing_total: float
     generated_by_name: Optional[str] = None
     generated_at: UtcDatetime
+    last_emailed_at: Optional[UtcDatetime] = None
+    last_emailed_to: Optional[str] = None
+
+
+class AllPartnerRow(BaseModel):
+    partner_id: str
+    partner_name: str
+    partner_code: str
+    partner_email: Optional[str] = None
+    opening_total: float
+    issued_total: float
+    payments_total: float
+    adjustments_total: float
+    closing_total: float
+    pending_adjustments: int = 0
+
+
+class AllPartnerSummary(BaseModel):
+    period_from: str
+    period_to: str
+    as_of: str
+    rows: List[AllPartnerRow] = []  # partners with any activity or balance
+    totals: AllPartnerRow
 
 
 class PartnerStatementMeta(BaseModel):
@@ -136,3 +167,6 @@ class PartnerStatementMeta(BaseModel):
     prev_month_start: str
     prev_month_end: str
     can_approve: bool  # admin
+
+
+PartnerStatement.model_rebuild()

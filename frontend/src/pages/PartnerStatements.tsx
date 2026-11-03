@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, FileDown, FileSpreadsheet, History, Plus, Save, X } from "lucide-react";
+import { Check, FileDown, FileSpreadsheet, History, Mail, Plus, Save, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,7 @@ import { apiGet, apiPost } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary, PremiumAdjustment, PremiumAdjustmentIn, PSPolicyLine } from "@/lib/types";
+import type { AllPartnerSummary, StatementEmail, PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary, PremiumAdjustment, PremiumAdjustmentIn, PSPolicyLine } from "@/lib/types";
 
 const dmy = (d: string) => d.split("-").reverse().join("-");
 
@@ -182,6 +182,57 @@ function Adjustments({ partnerId, canApprove, policies }: { partnerId: string; c
   );
 }
 
+function EmailButton({ id, testId, small }: { id: string; testId: string; small?: boolean }) {
+  const qc = useQueryClient();
+  const send = useMutation({
+    mutationFn: () => apiPost<StatementEmail>(`/partner-statements/${id}/email`, {}),
+    onSuccess: (e) => { qc.invalidateQueries({ queryKey: ["ps-history"] }); qc.invalidateQueries({ queryKey: ["ps-snapshot", id] }); toast.success(`Statement PDF emailed to ${e.to}`); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  return (
+    <Button size="sm" variant="outline" className={cn("gap-1", small ? "ml-2 h-7" : "h-8")} disabled={send.isPending} onClick={() => send.mutate()} data-testid={testId}>
+      <Mail className="size-3.5" />{send.isPending ? "Sending…" : "Email partner"}
+    </Button>
+  );
+}
+
+function AllPartners({ from, to, asOf, onOpen }: { from: string; to: string; asOf: string; onOpen: (id: string) => void }) {
+  const qs = `period_from=${from}&period_to=${to}&as_of=${asOf || to}`;
+  const q = useQuery({ queryKey: ["ps-all", qs], queryFn: () => apiGet<AllPartnerSummary>(`/partner-statements/all-partners?${qs}`), enabled: !!from && !!to });
+  const cols: [string, keyof AllPartnerSummary["totals"]][] = [["Opening", "opening_total"], ["Issued", "issued_total"], ["Payments", "payments_total"], ["Adjustments", "adjustments_total"], ["Closing", "closing_total"]];
+  return (
+    <section className="rounded-xl border border-[#E2E8F0] bg-white" data-testid="ps-all-partners">
+      <header className="flex flex-wrap items-center gap-2 border-b border-[#E2E8F0] px-3 py-2">
+        <h3 className="text-sm font-semibold text-[#0F2747]">All partners · {dmy(from)} to {dmy(to)} · as of {dmy(asOf || to)}</h3>
+        <a className="ml-auto inline-flex items-center gap-1 text-sm text-[#1D4ED8] underline" href={`/api/partner-statements/all-partners/excel?${qs}`} data-testid="ps-all-excel"><FileSpreadsheet className="size-4" />Excel</a>
+      </header>
+      <div className="overflow-x-auto">
+        <table className="w-full">
+          <thead className="bg-[#F8FAFC]"><tr><th className={TH}>Partner</th>{cols.map(([l]) => <th key={l} className={cn(TH, "text-right")}>{l}</th>)}<th className={TH}></th></tr></thead>
+          <tbody>
+            {q.isLoading && <tr><td colSpan={7} className="px-2 py-4 text-center text-xs text-muted-foreground">Calculating…</td></tr>}
+            {q.data?.rows.map((r) => (
+              <tr key={r.partner_id} className="border-t border-[#F1F5F9] transition-colors duration-150 hover:bg-[#F8FAFC]" data-testid={`ps-all-row-${r.partner_id}`}>
+                <td className={TD}>{r.partner_name} <span className="text-[11px] text-[#94A3B8]">{r.partner_code}</span>{r.pending_adjustments > 0 && <span className="ml-1 rounded bg-[#FEF3C7] px-1 text-[10px] text-[#92400E]">{r.pending_adjustments} pending</span>}</td>
+                {cols.map(([l, k]) => <td key={l} className={cn(TD, "text-right font-mono", k === "closing_total" && "font-semibold text-[#B45309]")}>{money(r[k] as number)}</td>)}
+                <td className={cn(TD, "text-right")}><Button size="sm" variant="ghost" className="h-7" onClick={() => onOpen(r.partner_id)} data-testid={`ps-all-open-${r.partner_id}`}>Open</Button></td>
+              </tr>
+            ))}
+            {q.data && !q.data.rows.length && <tr><td colSpan={7} className="px-2 py-4 text-center text-xs text-muted-foreground">No partner has premium outstanding or activity in this period</td></tr>}
+            {q.data && q.data.rows.length > 0 && (
+              <tr className="border-t-2 border-[#CBD5E1] bg-[#F8FAFC] font-semibold" data-testid="ps-all-totals">
+                <td className={TD}>All partners ({q.data.rows.length})</td>
+                {cols.map(([l, k]) => <td key={l} className={cn(TD, "text-right font-mono")}>{money(q.data.totals[k] as number)}</td>)}<td />
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {q.isError && <p className="p-3 text-sm text-[#DC2626]">{errorMessage(q.error)}</p>}
+    </section>
+  );
+}
+
 export default function PartnerStatements() {
   const qc = useQueryClient();
   const meta = useQuery({ queryKey: ["ps-meta"], queryFn: () => apiGet<PartnerStatementMeta>("/partner-statements/meta") });
@@ -225,7 +276,8 @@ export default function PartnerStatements() {
         <Button className="ml-auto gap-1.5" disabled={!body || save.isPending || !preview.data} onClick={() => save.mutate()} data-testid="ps-save"><Save className="size-4" />Generate & save statement</Button>
       </div>
 
-      {!partner && <p className="text-sm text-muted-foreground" data-testid="ps-pick-partner">Select a partner to see their premium statement.</p>}
+      {!partner && r && <AllPartners from={r.from} to={r.to} asOf={r.asOf} onOpen={(id) => { setPartner(id); setViewId(null); }} />}
+      {partner && <Button size="sm" variant="ghost" className="-mt-2" onClick={() => { setPartner(""); setViewId(null); }} data-testid="ps-show-all">← All partners summary</Button>}
       {preview.isError && !viewId && <p className="text-sm text-[#DC2626]" data-testid="ps-error">{errorMessage(preview.error)}</p>}
 
       {shown && (
@@ -236,6 +288,7 @@ export default function PartnerStatements() {
                 <History className="size-4" /><b>{shown.number}</b> · saved snapshot by {shown.generated_by_name} on {new Date(shown.generated_at).toLocaleString("en-IN")} — later payments do not change it.
                 <a className="ml-auto inline-flex items-center gap-1 text-[#1D4ED8] underline" href={`/api/partner-statements/${shown.id}/pdf`} data-testid="ps-download-pdf"><FileDown className="size-4" />PDF</a>
                 <a className="inline-flex items-center gap-1 text-[#1D4ED8] underline" href={`/api/partner-statements/${shown.id}/excel`} data-testid="ps-download-excel"><FileSpreadsheet className="size-4" />Excel</a>
+                <EmailButton id={shown.id} testId="ps-email" />
                 <Button size="sm" variant="ghost" onClick={() => setViewId(null)} data-testid="ps-back-to-live">Back to live preview</Button>
               </>
             ) : (
@@ -257,11 +310,13 @@ export default function PartnerStatements() {
                   <td className={cn(TD, "font-mono font-semibold")}>{h.number}</td><td className={TD}>{dmy(h.period_from)} – {dmy(h.period_to)}</td><td className={TD}>{dmy(h.as_of)}</td>
                   <td className={cn(TD, "font-mono")}>{money(h.opening_total)}</td><td className={cn(TD, "font-mono")}>{money(h.issued_total)}</td><td className={cn(TD, "font-mono")}>{money(h.payments_total)}</td>
                   <td className={cn(TD, "font-mono")}>{money(h.adjustments_total)}</td><td className={cn(TD, "font-mono font-semibold")}>{money(h.closing_total)}</td>
-                  <td className={cn(TD, "text-xs text-muted-foreground")}>{h.generated_by_name} · {new Date(h.generated_at).toLocaleDateString("en-IN")}</td>
+                  <td className={cn(TD, "text-xs text-muted-foreground")}>{h.generated_by_name} · {new Date(h.generated_at).toLocaleDateString("en-IN")}
+                    {h.last_emailed_at && <span className="block text-[#166534]" data-testid={`ps-history-emailed-${h.id}`}>Emailed {new Date(h.last_emailed_at).toLocaleDateString("en-IN")} to {h.last_emailed_to}</span>}</td>
                   <td className={cn(TD, "whitespace-nowrap text-right")}>
                     <Button size="sm" variant="outline" className="h-7" onClick={() => setViewId(h.id)} data-testid={`ps-history-view-${h.id}`}>View</Button>
                     <a className="ml-2 text-xs text-[#1D4ED8] underline" href={`/api/partner-statements/${h.id}/pdf`} data-testid={`ps-history-pdf-${h.id}`}>PDF</a>
                     <a className="ml-2 text-xs text-[#1D4ED8] underline" href={`/api/partner-statements/${h.id}/excel`} data-testid={`ps-history-excel-${h.id}`}>Excel</a>
+                    <EmailButton id={h.id} testId={`ps-history-email-${h.id}`} small />
                   </td>
                 </tr>
               ))}
