@@ -1,3 +1,4 @@
+import { CancelledBadge, ChequeBadge } from "@/pages/Cheques";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
@@ -104,7 +105,12 @@ const MIS_COLUMNS: MisColumn[] = [
         txt(null)
       ),
   },
-  { id: "status", label: "Status", render: (p) => <StatusBadge status={p.status} /> },
+  { id: "status", label: "Status", render: (p) => (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {p.cancellation ? <CancelledBadge testId={`policy-cancelled-${p.id}`} /> : <StatusBadge status={p.status} />}
+      {p.payment_mode === "Cheque" && <ChequeBadge cheque={p.cheque} testId={`policy-cheque-${p.id}`} />}
+    </span>
+  ) },
   { id: "payment-mode", label: "Paid by", render: (p) => (
     <span className="inline-flex items-center gap-1.5">{txt(p.payment_mode)}
       {isPartial(p) && <span data-testid={`policy-partial-badge-${p.id}`} title={p.upload_batch_id ? `Batch ${p.upload_batch_id.slice(0, 8)}` : undefined}

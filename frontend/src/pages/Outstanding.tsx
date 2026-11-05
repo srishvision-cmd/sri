@@ -1,3 +1,4 @@
+import { ChequeTable } from "@/pages/Cheques";
 import { Fragment, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -100,6 +101,7 @@ export default function Outstanding() {
         </div>
       </div>
 
+      <ChequeTable compact />
       {paying && <RecordPartnerPayment agentId={paying.id} name={paying.name} outstanding={paying.outstanding} onClose={() => setPaying(null)} />}
       <div className="overflow-hidden rounded-xl border border-border bg-card">
         <Table>

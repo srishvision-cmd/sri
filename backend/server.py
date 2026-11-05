@@ -28,6 +28,7 @@ from routers import declined_rtos as declined_rtos_router
 from routers import statements as statements_router
 from routers import partner_statements as partner_statements_router
 from routers import commission_offsets as commission_offsets_router
+from routers import cheques as cheques_router
 from routers import recon as recon_router
 from routers import portals as portals_router
 from routers import insurers as insurers_router
@@ -182,6 +183,7 @@ api_router.include_router(vehicle_master_router.router)
 api_router.include_router(portal_partner_router.router)
 api_router.include_router(partner_statements_router.router)
 api_router.include_router(commission_offsets_router.router)
+api_router.include_router(cheques_router.router)
 
 # Include the router in the main app
 app.include_router(api_router)

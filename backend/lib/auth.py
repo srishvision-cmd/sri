@@ -102,7 +102,7 @@ async def current_user(request: Request) -> User:
 
 
 # Accounts users may reach ONLY these API areas (everything else → 403, whatever the endpoint's own role check says).
-ACCOUNTS_OPEN = ("/api/auth/", "/api/agents", "/api/brokers", "/api/agent-groups", "/api/month-extension/banner")
+ACCOUNTS_OPEN = ("/api/auth/", "/api/cheques", "/api/agents", "/api/brokers", "/api/agent-groups", "/api/month-extension/banner")
 ACCOUNTS_RIGHTS = {"partner_statements": ("can_partner_statements", "/api/partner-statements"), "offsets": ("can_partner_statements", "/api/commission-offsets"), "recon": ("can_premium_recon", "/api/recon/")}
 
 

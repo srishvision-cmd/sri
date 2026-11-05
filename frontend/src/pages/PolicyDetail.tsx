@@ -1,3 +1,4 @@
+import { CancelledBadge, ChequePanel } from "@/pages/Cheques";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from "react-router-dom";
@@ -181,6 +182,7 @@ function VerificationForm({ policy, me }: { policy: Policy; me: User }) {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
         <div className="flex items-center gap-3">
           <StatusBadge status={policy.status} testId="policy-status-badge" />
+          {policy.cancellation && <CancelledBadge testId="policy-cancelled-badge" />}
           <span className="text-xs text-muted-foreground">
             <span data-testid="policy-agent-label">{policy.agent_name} · <span className="font-mono">{policy.agent_code}</span></span> · {policy.branch ?? "—"}
           </span>
@@ -422,6 +424,8 @@ export default function PolicyDetail() {
       ) : isLoading || !data ? (
         <div className="h-[70vh] animate-pulse rounded-xl bg-muted" />
       ) : (
+        <>
+        {data.payment_mode === "Cheque" && <ChequePanel policyId={data.id} cheque={data.cheque ?? null} gross={data.fields.gross_premium} me={me} />}
         <div className="grid gap-4 lg:h-[calc(100vh-9.5rem)] lg:grid-cols-12">
           <div className="lg:col-span-5">
             <DocumentViewer policy={data} />
@@ -430,6 +434,7 @@ export default function PolicyDetail() {
             <VerificationForm key={`${data.id}-${data.updated_at}`} policy={data} me={me} />
           </div>
         </div>
+        </>
       )}
     </div>
   );

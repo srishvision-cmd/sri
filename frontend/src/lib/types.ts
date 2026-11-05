@@ -253,6 +253,8 @@ export interface Policy {
   onspot_reference: string | null;
   has_onspot_proof: boolean;
   onspot_status: OnSpotStatus | null;
+  cheque?: ChequeInfo | null;
+  cancellation?: { reason: string; at: string; by_name: string; note: string | null } | null;
   onspot_checked_by_name: string | null;
   onspot_checked_at: string | null;
   onspot_note: string | null;
@@ -2503,3 +2505,14 @@ export interface OffsetAlert {
   id: string; offset_id: string; ref: string; agent_id: string; agent_name: string | null; source_policy_number: string | null;
   cleared_policy_number: string | null; cleared_policy_date: string; cleared_amount: number; offset_amount: number; created_at: string; read: boolean;
 }
+
+export interface ChequeEvent { from_status: string | null; to_status: string; by_name: string; by_role: string | null; at: string; reason: string | null }
+export interface ChequeInfo {
+  number: string; date: string | null; amount: number | null; bank: string | null; status: "Pending Clearance" | "Cleared" | "Bounced";
+  bounce_reason: string | null; updated_by_name: string | null; updated_at: string | null; history: ChequeEvent[];
+}
+export interface ChequeRow {
+  policy_id: string; policy_number: string | null; reg_no: string | null; insured_name: string | null; insurer: string | null;
+  agent_id: string | null; agent_name: string | null; agent_code: string | null; gross_premium: number | null; policy_status: string; cancelled: boolean; cheque: ChequeInfo | null;
+}
+export interface ChequeAlert { id: string; policy_id: string; policy_number: string | null; agent_id: string | null; agent_name: string | null; cheque_number: string; status: string; reason: string | null; by_name: string; at: string; read: boolean }

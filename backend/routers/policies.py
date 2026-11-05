@@ -34,7 +34,7 @@ from lib.storage import delete_object, get_object, is_throttled, object_path, pu
 from models.common import now_utc
 from models.masters import PRODUCT_TYPES
 from lib.product_names import display_product
-from models.policy import (
+from models.policy import (ChequeEvent, ChequeInfo, 
     UploadPayment,
     AGE_BUCKETS,
     RecompressResult,
@@ -496,6 +496,9 @@ async def upload_policy(
     broker_payment_mode: Optional[str] = Form(None),
     broker_amount_paid: Optional[float] = Form(None),
     broker_payment_reference: Optional[str] = Form(None),
+    cheque_number: Optional[str] = Form(None),
+    cheque_date: Optional[str] = Form(None),
+    cheque_bank: Optional[str] = Form(None),
     onspot_proof: Optional[UploadFile] = File(None),
     client_upload_id: Optional[str] = Form(None),
     user: User = Depends(current_user),
@@ -520,6 +523,12 @@ async def upload_policy(
     if broker_payment_mode is not None and broker_payment_mode not in BROKER_PAY_MODES:
         raise HTTPException(status_code=400, detail=f"Broker payment must be one of: {', '.join(BROKER_PAY_MODES)}")
     b_partial = broker_payment_mode == "Partial Payment"
+    cheque = None
+    if payment_mode == "Cheque":
+        if not (cheque_number or "").strip():
+            raise HTTPException(status_code=400, detail="Enter the cheque number for a Cheque payment")
+        cheque = ChequeInfo(number=cheque_number.strip().upper(), date=(cheque_date or "").strip() or today_iso(), bank=(cheque_bank or "").strip() or None,
+                            history=[ChequeEvent(to_status="Pending Clearance", by_name=user.full_name, by_role=user.role, reason="Cheque recorded at upload")])
     ext = Path(file.filename or "").suffix.lower()
     mime = file.content_type if file.content_type in ALLOWED else EXT_TO_MIME.get(ext)
     if mime not in ALLOWED:
@@ -577,6 +586,7 @@ async def upload_policy(
         payment_mode=payment_mode,
         onspot_reference=(payment_reference or "").strip().upper() or None if payment_mode == NET_OF_COMMISSION else None,
         onspot_status="pending" if payment_mode == NET_OF_COMMISSION else None,
+        cheque=cheque,
         # On-Spot: the amount the partner actually deposited is a structured deposit (never only free text) → ledger once the premium is read
         onspot_deposits=([PaymentEntry(amount=round(amount_paid, 2), reference=(payment_reference or "").strip().upper() or None, paid_on=today_iso(), recorded_by_name=user.full_name)]
                          if payment_mode == NET_OF_COMMISSION and amount_paid is not None else []),
@@ -768,6 +778,10 @@ async def verify_policy(id: str, body: VerifyIn, user: User = Depends(reviewers)
     if doc["status"] in PENDING_OCR:
         raise HTTPException(status_code=409, detail="OCR is still running for this document")
     f = doc.get("fields", {})
+    if doc.get("payment_mode") == "Cheque" and not (doc.get("cheque") or {}).get("number"):
+        raise HTTPException(status_code=400, detail="Enter the cheque number (Cheque payment) before verification")
+    if doc.get("cancellation"):
+        raise HTTPException(status_code=409, detail="Policy is cancelled (cheque bounced) — it cannot be verified")
     if not f.get("policy_number") or not f.get("gross_premium"):
         raise HTTPException(status_code=400, detail="Policy number and gross premium are required before verification")
     if not doc.get("broker_id") and await db.brokers.count_documents({"active": {"$ne": False}}):

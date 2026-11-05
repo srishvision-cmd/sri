@@ -476,6 +476,38 @@ class BusinessTypeInfo(BaseModel):
     inputs: dict = {}  # source data used: ncb_percent, previous_insurer, previous_policy_number, insurer, dates, printed type
 
 
+ChequeStatus = Literal["Pending Clearance", "Cleared", "Bounced"]
+
+
+class ChequeEvent(BaseModel):
+    from_status: Optional[str] = None
+    to_status: str
+    by_name: str
+    by_role: Optional[str] = None
+    at: UtcDatetime = Field(default_factory=now_utc)
+    reason: Optional[str] = None
+
+
+class ChequeInfo(BaseModel):
+    """Premium paid by cheque: commission held until Cleared; Bounced → policy cancelled, commission ₹0 (separate from insurer remittance)."""
+    number: str
+    date: Optional[str] = None  # YYYY-MM-DD
+    amount: Optional[float] = None  # default = gross premium
+    bank: Optional[str] = None
+    status: ChequeStatus = "Pending Clearance"
+    bounce_reason: Optional[str] = None
+    updated_by_name: Optional[str] = None
+    updated_at: Optional[UtcDatetime] = None
+    history: List[ChequeEvent] = []
+
+
+class Cancellation(BaseModel):
+    reason: str  # "Cheque Bounced"
+    at: UtcDatetime = Field(default_factory=now_utc)
+    by_name: str
+    note: Optional[str] = None
+
+
 class Policy(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     file_name: Optional[str] = None
@@ -541,6 +573,8 @@ class Policy(BaseModel):
     onspot_reference: Optional[str] = None  # UTR / cash deposit receipt no.
     has_onspot_proof: bool = False  # screenshot / receipt image stored
     onspot_status: Optional[OnSpotStatus] = None  # pending → confirmed / not_received
+    cheque: Optional[ChequeInfo] = None  # payment_mode Cheque (new uploads)
+    cancellation: Optional[Cancellation] = None  # "Cancelled – Cheque Bounced" (never auto-reactivated)
     onspot_checked_by_name: Optional[str] = None
     onspot_checked_at: Optional[UtcDatetime] = None
     onspot_note: Optional[str] = None

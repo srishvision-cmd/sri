@@ -25,17 +25,18 @@ const GROUPS: { key: string; label: string; icon: typeof LayoutDashboard }[] = [
 const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
   "nav-calculator": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
-  "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-recon": "commission",
+  "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-cheques": "commission", "nav-recon": "commission",
   "nav-onspot": "commission", "nav-statements": "commission", "nav-partner-statements": "commission", "nav-calc-masters": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
 const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
-  "nav-my-rates", "nav-outstanding", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
+  "nav-my-rates", "nav-outstanding", "nav-cheques", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
   { to: "/upload", label: "Upload & OCR", icon: UploadCloud, roles: ["admin", "agent", "backoffice"], testId: "nav-upload" },
   { to: "/policies", label: "Policy MIS", icon: FileStack, roles: ["admin", "agent", "backoffice"], testId: "nav-policies" },
   { to: "/portals", label: "Insurer Portals & OTP", icon: Globe, roles: ["admin", "agent", "backoffice"], testId: "nav-portals" },
   { to: "/outstanding", label: "Partner Outstanding", icon: Wallet, roles: ["admin", "agent", "backoffice"], testId: "nav-outstanding" },
+  { to: "/cheques", label: "Cheque Status", icon: Wallet, roles: ["admin", "agent", "backoffice", "accounts"], testId: "nav-cheques" },
   { to: "/calculator", label: "New Quotation", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
   { to: "/calculator/quotes", label: "Quote List", icon: ClipboardList, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-quotes" },
   { to: "/calculator/analysis", label: "Quote Analysis", icon: BarChart3, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-analysis" },
@@ -90,7 +91,7 @@ export default function AppShell() {
   // sidebar + mobile nav share one role-filtered list
   const navItems = useMemo(
     () => NAV.filter((n) => !me || (n.roles.includes(me.role) && !(n.to === "/portals" && me.role === "backoffice" && me.portal_access === false)
-      && !(me.role === "accounts" && ((n.to === "/recon" && !canPremiumRecon(me)) || (n.to === "/partner-statements" && !canPartnerStatements(me)))))),
+      && !(me.role === "accounts" && n.to !== "/cheques" && ((n.to === "/recon" && !canPremiumRecon(me)) || (n.to === "/partner-statements" && !canPartnerStatements(me)))))),
     [me],
   );
   const [pwOpen, setPwOpen] = useState(false);

@@ -531,8 +531,18 @@ def _commissions(docs: List[dict], rules: List[dict], agents: dict, holds: List[
             held_lock = {**held_lock, **new, "locked_at": sets["commission_lock.locked_at"]}
         # a declined RTO / make / model / CC / GVW always wins — even over a snapshot frozen before the entry was added
         # (the frozen snapshot is kept untouched and comes back if the declined entry is removed)
-        out[d["id"]] = res if res.declined else apply_lock(res, held_lock)
+        out[d["id"]] = cheque_gate(d, res if res.declined else apply_lock(res, held_lock))
     return out, writes
+
+
+def cheque_gate(d: dict, res: CommissionResult) -> CommissionResult:
+    """Cheque clearance only controls eligibility (rates / rules untouched): Pending → payable held at ₹0; Bounced → commission ₹0."""
+    ch = d.get("cheque") or {}
+    if d.get("payment_mode") != "Cheque" or not ch or ch.get("status") == "Cleared":
+        return res
+    if ch.get("status") == "Bounced":
+        return res.model_copy(update={"receivable": 0.0, "payable": 0.0, "margin": 0.0, "note": "Cheque bounced — policy cancelled, commission ₹0"})
+    return res.model_copy(update={"payable": 0.0, "note": "Commission held — cheque pending clearance"})
 
 
 # ---------- grid validation: payable must not exceed overlapping receivable ----------

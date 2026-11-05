@@ -142,6 +142,8 @@ export default function Upload() {
   const [amountPaid, setAmountPaid] = useSessionState(me.id, "amountPaid", "");
   const [onspotAmt, setOnspotAmt] = useState("");
   const [paymentRef, setPaymentRef] = useSessionState(me.id, "paymentRef", "");
+  const [chequeNo, setChequeNo] = useState("");
+  const [chequeDate, setChequeDate] = useState("");
   const isPartial = paymentMode === "Partial Payment";
   const [brokerMode, setBrokerMode] = useSessionState(me.id, "brokerMode", "");
   const [brokerAmount, setBrokerAmount] = useSessionState(me.id, "brokerAmount", "");
@@ -158,7 +160,8 @@ export default function Upload() {
   const agentReady = !canAssign || !!agentId; // admin/backoffice must pick the agent whose MIS this goes into
   const brokerReady = !brokerNeeded || !!brokerId;
   const onspotProofReady = paymentMode !== "Net of Commission" || !!paymentRef.trim() || !!proofFile;
-  const paymentReady = agentReady && brokerReady && brokerPayReady && !!paymentMode && onspotProofReady;
+  const chequeReady = paymentMode !== "Cheque" || !!chequeNo.trim();
+  const paymentReady = agentReady && brokerReady && brokerPayReady && !!paymentMode && onspotProofReady && chequeReady;
   const blockReason = !agentReady
     ? "Select the partner first"
     : !brokerReady
@@ -277,6 +280,7 @@ export default function Upload() {
       if (!asBatch && agentAmt) form.append("amount_paid", amountPaid);
       if (!asBatch && paymentMode === "Net of Commission" && onspotAmt.trim() !== "" && Number(onspotAmt) >= 0) form.append("amount_paid", onspotAmt);
       if (paymentRef) form.append("payment_reference", paymentRef);
+      if (paymentMode === "Cheque") { form.append("cheque_number", chequeNo.trim()); if (chequeDate) form.append("cheque_date", chequeDate); }
       if (paymentMode === "Net of Commission" && proofFile) form.append("onspot_proof", proofFile);
       if (brokerId && brokerMode) {
         form.append("broker_payment_mode", brokerMode);
@@ -407,6 +411,13 @@ export default function Upload() {
               </button>
             ))}
           </div>
+          {paymentMode === "Cheque" && (
+            <div className="grid gap-2 sm:grid-cols-2" data-testid="upload-cheque-details">
+              <Input data-testid="upload-cheque-number-input" placeholder="Cheque number *" value={chequeNo} onChange={(e) => setChequeNo(e.target.value.toUpperCase())} className="font-mono" />
+              <Input data-testid="upload-cheque-date-input" type="date" value={chequeDate} onChange={(e) => setChequeDate(e.target.value)} title="Cheque date (default today)" />
+              <p className={cn("text-xs sm:col-span-2", chequeReady ? "text-muted-foreground" : "text-amber-500")}>Status starts as Pending Clearance — commission is held until Admin / Accounts mark the cheque Cleared.</p>
+            </div>
+          )}
           {paymentMode === "Net of Commission" && (
             <div className="grid gap-2 sm:grid-cols-2" data-testid="upload-onspot-proof">
               <Input data-testid="upload-onspot-amount-input" type="number" step="any" min="0" placeholder="Amount deposited by partner (₹)" value={onspotAmt}

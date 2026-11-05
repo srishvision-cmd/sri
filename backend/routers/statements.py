@@ -69,7 +69,7 @@ async def _load(id: str, user: User) -> CommissionStatement:
     if user.role == "backoffice":
         raise HTTPException(status_code=403, detail="Not allowed")
     s = CommissionStatement(**doc)
-    missing = [l for l in s.lines if not l.commission_rate]
+    missing = [l for l in s.lines if not l.commission_rate and l.payable > 0]
     if missing:  # statements made before the % column: show the rate the grid gives these policies
         docs = await db.policies.find({"id": {"$in": [l.policy_id for l in missing]}}, {"_id": 0}).to_list(5000)
         comm = await commissions_for(docs)
@@ -128,9 +128,14 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
                                        payable=round(c.payable - off, 2), rule_name=c.payable_rule_name + (f" · ₹{off:,.2f} offset against premium" if off else "") if c.payable_rule_name else None,
                                        commission_rate=(c.payable_rate or "") + (" (capped at receivable)" if c.capped else "") or None))
 
+    # commission already paid on a policy whose cheque later bounced → deducted here (auditable commission_reversals)
+    revs = await db.commission_reversals.find({"agent_id": body.agent_id, "applied_statement_id": None}, {"_id": 0}).to_list(500)
+    for r in revs:
+        lines.append(StatementLine(policy_id=r["policy_id"], policy_number=r.get("policy_number"), payable=-round(r["amount"], 2),
+                                   rule_name=f"Reversal — {r['reason']} (paid in {r.get('statement_no') or '-'})"))
     out_docs = await db.policies.find({**LIVE, "agent_id": body.agent_id, "payment_mode": {"$in": OUTSTANDING_MODES}}, {"_id": 0}).sort("created_at", 1).to_list(5000)
     total_payable = round(sum(l.payable for l in lines), 2)
-    budget = total_payable
+    budget = max(total_payable, 0)
     outs = []
     for d in out_docs:
         p = Policy(**d)
@@ -154,8 +159,10 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         status="pending_approval", approval_log=[StatementAudit(**_audit(user, "generated"))],
     )
     await db.commission_statements.insert_one(s.model_dump())
-    if lines:  # lock these policies so they are never paid twice
-        await db.policies.update_many({"id": {"$in": [l.policy_id for l in lines]}}, {"$set": {"commission_statement_id": s.id, "commission_statement_no": s.number}})
+    if lines:  # lock these policies so they are never paid twice (reversal lines keep their original statement link)
+        await db.policies.update_many({"id": {"$in": [l.policy_id for l in lines if l.payable > 0]}}, {"$set": {"commission_statement_id": s.id, "commission_statement_no": s.number}})
+    if revs:
+        await db.commission_reversals.update_many({"id": {"$in": [r["id"] for r in revs]}}, {"$set": {"applied_statement_id": s.id, "applied_statement_no": s.number}})
     await record_adjustments(s.model_dump(), user.full_name)  # deducted premium settles the outstanding now (reversed if deleted)
     return s
 
@@ -204,7 +211,7 @@ async def mark_paid(id: str, body: StatementPaidIn, user: User = Depends(admin_o
         raise HTTPException(status_code=409, detail="Statement is no longer approved — refresh")
     note = f"{s.number} · {body.paid_date} · UTR {body.utr.strip()}"
     await db.policies.update_many(
-        {"id": {"$in": [l.policy_id for l in s.lines]}},
+        {"id": {"$in": [l.policy_id for l in s.lines if l.payable > 0]}},
         {"$set": {"commission_paid": True, "commission_paid_date": body.paid_date, "commission_utr": body.utr.strip(), "updated_at": now_utc()},
          "$push": {"history": history(user, "Commission paid", note)}},
     )
@@ -214,6 +221,7 @@ async def mark_paid(id: str, body: StatementPaidIn, user: User = Depends(admin_o
 
 @router.delete("/statements/{id}")
 async def delete_statement(id: str, user: User = Depends(admin_only)):
+    await db.commission_reversals.update_many({"applied_statement_id": id}, {"$set": {"applied_statement_id": None, "applied_statement_no": None}})
     s = await _load(id, user)
     if s.status == "paid":
         raise HTTPException(status_code=409, detail="Paid statements cannot be deleted")
