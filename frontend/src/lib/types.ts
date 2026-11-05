@@ -273,12 +273,13 @@ export interface GroupStat {
   premium: number;
 }
 
-export type DashView = "day" | "month" | "quarter";
+export type DashView = "date" | "mtd" | "month" | "quarter";
 
 export interface PeriodSpan {
   label: string;
   date_from: string | null;
   date_to: string | null;
+  days: number;
 }
 
 export interface TrendPoint {
@@ -293,12 +294,13 @@ export interface TrendPoint {
 
 export interface DashboardCompare {
   view: DashView;
-  all_time: boolean;
   today: string;
-  month: string;
-  in_progress: boolean;
+  as_of: string;
+  equal_length: boolean;
   period: PeriodSpan;
   compare: PeriodSpan | null;
+  chart_period: PeriodSpan | null;
+  chart_compare: PeriodSpan | null;
   current: Stats;
   previous: Stats | null;
   notes: string[];

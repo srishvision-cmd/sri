@@ -18,7 +18,7 @@ from routers.policies import STATS_PROJECTION, PolicyFilters, aggregate_stats
 router = APIRouter(tags=["dashboard"])
 IST = ZoneInfo("Asia/Kolkata")
 MON = calendar.month_abbr
-TREND_CHOICES = {"month": (6, 12), "quarter": (4, 8)}
+
 
 
 def _last(y: int, m: int) -> date:
@@ -88,113 +88,87 @@ def _copy(f: PolicyFilters, a: Optional[date], b: Optional[date]) -> PolicyFilte
     return c
 
 
+def _clamp(y: int, m: int, d: int) -> date:
+    return date(y, m, min(d, _last(y, m).day))
+
+
+def _span(a: date, b: date) -> PeriodSpan:
+    return PeriodSpan(label=_span_label(a, b), date_from=a.isoformat(), date_to=b.isoformat(), days=(b - a).days + 1)
+
+
+def periods(view: str, d: date) -> tuple[date, date, date, date, list[str]]:
+    """Current [a, b] and like-for-like comparison [ca, cb] for the selected as-of date."""
+    notes: list[str] = []
+    py, pm = _add_months(d.year, d.month, -1)
+    pname = calendar.month_name[pm]
+    if view == "date":
+        cd = _clamp(py, pm, d.day)
+        if cd.day != d.day:
+            notes.append(f"{pname} has no day {d.day} — compared with its last day, {cd.day} {MON[pm]}.")
+        return d, d, cd, cd, notes
+    if view == "mtd":
+        cb = _clamp(py, pm, d.day)
+        if cb.day != d.day:
+            notes.append(f"{pname} has only {cb.day} days — 1–{d.day} {MON[d.month]} ({d.day} days) is compared with 1–{cb.day} {MON[pm]} ({cb.day} days).")
+        return date(d.year, d.month, 1), d, date(py, pm, 1), cb, notes
+    if view == "month":
+        y, m = (d.year, d.month) if d == _last(d.year, d.month) else (py, pm)
+        if (y, m) != (d.year, d.month):
+            notes.append(f"Month-wise compares completed months — {calendar.month_name[d.month]} {d.year} is not complete on {_span_label(d, d)}, so {calendar.month_name[m]} {y} is shown.")
+        qy, qm = _add_months(y, m, -1)
+        a, b, ca, cb = date(y, m, 1), _last(y, m), date(qy, qm, 1), _last(qy, qm)
+        if b.day != cb.day:
+            notes.append(f"Full months of unequal length: {calendar.month_name[m]} has {b.day} days, {calendar.month_name[qm]} {cb.day}.")
+        return a, b, ca, cb, notes
+    # quarter to date vs the same elapsed part of the previous quarter
+    sy, sm = _q_start(d.year, d.month)
+    k = d.month - sm
+    psy, psm = _add_months(sy, sm, -3)
+    ey, em = _add_months(psy, psm, k)
+    cb = _clamp(ey, em, d.day)
+    if cb.day != d.day:
+        notes.append(f"{calendar.month_name[em]} has only {cb.day} days — the comparison ends on {cb.day} {MON[em]}.")
+    a, ca = date(sy, sm, 1), date(psy, psm, 1)
+    return a, d, ca, cb, notes
+
+
 @router.get("/dashboard/compare", response_model=DashboardCompare)
 async def dashboard_compare(
     filters: PolicyFilters = Depends(),
-    month: str = Query("current", description="current | YYYY-MM | all"),
-    view: DashView = "month",
-    trend: Optional[int] = Query(None, description="months (6/12) or quarters (4/8) in the trend"),
+    as_of: Optional[str] = Query(None, description="YYYY-MM-DD, default today (IST)"),
+    view: DashView = "mtd",
     user: User = Depends(current_user),
 ):
     today = datetime.now(IST).date()
-    all_time = month == "all"
-    if month in ("current", "all"):
-        y, m = today.year, today.month
-    else:
-        try:
-            y, m = int(month[:4]), int(month[5:7])
-            date(y, m, 1)
-            assert len(month) == 7 and month[4] == "-"
-        except (ValueError, AssertionError):
-            raise HTTPException(status_code=400, detail="month must be 'current', 'all' or YYYY-MM")
-    choices = TREND_CHOICES.get(view)
-    if trend is not None and (not choices or trend not in choices):
-        raise HTTPException(status_code=400, detail=f"trend must be one of {choices} for {view}-wise" if choices else "Day-wise has no trend length")
-    n = trend or (choices[0] if choices else 0)
-    notes: list[str] = []
+    try:
+        d = date.fromisoformat(as_of) if as_of else today
+    except ValueError:
+        raise HTTPException(status_code=400, detail="as_of must be a date (YYYY-MM-DD)")
+    if d > today:
+        raise HTTPException(status_code=400, detail="As-of date cannot be in the future")
+    a, b, ca, cb, notes = periods(view, d)
+    # daily chart window: Date-wise shows its month to date for context, others the periods themselves
+    xa, xb, xca, xcb = (date(d.year, d.month, 1), d, *periods("mtd", d)[2:4]) if view == "date" else (a, b, ca, cb)
 
-    # ---- the selected period and its comparison period
-    m_first, m_last = date(y, m, 1), _last(y, m)
-    py, pm = _add_months(y, m, -1)
-    p_first, p_last = date(py, pm, 1), _last(py, pm)
-    if view == "quarter":
-        qy, qm = _q_start(y, m)
-        cur_a, cur_end = date(qy, qm, 1), _last(*_add_months(qy, qm, 2))
-        pqy, pqm = _add_months(qy, qm, -3)
-        cmp_a, cmp_b = date(pqy, pqm, 1), _last(*_add_months(pqy, pqm, 2))
-    else:
-        cur_a, cur_end = m_first, m_last
-        cmp_a, cmp_b = p_first, p_last
-    in_progress = not all_time and cur_a <= today <= cur_end
-    cur_b = today if in_progress else cur_end
-    if view == "day" and not all_time:
-        elapsed = cur_b.day
-        cmp_b = date(py, pm, min(elapsed, p_last.day))
-        if in_progress:
-            notes.append(f"Month to date: {elapsed} day{'s' if elapsed != 1 else ''} of {calendar.month_name[m]} vs the same days of {calendar.month_name[pm]}.")
-        if elapsed > p_last.day:
-            gap = f"day {elapsed} has" if elapsed == p_last.day + 1 else f"days {p_last.day + 1}–{elapsed} have"
-            notes.append(f"{calendar.month_name[pm]} has only {p_last.day} days — {gap} no matching date, so {calendar.month_name[pm]} is compared in full.")
-        elif m_last.day != p_last.day and not in_progress:
-            longer, shorter = (calendar.month_name[m], calendar.month_name[pm]) if m_last.day > p_last.day else (calendar.month_name[pm], calendar.month_name[m])
-            notes.append(f"{longer} has {max(m_last.day, p_last.day)} days and {shorter} {min(m_last.day, p_last.day)} — extra days have no matching date (shown as “—”, not zero).")
-    elif in_progress:
-        notes.append(f"{'Quarter' if view == 'quarter' else 'Month'} in progress — figures are to date ({_span_label(cur_a, cur_b)}) against the full previous {'quarter' if view == 'quarter' else 'month'}.")
-
-    # ---- trend buckets (month / quarter), each with its own previous bucket for growth
-    buckets: list[tuple[str, str, date, date]] = []  # key, label, from, to
-    if view in ("month", "quarter"):
-        step = 3 if view == "quarter" else 1
-        sy, sm = _q_start(y, m) if view == "quarter" else (y, m)
-        for i in range(-n, 1):  # n points + one before the first for its growth
-            by, bm = _add_months(sy, sm, i * step)
-            a = date(by, bm, 1)
-            b = _last(*_add_months(by, bm, step - 1))
-            key = f"{by}-Q{(bm - 1) // 3 + 1}" if view == "quarter" else f"{by}-{bm:02d}"
-            label = f"Q{(bm - 1) // 3 + 1} {str(by)[2:]}" if view == "quarter" else f"{MON[bm]} {str(by)[2:]}"
-            buckets.append((key, label, a, min(b, today) if a <= today <= b else b))
-
-    # ---- one read of the policies in the whole window (role scope + MIS filters), then split in memory
+    # one read of the policies in the whole window (role scope + same branch / product / insurer filters), split in memory
     proj = {**STATS_PROJECTION, "created_at": 1, "mis_at": 1}
-    if all_time:
-        win_docs = await db.policies.find(_copy(filters, None, None).query(user), proj).to_list(200000)
-        cur_docs = win_docs
-    else:
-        lo = min([cmp_a, cur_a, *[b[2] for b in buckets]])
-        win_docs = await db.policies.find(_copy(filters, lo, max(cur_end, m_last)).query(user), proj).to_list(200000)
-        cur_docs = [d for d in win_docs if cur_a <= _eff(d) <= cur_b]
-    current = aggregate_stats(cur_docs)
-    previous = None
-    if not all_time:
-        previous = aggregate_stats([d for d in win_docs if cmp_a <= _eff(d) <= cmp_b])
-        current.outstanding = await _outstanding_as_of(filters, user, cur_b)
-        previous.outstanding = await _outstanding_as_of(filters, user, cmp_b)
+    win_docs = await db.policies.find(_copy(filters, min(ca, xca), max(b, xb)).query(user), proj).to_list(200000)
+    current = aggregate_stats([x for x in win_docs if a <= _eff(x) <= b])
+    previous = aggregate_stats([x for x in win_docs if ca <= _eff(x) <= cb])
+    current.outstanding = await _outstanding_as_of(filters, user, b)
+    previous.outstanding = await _outstanding_as_of(filters, user, cb)
 
     series: list[TrendPoint] = []
-    if view == "day" and not all_time:
-        for day in range(1, m_last.day + 1):
-            d = date(y, m, day)
-            pts = TrendPoint(key=str(day), label=f"{day} {MON[m]}")
-            if d <= cur_b:
-                pts.policies, pts.net_premium = _sum(win_docs, d, d)
-            if day <= p_last.day:
-                pd = date(py, pm, day)
-                pts.prev_label = f"{day} {MON[pm]}"
-                pts.prev_policies, pts.prev_net_premium = _sum(win_docs, pd, pd)
-            series.append(pts)
-    for i in range(1, len(buckets)):
-        key, label, a, b = buckets[i]
-        _, plabel, pa, pb = buckets[i - 1]
-        c, net = _sum(win_docs, a, b) if a <= today else (None, None)
-        pc, pnet = _sum(win_docs, pa, pb)
-        series.append(TrendPoint(key=key, label=label, policies=c, net_premium=net, prev_label=plabel, prev_policies=pc, prev_net_premium=pnet))
-
-    if all_time:
-        period, cmp = PeriodSpan(label="All Time"), None
-    else:
-        base = _q_label(*_q_start(y, m)) if view == "quarter" else f"{calendar.month_name[m]} {y}"
-        period = PeriodSpan(label=base if not in_progress else f"{base} · to date ({_span_label(cur_a, cur_b)})", date_from=cur_a.isoformat(), date_to=cur_b.isoformat())
-        cbase = _q_label(cmp_a.year, cmp_a.month) if view == "quarter" else _span_label(cmp_a, cmp_b)
-        cmp = PeriodSpan(label=cbase, date_from=cmp_a.isoformat(), date_to=cmp_b.isoformat())
-    return DashboardCompare(view=view, all_time=all_time, today=today.isoformat(), month=f"{y}-{m:02d}", in_progress=in_progress, period=period, compare=cmp,
-                            current=current, previous=previous, notes=notes, series=series)
+    n = max((xb - xa).days, (xcb - xca).days) + 1
+    for i in range(n):
+        cd, pd = xa + timedelta(days=i), xca + timedelta(days=i)
+        pt = TrendPoint(key=str(i + 1), label=f"{cd.day} {MON[cd.month]}")
+        if cd <= xb:
+            pt.policies, pt.net_premium = _sum(win_docs, cd, cd)
+        if pd <= xcb:
+            pt.prev_label = f"{pd.day} {MON[pd.month]}"
+            pt.prev_policies, pt.prev_net_premium = _sum(win_docs, pd, pd)
+        series.append(pt)
+    cur, cmp = _span(a, b), _span(ca, cb)
+    return DashboardCompare(view=view, today=today.isoformat(), as_of=d.isoformat(), equal_length=cur.days == cmp.days, period=cur, compare=cmp,
+                            chart_period=_span(xa, xb), chart_compare=_span(xca, xcb), current=current, previous=previous, notes=notes, series=series)

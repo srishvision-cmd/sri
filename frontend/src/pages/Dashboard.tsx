@@ -13,7 +13,7 @@ import { useMeta } from "@/lib/auth";
 import { compactInr, filterQuery, fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { AgentRateCard, DashboardCompare, DashView, GroupStat, Policy, Role, Stats, User } from "@/lib/types";
-import { CompareSelect, Delta, Labeled, MonthPicker, TrendCard, YearSelect, istToday } from "@/components/DashPeriod";
+import { AsOfInput, CompareSelect, Delta, Labeled, PeriodStrip, TrendCard, istToday } from "@/components/DashPeriod";
 import { RateAlerts } from "@/components/RateAlerts";
 import { HoldNotice } from "@/components/HoldNotice";
 import { MissingPayablesAlert } from "@/components/MissingPayablesAlert";
@@ -104,9 +104,11 @@ const QUICK: { to: string; label: string; icon: typeof FileStack; tone: Tone; ro
 function HBars({ data, value, testId, lowBelow, prev }: { data: GroupStat[]; value: "share" | "premium"; testId: string; lowBelow?: number; prev?: GroupStat[] }) {
   const before = useMemo(() => new Map((prev ?? []).map((p) => [p.label, p.premium])), [prev]);
   const rows: ChartRow[] = useMemo(() => {
-    const total = data.reduce((a, d) => a + d.premium, 0);
-    return [...data].sort((a, b) => b.premium - a.premium).map((d) => { const share = pct(d.premium, total); return { ...d, share, tag: `${compactInr(d.premium)} · ${share}%` }; });
-  }, [data]);
+    // include rows that only had business in the comparison period, so a drop to zero is visible
+    const all = [...data, ...(prev ?? []).filter((p) => !data.some((d) => d.label === p.label)).map((p) => ({ label: p.label, count: 0, premium: 0 }))];
+    const total = all.reduce((a, d) => a + d.premium, 0);
+    return all.sort((a, b) => b.premium - a.premium || (before.get(b.label) ?? 0) - (before.get(a.label) ?? 0)).map((d) => { const share = pct(d.premium, total); return { ...d, share, tag: `${compactInr(d.premium)} · ${share}%` }; });
+  }, [data, prev, before]);
   const max = Math.max(1, ...rows.map((r) => r.premium));
   if (!rows.length) return <Empty />;
   return (
@@ -115,8 +117,10 @@ function HBars({ data, value, testId, lowBelow, prev }: { data: GroupStat[]; val
         const low = lowBelow != null && r.premium < lowBelow;
         return (
           <li key={r.label} className={cn("grid items-center gap-3 text-[13px]", prev ? "grid-cols-[minmax(0,7.5rem)_1fr_auto_4.5rem]" : "grid-cols-[minmax(0,7.5rem)_1fr_auto]")} data-testid={`${testId}-row-${i}`}
-            title={`${productLabel(r.label)}\nNet premium: ${money(r.premium)}${low ? ` (below ${compactInr(lowBelow!)})` : ""}\nPolicies: ${r.count}\nShare of net premium: ${r.share}%`}>
-            <span className="truncate text-[#0F2747]">{productLabel(r.label)}</span>
+            title={`${productLabel(r.label)}\nNet premium: ${money(r.premium)}${low ? ` (below ${compactInr(lowBelow!)})` : ""}${prev ? `\nComparison: ${money(before.get(r.label) ?? 0)}` : ""}\nPolicies: ${r.count}\nShare of net premium: ${r.share}%`}>
+            <span className="min-w-0 truncate text-[#0F2747]">{productLabel(r.label)}
+              {prev && <span className="block truncate text-[10px] text-[#64748B]" data-testid={`${testId}-vs-${i}`}>vs {compactInr(before.get(r.label) ?? 0)} · {(() => { const d = r.premium - (before.get(r.label) ?? 0); return `${d > 0 ? "+" : d < 0 ? "−" : "±"}${compactInr(Math.abs(d))}`; })()}</span>}
+            </span>
             <span className="h-3.5 overflow-hidden rounded-sm bg-[#F1F5F9]">
               <span className="block h-full rounded-sm transition-[width] duration-500" style={{ width: `${Math.max(2, (r.premium / max) * 100)}%`, background: low ? "#DC2626" : BAR_COLORS[i % BAR_COLORS.length] }} />
             </span>
@@ -136,17 +140,25 @@ function ChartTip({ active, payload }: { active?: boolean; payload?: { payload: 
     <div className="rounded-lg border border-border bg-white px-3 py-2 text-xs text-[#0F2747] shadow-md">
       <div className="mb-1 font-semibold">{d.label}</div>
       <div>Net premium: <b className="font-mono">{money(d.premium)}</b></div>
+      {"before" in d && <div>Comparison: <b className="font-mono">{money((d as ChartRow & { before: number }).before)}</b></div>}
       <div>Policies: <b className="font-mono">{d.count}</b></div>
       <div>Share of net premium: <b className="font-mono">{d.share}%</b></div>
     </div>
   );
 }
 
-function AgeChart({ data }: { data: GroupStat[] }) {
-  const rows: ChartRow[] = useMemo(() => {
+function AgeChart({ data, prev }: { data: GroupStat[]; prev?: GroupStat[] }) {
+  const rows: (ChartRow & { before: number })[] = useMemo(() => {
+    const labels = [...data.map((d) => d.label), ...(prev ?? []).map((p) => p.label).filter((l) => !data.some((d) => d.label === l))];
     const total = data.reduce((a, d) => a + d.premium, 0);
-    return data.map((d) => { const share = pct(d.premium, total); return { ...d, share, tag: compactInr(d.premium) }; });
-  }, [data]);
+    return labels.map((l) => {
+      const d = data.find((x) => x.label === l) ?? { label: l, count: 0, premium: 0 };
+      const before = prev?.find((x) => x.label === l)?.premium ?? 0;
+      const share = pct(d.premium, total);
+      const g = prev ? (before === 0 ? (d.premium ? "New" : "") : `${d.premium >= before ? "▲" : "▼"}${Math.abs(((d.premium - before) / before) * 100).toFixed(0)}%`) : "";
+      return { ...d, share, before, tag: `${compactInr(d.premium)}${g ? ` ${g}` : ""}` };
+    });
+  }, [data, prev]);
   if (!rows.length) return <Empty />;
   return (
     <div data-testid="chart-by-vehicle-age-plot" className="h-56">
@@ -156,7 +168,8 @@ function AgeChart({ data }: { data: GroupStat[] }) {
           <XAxis dataKey="label" interval={0} stroke="#64748B" fontSize={11} tickLine={false} axisLine={false} />
           <YAxis tickFormatter={(v: number) => compactInr(v)} stroke="#64748B" fontSize={10} width={70} tickLine={false} axisLine={false} />
           <Tooltip cursor={{ fill: "rgba(22,163,74,0.06)" }} content={<ChartTip />} />
-          <Bar dataKey="premium" radius={[5, 5, 0, 0]} maxBarSize={42} isAnimationActive>
+          {prev && <Bar dataKey="before" name="Comparison" radius={[5, 5, 0, 0]} maxBarSize={26} fill="#CBD5E1" isAnimationActive />}
+          <Bar dataKey="premium" name="Current" radius={[5, 5, 0, 0]} maxBarSize={42} isAnimationActive>
             {rows.map((d, i) => <Cell key={d.label} fill={AGE_COLORS[i % AGE_COLORS.length]} />)}
             <LabelList dataKey="tag" position="top" fontSize={10} fill="#0F2747" fontWeight={600} />
           </Bar>
@@ -201,7 +214,7 @@ function StatusDonut({ s, p, vs }: { s: Stats | undefined; p?: Stats | null; vs?
             <span className="min-w-24">
               <span className="block font-mono text-xs text-[#0F2747] tabular">{x.value} ({pct(x.value, total)}%)</span>
               <Delta cur={x.value} prev={x.before} good={x.good} compact testId={`status-delta-${x.key}`} />
-              {vs && x.before != null && <span className="block text-[11px] text-[#64748B]">vs {vs}</span>}
+              {vs && x.before != null && <span className="block text-[11px] text-[#64748B]" data-testid={`status-vs-${x.key}`}>vs {x.before} ({x.value - x.before > 0 ? "+" : x.value - x.before < 0 ? "−" : "±"}{Math.abs(x.value - x.before)})</span>}
             </span>
           </li>
         ))}
@@ -255,15 +268,15 @@ export default function Dashboard() {
   const navigate = useNavigate();
   const meta = useMeta();
   const istDay = useIstDay();
-  const [month, setMonth] = useState("current");  // "current" follows the calendar; "all" = All Time; else YYYY-MM
-  const [view, setView] = useState<DashView>("month");
-  const [trend, setTrend] = useState(6);
+  const [asOfPick, setAsOf] = useState<string | null>(null);  // null = today (IST), follows the calendar
+  const asOf = asOfPick ?? istDay;
+  const [view, setView] = useState<DashView>("mtd");
   const [draft, setDraft] = useState<DashFilters>(NO_FILTERS);
   const [applied, setApplied] = useState<DashFilters>(NO_FILTERS);
   const [tab, setTab] = useState<TabKey>("");
   const [productBy, setProductBy] = useState<"product" | "lob">("product");
   const qs = filtersToQuery(applied);
-  const cmpQs = [qs, `month=${month}`, `view=${view}`, view !== "day" && `trend=${trend}`].filter(Boolean).join("&");
+  const cmpQs = [qs, `as_of=${asOf}`, `view=${view}`].filter(Boolean).join("&");
   const stats = useQuery({ queryKey: ["stats", "compare", cmpQs, istDay], queryFn: () => apiGet<DashboardCompare>(`/dashboard/compare?${cmpQs}`) });
   const cmp = stats.isError ? undefined : stats.data;
   const span = cmp?.period;
@@ -281,9 +294,7 @@ export default function Dashboard() {
   const recentRows = recent.isError ? [] : recent.data ?? [];
   const m = meta.data;
   const sel = "h-10 w-full rounded-lg border-[#E2E8F0] bg-white text-[13px] font-medium text-[#0F2747] sm:w-40";
-  const nowMonth = istDay.slice(0, 7);
-  const short = (l?: string) => l?.split(" · ")[0];
-  const pLabel = short(cmp?.period.label);
+  const pLabel = cmp && `${cmp.period.label} vs ${cmp.compare?.label}`;
   const vsLine = (prev: number | undefined, cur: number, isMoney?: boolean) => {
     if (prev == null || !vs) return undefined;
     const d = cur - prev;
@@ -308,9 +319,8 @@ export default function Dashboard() {
                 options={(m?.branches ?? []).map((b) => ({ value: b, label: b }))} />
             </Labeled>
           )}
-          <MonthPicker month={month} setMonth={setMonth} nowMonth={nowMonth} onAllTime={() => { setMonth("all"); if (view === "day") setView("month"); }} />
-          <YearSelect month={month} setMonth={setMonth} nowMonth={nowMonth} className={cn(sel, "sm:w-24")} />
-          <CompareSelect view={view} setView={(v) => { setView(v); setTrend(v === "quarter" ? 4 : 6); }} allTime={month === "all"} className={cn(sel, "sm:w-36")} />
+          <AsOfInput asOf={asOf} setAsOf={(d) => setAsOf(d === istDay ? null : d)} today={istDay} />
+          <CompareSelect view={view} setView={setView} className={cn(sel, "sm:w-40")} />
           <Labeled label="Product">
             <SimpleSelect value={draft.product} onChange={(v) => setDraft({ ...draft, product: v })} allLabel="All Products" placeholder="All Products" testId="dashboard-filter-product" className={sel}
               options={(m?.product_categories ?? []).map((p) => ({ value: p, label: p }))} />
@@ -322,12 +332,7 @@ export default function Dashboard() {
           <Button onClick={() => setApplied(draft)} className="mt-[22px] h-10 rounded-lg bg-[#16A34A] px-6 text-[14px] font-semibold text-white shadow-sm hover:bg-[#15803D]" data-testid="dashboard-filter-apply">Apply</Button>
         </div>
       </div>
-      {cmp && (cmp.notes.length > 0 || cmp.view !== "month") && (
-        <p className="-mt-2 text-xs text-[#64748B]" data-testid="dashboard-period-strip">
-          <b className="text-[#0F2747]" data-testid="period-selected-label">{cmp.period.label}</b>{cmp.compare && <> vs <b className="text-[#0F2747]" data-testid="period-compare-label">{cmp.compare.label}</b></>}
-          {cmp.notes.map((n, i) => <span key={i} className="ml-2 text-[#B45309]" data-testid={`period-note-${i}`}>{n}</span>)}
-        </p>
-      )}
+      {cmp && <PeriodStrip d={cmp} />}
 
       <nav className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7" data-testid="dashboard-quick-actions">
         {QUICK.filter((q) => q.roles.includes(me.role)).map((q) => (
@@ -350,7 +355,7 @@ export default function Dashboard() {
         <Kpi label="Net premium" value={s ? compactInr(s.net_premium) : "—"} sub="OD + TP, before GST" icon={IndianRupee} tone="green" testId="kpi-net-premium" delta={s && <Delta cur={s.net_premium} prev={p?.net_premium} isMoney compact testId="kpi-net-premium-delta" />} vsLine={s && vsLine(p?.net_premium, s.net_premium, true)} />
         <Kpi label="Pending review" value={s ? String(pending) : "—"} sub={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} icon={AlertTriangle} tone="orange" testId="kpi-pending-review" delta={s && <Delta cur={pendingOf(s)} prev={p ? pendingOf(p) : null} good="down" compact testId="kpi-pending-review-delta" />} vsLine={s && vsLine(p ? pendingOf(p) : undefined, pendingOf(s))} />
         <Kpi label="Verified" value={s ? String(s.verified) : "—"} sub={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of book` : undefined} icon={CheckCircle2} tone="green" testId="kpi-verified" delta={s && <Delta cur={s.verified} prev={p?.verified} compact testId="kpi-verified-delta" />} vsLine={s && vsLine(p?.verified, s.verified)} />
-        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub={cmp && !cmp.all_time ? `Carried forward to ${span?.date_to ? fmtDate(span.date_to) : "period end"}` : "Cash + partial-payment balances"} icon={Wallet} tone="purple" testId="kpi-agent-outstanding" delta={s && <Delta cur={s.outstanding} prev={p?.outstanding} isMoney good="down" compact testId="kpi-agent-outstanding-delta" />} vsLine={s && vsLine(p?.outstanding, s.outstanding, true)} />
+        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub={`Carried forward to ${span?.date_to ? fmtDate(span.date_to) : "period end"}`} icon={Wallet} tone="purple" testId="kpi-agent-outstanding" delta={s && <Delta cur={s.outstanding} prev={p?.outstanding} isMoney good="down" compact testId="kpi-agent-outstanding-delta" />} vsLine={s && vsLine(p?.outstanding, s.outstanding, true)} />
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
@@ -370,17 +375,17 @@ export default function Dashboard() {
           </Card>
         )}
         <Card title="Vehicle Age (Motor)" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-vehicle-age" action={<span className="text-[11px] text-[#64748B]">Net premium</span>}>
-          <AgeChart data={s?.by_age ?? []} />
+          <AgeChart data={s?.by_age ?? []} prev={p?.by_age} />
         </Card>
         <Card title="Top Insurers by Premium" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-insurer" action={<ViewLink to="/policies" testId="insurers-view" />}>
-          <HBars data={s?.by_insurer ?? []} value="premium" testId="insurer-bars" />
+          <HBars data={s?.by_insurer ?? []} value="premium" testId="insurer-bars" prev={p?.by_insurer} />
         </Card>
         <Card title="Recent Activity" testId="recent-activity" action={<ViewLink to="/policies" testId="recent-activity-view" label="View all" />}>
           <RecentActivity items={activity.isError ? [] : activity.data ?? []} />
         </Card>
       </div>
 
-      <TrendCard d={cmp} trend={trend} setTrend={setTrend} />
+      <TrendCard d={cmp} />
 
       <section className="card-soft overflow-hidden" data-testid="recent-policies">
         <div className="flex flex-wrap items-center gap-3 px-5 py-3">

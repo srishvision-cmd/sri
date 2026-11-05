@@ -691,3 +691,12 @@ API: GET /api/portals/partner-ids/partners · GET/POST /api/portals/{portal_id}/
 - Quote page: one "Select Insurance Companies" multi-select (search, checkboxes, chips + count, Select All of eligible) directly below Product Category; old right-side insurer list removed. Product / sub-category change drops insurers no longer eligible (toast). At least one insurer required (save API 400 otherwise).
 - Admin config: Calculator Masters → "Product-wise Insurers" tab (product + optional sub category dropdown, tick insurers, save / revert). Collection calc_insurer_eligibility {key "GCV" or "GCV|<sub>", insurers[], updated_by_name, updated_at}; audited. Sub-category list overrides category list; no list = every non-restricted insurer (existing behaviour); empty list = "contact Admin". One-time seed (calc_migrations gcv_eligibility_v1): GCV = HDFC ERGO, IndusInd General, United India Insurance.
 - API: GET /calculator/eligibility (staff), PUT/DELETE admin only; meta.eligibility; create/edit quote reject ineligible insurers (edit keeps insurers already on the saved quote for the same sub category). Existing restrictions, premium rules unchanged.
+
+## Dashboard like-for-like comparison (latest)
+- GET /api/dashboard/compare?as_of=YYYY-MM-DD (default IST today; future → 400)&view=date|mtd|month|quarter + the same branch/product/insurer filters + role scope for both periods (routers/dashboard.py `periods()`):
+  - date: as-of day vs same calendar day last month (clamped to last day, noted).
+  - mtd (default): 1st…as-of vs 1st…same day last month (clamped + "unequal" note).
+  - month: last completed month on/before as-of (as-of month if as-of is its last day) vs the month before; unequal lengths noted.
+  - quarter: quarter start…as-of vs previous quarter start…same month offset/day (clamped).
+- Response: period/compare spans with days, equal_length, notes, current/previous Stats (outstanding as of each end), daily series aligned by position (Date-wise chart uses its month-to-date window: chart_period/chart_compare).
+- UI: As-of date + Compare selector; period strip with exact ranges/day counts and "Unequal date ranges" badge; KPIs/status/product/partner/insurer/vehicle-age show current, comparison, absolute change and % ((cur−prev)/prev×100); arrows green ↑ / red ↓ / grey —; prev 0 → "New" (or "No prior data" when both 0). Daily Comparison chart: current vs comparison lines + daily change bars. All Time / month picker / trend card removed.
