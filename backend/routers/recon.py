@@ -156,6 +156,14 @@ async def record_settlement(body: SettlementIn, user: User = Depends(admin_only)
 
 @router.post("/settlements/{id}/reverse", response_model=Settlement)
 async def reverse_settlement(id: str, user: User = Depends(admin_only)):
+    s = await _reverse_settlement(id, user)
+    if s.kind == "agent":  # outstanding came back → unused commission can offset it
+        from lib.commission_offset import sweep_agent
+        await sweep_agent(s.party_id, user.full_name, f"receipt {id[:8]} reversed")
+    return s
+
+
+async def _reverse_settlement(id: str, user: User) -> Settlement:
     """Undo a whole batch: removes its payment entries from every case so their outstanding comes back."""
     doc = await db.premium_settlements.find_one({"id": id}, {"_id": 0})
     if not doc:

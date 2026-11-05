@@ -28,7 +28,8 @@ def _dt(v: str) -> str:
 
 def _summary(s: PartnerStatement) -> list[list[str]]:
     return [["Opening Premium Outstanding", _rs(s.opening_total)], ["+ Premium due from policies issued this period", _rs(s.issued_total)],
-            ["- Payments allocated this period", _rs(s.payments_total)], ["± Approved adjustments this period", _rs(s.adjustments_total)],
+            ["- Payments allocated this period", _rs(s.payments_total)], ["- Commission offsets this period", _rs(s.offsets_total)],
+            ["± Approved adjustments this period", _rs(s.adjustments_total)],
             [f"Closing Premium Outstanding (as of {_dt(s.as_of)})", _rs(s.closing_total)]]
 
 
@@ -40,6 +41,10 @@ def _sections(s: PartnerStatement):
     pol_head = ["Policy date", "Policy no.", "Reg. no.", "Insured", "Insurer", "Premium", "Paid", "Outstanding"]
     pol = lambda x: [_dt(x.policy_date) + (" (upload)" if x.date_source == "upload" else ""), x.policy_number or "-", x.reg_no or "-",  # noqa: E731
                      x.insured_name or "-", x.insurer or "-", _rs(x.premium), _rs(x.paid), _rs(x.outstanding)]
+    yield ("Commission Offset Details", ["Offset date · ref", "Commission from (policy · date)", "Applied to (policy · date: before → offset → after)", "Eligible commission", "Offset", "Commission payable remaining"],
+           [[f"{_dt(o.offset_on)} · {o.ref}", f"{o.source_policy_number or '-'} · {_dt(o.source_policy_date)}",
+             "; ".join(f"{a.policy_number or '-'} ({_dt(a.policy_date)}): {_rs(a.before)} → {_rs(a.amount)} → {_rs(a.after)}" for a in o.allocations),
+             _rs(o.eligible_commission), _rs(o.offset_amount), _rs(o.commission_remaining)] for o in s.offsets], _rs(s.offsets_total))
     yield ("A. Opening Premium Outstanding (carried forward)", pol_head, [pol(x) for x in s.opening_lines]
            + ([["Approved adjustments before the period", "", "", "", "", "", "", _rs(s.opening_adjustments)]] if s.opening_adjustments else []), _rs(s.opening_total))
     yield ("B. Policies Issued This Period", pol_head[:6], [pol(x)[:6] for x in s.issued_lines], _rs(s.issued_total))
@@ -124,12 +129,12 @@ def all_partner_xlsx(s: AllPartnerSummary) -> bytes:
     ws.append([f"Partner Premium Outstanding — {_dt(s.period_from)} to {_dt(s.period_to)} (as of {_dt(s.as_of)})"])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([])
-    ws.append(["Partner", "Code", "Opening outstanding", "Issued this period", "Payments allocated", "Approved adjustments", "Closing outstanding", "Pending adjustments"])
+    ws.append(["Partner", "Code", "Opening outstanding", "Issued this period", "Payments allocated", "Commission offsets", "Approved adjustments", "Closing outstanding", "Pending adjustments"])
     for c in ws[ws.max_row]:
         c.font = bold
     for r in s.rows + [s.totals]:
-        ws.append([r.partner_name, r.partner_code, r.opening_total, r.issued_total, r.payments_total, r.adjustments_total, r.closing_total, r.pending_adjustments])
-        for c in ws[ws.max_row][2:7]:
+        ws.append([r.partner_name, r.partner_code, r.opening_total, r.issued_total, r.payments_total, r.offsets_total, r.adjustments_total, r.closing_total, r.pending_adjustments])
+        for c in ws[ws.max_row][2:8]:
             c.number_format = "#,##0.00"
     for c in ws[ws.max_row]:
         c.font = bold

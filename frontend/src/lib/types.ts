@@ -159,6 +159,8 @@ export interface AgentOutstanding {
   paid: number;
   outstanding: number;
   excess: number; // On-Spot excess not yet adjusted (payable back to the partner)
+  gross_outstanding: number; // before commission offsets
+  commission_offset: number; // commission offset applied (still standing)
 }
 
 // mirrors backend/models/policy.py OnSpotLink, OnSpotLedger, OnSpotExcessRow
@@ -2461,6 +2463,7 @@ export interface PartnerStatement {
   opening_lines: PSPolicyLine[]; opening_adjustments: number; opening_total: number;
   issued_lines: PSPolicyLine[]; issued_total: number;
   receipts: PSReceipt[]; payments_total: number;
+  offsets: OffsetLine[]; offsets_total: number;
   adjustments: PremiumAdjustment[]; adjustments_total: number;
   closing_lines: PSPolicyLine[]; closing_adjustments: number; closing_total: number;
   pending_adjustments: number; generated_by_name: string | null; generated_at: string;
@@ -2469,12 +2472,12 @@ export interface PartnerStatement {
 export interface StatementEmail { to: string; sent_by_name: string; sent_at: string; email_id: string | null }
 export interface AllPartnerRow {
   partner_id: string; partner_name: string; partner_code: string; partner_email: string | null;
-  opening_total: number; issued_total: number; payments_total: number; adjustments_total: number; closing_total: number; pending_adjustments: number;
+  opening_total: number; issued_total: number; payments_total: number; offsets_total: number; adjustments_total: number; closing_total: number; pending_adjustments: number;
 }
 export interface AllPartnerSummary { period_from: string; period_to: string; as_of: string; rows: AllPartnerRow[]; totals: AllPartnerRow }
 export interface PartnerStatementSummary {
   id: string; number: string; partner_id: string; partner_name: string; partner_code: string; period_from: string; period_to: string; as_of: string;
-  opening_total: number; issued_total: number; payments_total: number; adjustments_total: number; closing_total: number;
+  opening_total: number; issued_total: number; payments_total: number; offsets_total: number; adjustments_total: number; closing_total: number;
   generated_by_name: string | null; generated_at: string;
   last_emailed_at: string | null; last_emailed_to: string | null;
 }
@@ -2485,3 +2488,10 @@ export interface EligibilityRow { key: string; product_type: string; product_cod
 /** Eligible insurers for a product: sub category list wins, then category list; null = not configured (all). */
 export const eligibleList = (e: Record<string, string[]> | undefined, pt: string, code: string | null | undefined): string[] | null =>
   (code && e?.[`${pt}|${code}`]) || e?.[pt] || null;
+
+export interface OffsetAllocation { policy_id: string; policy_number: string | null; policy_date: string; before: number; amount: number; after: number }
+export interface OffsetLine {
+  id: string; ref: string; offset_on: string; source_policy_id: string; source_policy_number: string | null; source_policy_date: string;
+  eligible_commission: number; offset_amount: number; commission_remaining: number; outstanding_before: number; outstanding_after: number;
+  status: string; allocations: OffsetAllocation[];
+}

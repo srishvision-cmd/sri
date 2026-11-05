@@ -788,7 +788,9 @@ async def verify_policy(id: str, body: VerifyIn, user: User = Depends(reviewers)
     )
     fresh = await load_scoped(id, user)
     await commissions_for([fresh])  # freeze commission at verification (later rule edits do not change it)
-    return Policy(**fresh)
+    from lib.commission_offset import sweep_agent
+    await sweep_agent(fresh.get("agent_id"), user.full_name, f"policy {f.get('policy_number')} verified")  # real-time commission offset
+    return Policy(**await load_scoped(id, user))
 
 
 @router.post("/policies/{id}/flag", response_model=Policy)
@@ -828,9 +830,12 @@ async def reextract_policy(id: str, user: User = Depends(current_user)):
 async def delete_policy(id: str, user: User = Depends(require_roles("admin"))):
     await load_scoped(id, user)
     # storage has no delete API — soft-delete the record; the object stays orphaned but unreachable
+    doc = await db.policies.find_one({"id": id}, {"_id": 0, "agent_id": 1})
     await db.policies.update_one(
         {"id": id}, {"$set": {"is_deleted": True, "updated_at": now_utc()}, "$push": {"history": history(user, "Deleted")}}
     )
+    from lib.commission_offset import on_policy_removed
+    await on_policy_removed(id, (doc or {}).get("agent_id"), user.full_name)
     return {"ok": True}
 
 
@@ -973,6 +978,12 @@ async def delete_payment(id: str, entry_id: str, user: User = Depends(require_ro
     )
     if res.matched_count == 0:
         raise HTTPException(status_code=404, detail="Payment entry not found")
+    from lib.commission_offset import reverse_offset, sweep_agent
+    d = await load_scoped(id, user)
+    async for o in db.commission_offsets.find({"status": "active", "allocations.policy_id": id}, {"_id": 0, "id": 1}):
+        if not any(e.get("settlement_id") == o["id"] for e in d.get("payments") or []):  # an offset entry was removed → reverse the whole offset
+            await reverse_offset(o["id"], user.full_name, "offset payment entry removed")
+    await sweep_agent(d.get("agent_id"), user.full_name, "payment removed")
     return Policy(**await load_scoped(id, user))
 
 
@@ -989,6 +1000,9 @@ async def agent_outstanding(filters: PolicyFilters = Depends(), user: User = Dep
         a.total_premium = round(a.total_premium + (p.fields.gross_premium or 0), 2)
         a.paid = round(a.paid + (p.amount_paid or 0), 2)
         a.outstanding = round(a.outstanding + (p.outstanding or 0), 2)
+        off = round(sum(e.amount for e in p.payments if (e.reference or "").startswith("Commission offset")), 2)
+        a.commission_offset = round(a.commission_offset + off, 2)
+        a.gross_outstanding = round(a.gross_outstanding + (p.outstanding or 0) + off, 2)
     # On-Spot cases with recorded deposits: shortfall adds to the outstanding, overpayment shows as Excess (never negative)
     from lib.onspot_ledger import agent_ledgers, tracked_agents
     for agent_id in await tracked_agents(query_base := filters.query(user)):
@@ -1000,6 +1014,7 @@ async def agent_outstanding(filters: PolicyFilters = Depends(), user: User = Dep
                 continue
             a = agg.setdefault(agent_id, AgentOutstanding(agent_id=agent_id, agent_name=d["agent_name"], agent_code=d["agent_code"], branch=d.get("branch"), policies=0, total_premium=0, paid=0, outstanding=0))
             a.outstanding = round(a.outstanding + l.outstanding, 2)
+            a.gross_outstanding = round(a.gross_outstanding + l.outstanding, 2)
             a.excess = round(a.excess + l.excess_balance, 2)
             a.policies += 1 if l.outstanding > 0 else 0
     return sorted(agg.values(), key=lambda a: a.outstanding, reverse=True)

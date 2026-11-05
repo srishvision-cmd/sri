@@ -1,11 +1,12 @@
 import { Fragment, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { Link, useOutletContext } from "react-router-dom";
 import { ChevronDown, ChevronRight, IndianRupee, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PartnerPaymentLog, RecordPartnerPayment } from "@/components/PartnerPayments";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { apiGet } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
 import { fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { AgentOutstanding, OnSpotExcessRow, Policy, User } from "@/lib/types";
@@ -66,6 +67,12 @@ export default function Outstanding() {
   const [open, setOpen] = useState<string | null>(me.role === "agent" ? me.id : null);
   const [paying, setPaying] = useState<{ id: string; name: string; outstanding: number } | null>(null);
   const isAdmin = me.role === "admin";
+  const qc = useQueryClient();
+  const recheck = useMutation({
+    mutationFn: () => apiPost<{ ok: boolean; partners: number; active_offsets: number }>("/commission-offsets/recheck", {}),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["outstanding"] }); toast.success(`Commission offsets re-checked for ${r.partners} partners · ${r.active_offsets} active`); },
+    onError: (e: Error) => toast.error(e.message),
+  });
   const { data, isLoading, isError } = useQuery({ queryKey: ["outstanding"], queryFn: () => apiGet<AgentOutstanding[]>("/outstanding") });
   const rows = isError ? [] : data ?? [];
   const totalOwed = rows.reduce((s, r) => s + r.outstanding, 0);
@@ -88,6 +95,8 @@ export default function Outstanding() {
           <a href={exportHref("xlsx")} data-testid="outstanding-export-xlsx" className="text-xs text-sky-400 hover:underline">
             Download outstanding MIS
           </a>
+          {isAdmin && <Button size="sm" variant="outline" disabled={recheck.isPending} onClick={() => recheck.mutate()} data-testid="outstanding-recheck-offsets"
+            title="Apply eligible unpaid commission (already calculated) against open premium, oldest first">{recheck.isPending ? "Checking…" : "Apply commission offsets"}</Button>}
         </div>
       </div>
 
@@ -102,7 +111,9 @@ export default function Outstanding() {
               <TableHead className="text-right">Policies</TableHead>
               <TableHead className="text-right">Total premium</TableHead>
               <TableHead className="text-right">Paid</TableHead>
-              <TableHead className="text-right">Outstanding</TableHead>
+              <TableHead className="text-right">Gross outstanding</TableHead>
+              <TableHead className="text-right">Commission offset</TableHead>
+              <TableHead className="text-right">Net outstanding</TableHead>
               <TableHead className="text-right">Excess</TableHead>
               {isAdmin && <TableHead className="w-36" />}
             </TableRow>
@@ -123,6 +134,10 @@ export default function Outstanding() {
                   <TableCell className="text-right font-mono tabular">{r.policies}</TableCell>
                   <TableCell className="text-right font-mono tabular">{money(r.total_premium)}</TableCell>
                   <TableCell className="text-right font-mono tabular text-emerald-300">{money(r.paid)}</TableCell>
+                  <TableCell data-testid={`outstanding-gross-${r.agent_code.toLowerCase()}`} className="text-right font-mono tabular">{money(r.gross_outstanding)}</TableCell>
+                  <TableCell data-testid={`outstanding-offset-${r.agent_code.toLowerCase()}`} className={cn("text-right font-mono tabular", r.commission_offset > 0 ? "text-emerald-300" : "text-muted-foreground")}>
+                    {r.commission_offset > 0 ? `− ${money(r.commission_offset)}` : money(0)}
+                  </TableCell>
                   <TableCell data-testid={`outstanding-amount-${r.agent_code.toLowerCase()}`} className={cn("text-right font-mono font-semibold tabular", r.outstanding > 0 ? "text-orange-300" : "text-muted-foreground")}>
                     {money(r.outstanding)}
                   </TableCell>

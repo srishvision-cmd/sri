@@ -24,6 +24,8 @@ from lib.partner_statement_docs import all_partner_xlsx, partner_statement_pdf, 
 from models.common import now_utc
 from models.partner_statement import (AllPartnerRow, AllPartnerSummary, StatementEmail, AdjustmentDecision, PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary,
                                       PolicyLine, PremiumAdjustment, PremiumAdjustmentIn, Receipt, ReceiptAllocation)
+from lib.commission_offset import is_offset_entry
+from models.partner_statement import OffsetLine
 from models.policy import OUTSTANDING_MODES, Policy
 from models.recon import Settlement
 from models.user import User
@@ -82,13 +84,16 @@ async def build(body: PartnerStatementIn, user: User, u: Optional[dict] = None) 
     cutoff = min(to, as_of)  # policies dated after the as-of date are not due yet
     docs = await db.policies.find({**LIVE, "agent_id": u["id"], "payment_mode": {"$in": OUTSTANDING_MODES}}, {"_id": 0}).to_list(50000)
     opening, issued, closing = [], [], []
+    pol_ids: set[str] = set()
     receipts: dict[str, Receipt] = {}
+    off_amt: dict[str, float] = {}  # commission offset id → amount in this statement
     sett_ids: set[str] = set()
     for d in docs:
         p = Policy(**d)
         gross = p.fields.gross_premium
         if gross is None:
             continue
+        pol_ids.add(p.id)
         pdate, src = policy_date(p)
         if pdate > cutoff:
             continue
@@ -102,7 +107,9 @@ async def build(body: PartnerStatementIn, user: User, u: Optional[dict] = None) 
                 before += e.amount
             if eff <= as_of:
                 upto += e.amount
-            if frm <= eff <= as_of:
+            if frm <= eff <= as_of and is_offset_entry(e.model_dump()) and e.settlement_id:
+                off_amt[e.settlement_id] = round(off_amt.get(e.settlement_id, 0) + e.amount, 2)
+            elif frm <= eff <= as_of:
                 key = e.settlement_id or e.id
                 r = receipts.get(key) or Receipt(key=key, paid_on=paid_on, mode=_mode_of(e.reference), reference=e.reference,
                                                  received_by=e.recorded_by_name, amount=0)
@@ -124,6 +131,9 @@ async def build(body: PartnerStatementIn, user: User, u: Optional[dict] = None) 
         r = receipts[s.id]
         r.paid_on, r.mode, r.reference, r.received_by = s.paid_on, s.mode, s.reference, s.created_by_name
         r.receipt_total, r.on_account = s.amount, s.unallocated
+    offsets = [OffsetLine(**{**o, "offset_amount": off_amt[o["id"]], "allocations": [a for a in o["allocations"] if a["policy_id"] in pol_ids]})
+               async for o in db.commission_offsets.find({"id": {"$in": list(off_amt)}}, {"_id": 0})]
+    offsets.sort(key=lambda o: (o.offset_on, o.ref))
     adjs = [PremiumAdjustment(**a) for a in await db.partner_premium_adjustments.find({"partner_id": u["id"], "date": {"$lte": as_of}}, {"_id": 0}).sort("date", 1).to_list(5000)]
     appr = [a for a in adjs if a.status == "approved"]
     adj_before = round(sum(a.amount for a in appr if a.date < frm), 2)
@@ -134,12 +144,13 @@ async def build(body: PartnerStatementIn, user: User, u: Optional[dict] = None) 
     o_tot = round(sum(x.outstanding for x in opening) + adj_before, 2)
     i_tot = round(sum(x.premium for x in issued), 2)
     p_tot = round(sum(r.amount for r in rec), 2)
+    c_tot = round(sum(o.offset_amount for o in offsets), 2)
     a_tot = round(sum(a.amount for a in period_adj), 2)
     return PartnerStatement(
         partner_id=u["id"], partner_name=u["full_name"], partner_code=u["username"].upper(), period_from=frm, period_to=to, as_of=as_of,
         opening_lines=opening, opening_adjustments=adj_before, opening_total=o_tot, issued_lines=issued, issued_total=i_tot,
-        receipts=rec, payments_total=p_tot, adjustments=period_adj, adjustments_total=a_tot, closing_lines=closing,
-        closing_adjustments=round(adj_before + a_tot, 2), closing_total=round(o_tot + i_tot - p_tot + a_tot, 2),
+        receipts=rec, payments_total=p_tot, offsets=offsets, offsets_total=c_tot, adjustments=period_adj, adjustments_total=a_tot, closing_lines=closing,
+        closing_adjustments=round(adj_before + a_tot, 2), closing_total=round(o_tot + i_tot - p_tot - c_tot + a_tot, 2),
         pending_adjustments=sum(1 for a in adjs if a.status == "pending"), generated_by_name=user.full_name)
 
 
@@ -185,13 +196,13 @@ async def _all_partners(frm: str, to: str, as_of: Optional[str], user: User) -> 
     rows = []
     async for u in db.users.find({"role": "agent"}, {"_id": 0, "id": 1, "full_name": 1, "username": 1, "email": 1}).sort("full_name", 1):
         s = await build(PartnerStatementIn(partner_id=u["id"], period_from=frm, period_to=to, as_of=as_of), user, u)
-        if any(abs(v) > 0.009 for v in (s.opening_total, s.issued_total, s.payments_total, s.adjustments_total, s.closing_total)) or s.pending_adjustments:
+        if any(abs(v) > 0.009 for v in (s.opening_total, s.issued_total, s.payments_total, s.offsets_total, s.adjustments_total, s.closing_total)) or s.pending_adjustments:
             rows.append(AllPartnerRow(partner_id=u["id"], partner_name=u["full_name"], partner_code=s.partner_code, partner_email=u.get("email"),
-                                      opening_total=s.opening_total, issued_total=s.issued_total, payments_total=s.payments_total,
+                                      opening_total=s.opening_total, issued_total=s.issued_total, payments_total=s.payments_total, offsets_total=s.offsets_total,
                                       adjustments_total=s.adjustments_total, closing_total=s.closing_total, pending_adjustments=s.pending_adjustments))
     tot = lambda k: round(sum(getattr(r, k) for r in rows), 2)  # noqa: E731
     totals = AllPartnerRow(partner_id="", partner_name="All partners", partner_code="", opening_total=tot("opening_total"), issued_total=tot("issued_total"),
-                           payments_total=tot("payments_total"), adjustments_total=tot("adjustments_total"), closing_total=tot("closing_total"),
+                           payments_total=tot("payments_total"), offsets_total=tot("offsets_total"), adjustments_total=tot("adjustments_total"), closing_total=tot("closing_total"),
                            pending_adjustments=sum(r.pending_adjustments for r in rows))
     return AllPartnerSummary(period_from=frm, period_to=to, as_of=as_of or to, rows=rows, totals=totals)
 
@@ -292,7 +303,7 @@ async def email_statement(id: str, user: User = Depends(access)):
             f'<p>Please find attached your premium statement <strong>{escape(s.number or "")}</strong> for {escape(period)} (as of {escape(s.as_of)}).</p>'
             f'<table role="presentation" style="border-collapse:collapse;font-size:14px">'
             f'{row("Opening premium outstanding", s.opening_total)}{row("Policies issued this period", s.issued_total)}'
-            f'{row("Payments received this period", s.payments_total)}{row("Approved adjustments", s.adjustments_total)}'
+            f'{row("Payments received this period", s.payments_total)}{row("Commission offsets", s.offsets_total)}{row("Approved adjustments", s.adjustments_total)}'
             f'{row("Closing premium outstanding", s.closing_total, True)}</table>'
             f'<p>For any difference, please contact our accounts team.</p>'
             f'<p style="font-size:12px;color:#888">Sent by {escape(brand)}. We never ask for your password or card details by email.</p>'

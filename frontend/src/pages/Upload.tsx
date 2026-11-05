@@ -119,10 +119,23 @@ export default function Upload() {
   const brokerId = lockedBroker ?? (activeBrokers.some((b) => b.id === pickedBroker) ? pickedBroker : "");
   const [proofFile, setProofFile] = useState<File | null>(null);
   const brokerNeeded = !isAgent && activeBrokers.length > 0; // agents never pick (or see) the broker — admin/backoffice set it at review; commission rules are broker-wise, so pick it when brokers exist
+  // the Broker always follows the selected Partner: their active default broker, otherwise cleared (never the previous partner's)
+  const clearBrokerPay = () => { setBrokerMode(""); setBrokerAmount(""); setBrokerRef(""); };
+  const clearBroker = () => { setBrokerId(""); clearBrokerPay(); };
+  const defaultBrokerOf = (id: string) => {
+    const def = agents.data?.find((a) => a.id === id)?.broker_id;
+    return def && activeBrokers.some((b) => b.id === def) ? def : "";
+  };
   const pickAgent = (id: string) => {
     setAgentId(id);
-    const def = agents.data?.find((a) => a.id === id)?.broker_id;
-    if (def) setBrokerId(def); // agent's default broker pre-fills
+    if (lockedBroker || !brokerNeeded) return;
+    const def = id ? defaultBrokerOf(id) : "";
+    if (def !== pickedBroker) clearBrokerPay();
+    setBrokerId(def);
+    if (!id) return;
+    const partner = agents.data?.find((a) => a.id === id)?.full_name ?? "this partner";
+    if (def) toast.info(`Broker set to ${activeBrokers.find((b) => b.id === def)?.name ?? ""} from ${partner}'s default`);
+    else if (pickedBroker) toast.info(`Broker cleared — ${partner} has no default broker. Select the broker.`);
   };
   const [paymentMode, setPaymentMode] = useSessionState(me.id, "paymentMode", isAgent ? "Online" : "");
   const modeChoices = isAgent ? (["Online"] as const) : PAYMENT_MODES; // agents upload Online-paid policies only
@@ -133,6 +146,13 @@ export default function Upload() {
   const [brokerMode, setBrokerMode] = useSessionState(me.id, "brokerMode", "");
   const [brokerAmount, setBrokerAmount] = useSessionState(me.id, "brokerAmount", "");
   const [brokerRef, setBrokerRef] = useSessionState(me.id, "brokerRef", "");
+  // partner list loaded with a partner already selected but no broker → pre-fill that partner's default
+  const prefillDef = agentId && !pickedBroker && !lockedBroker && brokerNeeded ? defaultBrokerOf(agentId) : "";
+  useEffect(() => {
+    if (!prefillDef) return;
+    setBrokerId(prefillDef);
+    toast.info(`Broker set to ${activeBrokers.find((b) => b.id === prefillDef)?.name ?? ""} from ${agents.data?.find((a) => a.id === agentId)?.full_name ?? "the partner"}'s default`);
+  }, [prefillDef]); // eslint-disable-line react-hooks/exhaustive-deps
   const brokerPartial = brokerMode === "Partial Payment";
   const brokerPayReady = !brokerId || !!brokerMode;
   const agentReady = !canAssign || !!agentId; // admin/backoffice must pick the agent whose MIS this goes into
@@ -200,7 +220,7 @@ export default function Upload() {
   const pct = queue.length ? Math.round((done / queue.length) * 100) : 0;
 
   // Auto-reset the right panel once every file is read (failures stay so Retry remains available).
-  // The batch list and Partner name clear; Broker and payment modes are kept for the next batch.
+  // The batch list, Partner name and Broker (+ broker payment) clear; partner payment-mode choices are kept for the next batch.
   const batchComplete = queue.length > 0 && uploading === 0 && done === queue.length && failed === 0;
   useEffect(() => {
     if (!batchComplete) return;
@@ -208,12 +228,13 @@ export default function Upload() {
       setBatch([]);
       batchForms.clear();
       setAgentId("");
+      clearBroker();
       toast.success("Batch complete — ready for the next upload", {
         action: { label: "Open Policy MIS", onClick: () => navigate("/policies") },
       });
     }, 2500);
     return () => clearTimeout(t);
-  }, [batchComplete, navigate, setAgentId]);
+  }, [batchComplete, navigate, setAgentId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handleFiles(list: FileList | null) {
     if (!list || list.length === 0) return;
@@ -537,7 +558,7 @@ export default function Upload() {
                 <Link to="/policies" data-testid="batch-open-mis" className="inline-block text-xs text-sky-400 hover:underline">
                   All done — open Policy MIS to review &rarr;
                 </Link>
-                <Button size="sm" variant="outline" data-testid="batch-upload-more" onClick={() => { setQueue([]); forms.current.clear(); setAgentId(""); }}>
+                <Button size="sm" variant="outline" data-testid="batch-upload-more" onClick={() => { setQueue([]); forms.current.clear(); setAgentId(""); clearBroker(); }}>
                   <UploadCloud className="size-3.5" /> Upload more documents
                 </Button>
               </div>

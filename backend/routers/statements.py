@@ -97,6 +97,8 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         {"_id": 0},
     ).sort("created_at", 1).to_list(5000)
     comm = await commissions_for(docs)
+    from lib.commission_offset import offset_map
+    offs = await offset_map([d["id"] for d in docs])  # commission already offset against premium outstanding is never paid out again
     lines, skipped, onspot = [], [], []
     for d in docs:
         c = comm.get(d["id"])
@@ -108,6 +110,12 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
                                      gross_premium=fl.gross_premium, commission_kept=round(c.payable, 2) if c and c.payable is not None else None,
                                      excess_received=round(over, 2), excess_balance=round(bal, 2), excess_note="Excess payment received" if over > 0 else None))
             continue
+        off = offs.get(d["id"], 0.0)
+        if c and off and (c.payable or 0) - off <= 0.009:
+            skipped.append(NotIncludedLine(policy_id=d["id"], policy_number=fl.policy_number, reg_no=fl.vehicle_reg_no, insured_name=fl.insured_name,
+                                           insurer=fl.insurer, product=fl.product_category, payment_mode=d.get("payment_mode"),
+                                           reason=f"Commission ₹{c.payable:,.2f} fully offset against premium outstanding"))
+            continue
         why = (None if c and (c.payable or 0) > 0
                else (c.note if c and c.note else "Commission on hold for this partner" if c and c.held
                      else "No payable rate matched for this partner — set / fix the payable rule, then delete & regenerate"))
@@ -117,7 +125,7 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
         else:
             lines.append(StatementLine(policy_id=d["id"], policy_number=fl.policy_number, reg_no=fl.vehicle_reg_no, insured_name=fl.insured_name,
                                        insurer=fl.insurer, product=fl.product_category, start_date=fl.start_date, net_premium=fl.net_premium,
-                                       payable=round(c.payable, 2), rule_name=c.payable_rule_name,
+                                       payable=round(c.payable - off, 2), rule_name=c.payable_rule_name + (f" · ₹{off:,.2f} offset against premium" if off else "") if c.payable_rule_name else None,
                                        commission_rate=(c.payable_rate or "") + (" (capped at receivable)" if c.capped else "") or None))
 
     out_docs = await db.policies.find({**LIVE, "agent_id": body.agent_id, "payment_mode": {"$in": OUTSTANDING_MODES}}, {"_id": 0}).sort("created_at", 1).to_list(5000)

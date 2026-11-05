@@ -627,6 +627,8 @@ class AgentOutstanding(BaseModel):
     paid: float
     outstanding: float
     excess: float = 0.0  # On-Spot excess deposits not yet adjusted (payable back to the partner)
+    gross_outstanding: float = 0.0  # before commission offsets
+    commission_offset: float = 0.0  # commission offset applied against these policies (still standing)
 
 
 class OnSpotExcessRow(BaseModel):

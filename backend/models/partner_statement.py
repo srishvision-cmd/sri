@@ -54,6 +54,32 @@ class Receipt(BaseModel):
     allocations: List[ReceiptAllocation] = []
 
 
+class OffsetAllocation(BaseModel):
+    policy_id: str
+    policy_number: Optional[str] = None
+    policy_date: str
+    before: float  # premium outstanding before the offset
+    amount: float
+    after: float
+
+
+class OffsetLine(BaseModel):
+    """Commission offset applied in the period: commission of one policy settled against open premium (oldest first)."""
+    id: str
+    ref: str
+    offset_on: str
+    source_policy_id: str
+    source_policy_number: Optional[str] = None
+    source_policy_date: str
+    eligible_commission: float
+    offset_amount: float  # counted in this statement
+    commission_remaining: float  # still payable to the partner
+    outstanding_before: float
+    outstanding_after: float
+    status: str = "active"
+    allocations: List[OffsetAllocation] = []
+
+
 class PremiumAdjustmentIn(BaseModel):
     partner_id: str
     policy_id: Optional[str] = None
@@ -102,6 +128,8 @@ class PartnerStatement(BaseModel):
     issued_total: float = 0
     receipts: List[Receipt] = []
     payments_total: float = 0
+    offsets: List[OffsetLine] = []  # commission offsets applied in the period (separate from cash receipts)
+    offsets_total: float = 0
     adjustments: List[PremiumAdjustment] = []  # approved, dated in the period … as-of
     adjustments_total: float = 0
     closing_lines: List[PolicyLine] = []
@@ -132,6 +160,7 @@ class PartnerStatementSummary(BaseModel):
     opening_total: float
     issued_total: float
     payments_total: float
+    offsets_total: float = 0
     adjustments_total: float
     closing_total: float
     generated_by_name: Optional[str] = None
@@ -148,6 +177,7 @@ class AllPartnerRow(BaseModel):
     opening_total: float
     issued_total: float
     payments_total: float
+    offsets_total: float = 0
     adjustments_total: float
     closing_total: float
     pending_adjustments: int = 0

@@ -67,17 +67,38 @@ function PolicyTable({ lines, showPaid, extra, testId }: { lines: PSPolicyLine[]
 function StatementView({ s }: { s: PartnerStatement }) {
   return (
     <div className="space-y-4" data-testid="ps-statement">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Tile label="Opening outstanding" value={s.opening_total} tone="border-[#E2E8F0]" testId="ps-tile-opening" />
         <Tile label="+ Issued this period" value={s.issued_total} tone="border-[#E2E8F0]" testId="ps-tile-issued" />
         <Tile label="− Payments allocated" value={s.payments_total} tone="border-[#E2E8F0]" testId="ps-tile-payments" />
+        <Tile label="− Commission offsets" value={s.offsets_total} tone="border-[#E2E8F0]" testId="ps-tile-offsets" />
         <Tile label="± Approved adjustments" value={s.adjustments_total} tone="border-[#E2E8F0]" testId="ps-tile-adjustments" />
         <Tile label={`Closing as of ${dmy(s.as_of)}`} value={s.closing_total} tone="border-[#86EFAC] bg-[#F0FDF4]" testId="ps-tile-closing" />
       </div>
       <p className="text-xs text-muted-foreground" data-testid="ps-formula">
-        {money(s.opening_total)} + {money(s.issued_total)} − {money(s.payments_total)} {s.adjustments_total < 0 ? "−" : "+"} {money(Math.abs(s.adjustments_total))} = <b className="text-[#0F2747]">{money(s.closing_total)}</b>
+        {money(s.opening_total)} + {money(s.issued_total)} − {money(s.payments_total)} − {money(s.offsets_total)} {s.adjustments_total < 0 ? "−" : "+"} {money(Math.abs(s.adjustments_total))} = <b className="text-[#0F2747]">{money(s.closing_total)}</b>
         {s.pending_adjustments > 0 && <span className="ml-2 text-[#B45309]">· {s.pending_adjustments} adjustment(s) awaiting Admin approval are not counted</span>}
       </p>
+      <Section title="Commission Offset Details" total={s.offsets_total} testId="ps-offsets">
+        <table className="w-full">
+          <thead className="bg-[#F8FAFC]"><tr>{["Offset date · ref", "Commission from", "Applied to (before → offset → after)", "Eligible commission", "Offset", "Commission payable left"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+          <tbody>
+            {s.offsets.map((o) => (
+              <tr key={o.id} className="border-t border-[#F1F5F9] align-top" data-testid={`ps-offset-${o.id}`}>
+                <td className={TD}>{dmy(o.offset_on)}<span className="block font-mono text-[11px] text-[#64748B]">{o.ref}</span></td>
+                <td className={TD}><span className="font-mono">{o.source_policy_number ?? "—"}</span><span className="block text-[11px] text-[#64748B]">{dmy(o.source_policy_date)}</span></td>
+                <td className={TD}>{o.allocations.map((a) => (
+                  <div key={a.policy_id} className="whitespace-nowrap text-[12px]"><span className="font-mono">{a.policy_number ?? "—"}</span> <span className="text-[#64748B]">({dmy(a.policy_date)})</span> · {money(a.before)} → <b>−{money(a.amount)}</b> → {money(a.after)}</div>
+                ))}</td>
+                <td className={cn(TD, "font-mono")}>{money(o.eligible_commission)}</td>
+                <td className={cn(TD, "font-mono font-semibold text-[#166534]")}>{money(o.offset_amount)}</td>
+                <td className={cn(TD, "font-mono")}>{money(o.commission_remaining)}</td>
+              </tr>
+            ))}
+            {!s.offsets.length && <tr><td colSpan={6} className="px-2 py-4 text-center text-xs text-muted-foreground">No commission offsets in this period</td></tr>}
+          </tbody>
+        </table>
+      </Section>
       <Section title="A. Opening Premium Outstanding (carried forward)" total={s.opening_total} testId="ps-opening">
         <PolicyTable lines={s.opening_lines} showPaid extra={{ label: "Approved adjustments before the period", amount: s.opening_adjustments }} testId="ps-opening-table" />
       </Section>
@@ -199,7 +220,7 @@ function EmailButton({ id, testId, small }: { id: string; testId: string; small?
 function AllPartners({ from, to, asOf, onOpen }: { from: string; to: string; asOf: string; onOpen: (id: string) => void }) {
   const qs = `period_from=${from}&period_to=${to}&as_of=${asOf || to}`;
   const q = useQuery({ queryKey: ["ps-all", qs], queryFn: () => apiGet<AllPartnerSummary>(`/partner-statements/all-partners?${qs}`), enabled: !!from && !!to });
-  const cols: [string, keyof AllPartnerSummary["totals"]][] = [["Opening", "opening_total"], ["Issued", "issued_total"], ["Payments", "payments_total"], ["Adjustments", "adjustments_total"], ["Closing", "closing_total"]];
+  const cols: [string, keyof AllPartnerSummary["totals"]][] = [["Opening", "opening_total"], ["Issued", "issued_total"], ["Payments", "payments_total"], ["Comm. offsets", "offsets_total"], ["Adjustments", "adjustments_total"], ["Closing", "closing_total"]];
   return (
     <section className="rounded-xl border border-[#E2E8F0] bg-white" data-testid="ps-all-partners">
       <header className="flex flex-wrap items-center gap-2 border-b border-[#E2E8F0] px-3 py-2">
