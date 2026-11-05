@@ -103,6 +103,8 @@ async def lifespan(app: FastAPI):
     app.state.dedup_task = asyncio.create_task(payable_dedup.setup())  # unique index + keys for payable rules
     app.state.vehicle_seed_task = asyncio.create_task(vehicle_master_router.seed_if_empty())
     app.state.recover_task = asyncio.create_task(_recover())
+    from lib.commission_offset import initial_sweep
+    app.state.offset_task = asyncio.create_task(initial_sweep())  # one-time "Apply commission offsets" at go-live
     app.state.ocr_worker = asyncio.create_task(policies_router.ocr_worker())  # durable OCR queue (policy records)
     app.state.stall_watch = asyncio.create_task(stall_watch.run())  # logs event-loop lag, CPU throttling and memory
     yield

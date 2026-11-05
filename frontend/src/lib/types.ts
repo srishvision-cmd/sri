@@ -2495,3 +2495,11 @@ export interface OffsetLine {
   eligible_commission: number; offset_amount: number; commission_remaining: number; outstanding_before: number; outstanding_after: number;
   status: string; allocations: OffsetAllocation[];
 }
+export interface OffsetEvent {
+  at: string; action: "applied" | "reversed"; by_name: string; reason: string | null; offset_id: string; ref: string;
+  source_policy_number: string | null; amount: number; applied_to: string[];
+}
+export interface OffsetAlert {
+  id: string; offset_id: string; ref: string; agent_id: string; agent_name: string | null; source_policy_number: string | null;
+  cleared_policy_number: string | null; cleared_policy_date: string; cleared_amount: number; offset_amount: number; created_at: string; read: boolean;
+}

@@ -80,6 +80,33 @@ class OffsetLine(BaseModel):
     allocations: List[OffsetAllocation] = []
 
 
+class OffsetEvent(BaseModel):
+    at: UtcDatetime
+    action: Literal["applied", "reversed"]
+    by_name: str
+    reason: Optional[str] = None
+    offset_id: str
+    ref: str
+    source_policy_number: Optional[str] = None
+    amount: float
+    applied_to: List[str] = []  # policy numbers settled
+
+
+class OffsetAlert(BaseModel):
+    id: str
+    offset_id: str
+    ref: str
+    agent_id: str
+    agent_name: Optional[str] = None
+    source_policy_number: Optional[str] = None
+    cleared_policy_number: Optional[str] = None
+    cleared_policy_date: str
+    cleared_amount: float
+    offset_amount: float
+    created_at: UtcDatetime
+    read: bool = False
+
+
 class PremiumAdjustmentIn(BaseModel):
     partner_id: str
     policy_id: Optional[str] = None

@@ -10,7 +10,7 @@ import { apiGet, apiPost } from "@/lib/api";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { AllPartnerSummary, StatementEmail, PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary, PremiumAdjustment, PremiumAdjustmentIn, PSPolicyLine } from "@/lib/types";
+import type { OffsetAlert, OffsetEvent, AllPartnerSummary, StatementEmail, PartnerStatement, PartnerStatementIn, PartnerStatementMeta, PartnerStatementSummary, PremiumAdjustment, PremiumAdjustmentIn, PSPolicyLine } from "@/lib/types";
 
 const dmy = (d: string) => d.split("-").reverse().join("-");
 
@@ -203,6 +203,56 @@ function Adjustments({ partnerId, canApprove, policies }: { partnerId: string; c
   );
 }
 
+function OffsetHistory({ partnerId }: { partnerId: string }) {
+  const q = useQuery({ queryKey: ["offset-history", partnerId], queryFn: () => apiGet<OffsetEvent[]>(`/commission-offsets/history?agent_id=${partnerId}`) });
+  return (
+    <section className="rounded-xl border border-[#E2E8F0] bg-white p-3" data-testid="ps-offset-history">
+      <h3 className="mb-2 text-sm font-semibold text-[#0F2747]">Offset history <span className="font-normal text-xs text-muted-foreground">— every commission offset and reversal: who, when, why</span></h3>
+      <table className="w-full">
+        <thead className="bg-[#F8FAFC]"><tr>{["When", "Action", "Offset", "Commission from", "Applied to", "Amount", "By", "Why"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
+        <tbody>
+          {(q.data ?? []).map((e, i) => (
+            <tr key={`${e.offset_id}-${e.action}-${i}`} className="border-t border-[#F1F5F9]" data-testid={`ps-offset-event-${i}`}>
+              <td className={cn(TD, "whitespace-nowrap")}>{new Date(e.at).toLocaleString("en-IN")}</td>
+              <td className={TD}><span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", e.action === "applied" ? "bg-[#DCFCE7] text-[#166534]" : "bg-[#FEE2E2] text-[#991B1B]")}>{e.action}</span></td>
+              <td className={cn(TD, "font-mono text-[12px]")}>{e.ref}</td>
+              <td className={cn(TD, "font-mono")}>{e.source_policy_number ?? "—"}</td>
+              <td className={cn(TD, "text-[12px]")}>{e.applied_to.join(", ")}</td>
+              <td className={cn(TD, "font-mono")}>{money(e.amount)}</td>
+              <td className={TD}>{e.by_name}</td>
+              <td className={cn(TD, "text-[12px] text-[#475569]")}>{e.reason ?? "—"}</td>
+            </tr>
+          ))}
+          {!q.data?.length && <tr><td colSpan={8} className="px-2 py-3 text-center text-xs text-muted-foreground">{q.isLoading ? "Loading…" : "No commission offsets for this partner yet"}</td></tr>}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function OffsetAlerts({ onOpen }: { onOpen: (id: string) => void }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["offset-alerts"], queryFn: () => apiGet<OffsetAlert[]>("/commission-offsets/alerts"), refetchInterval: 60000 });
+  const read = useMutation({ mutationFn: (id?: string) => apiPost<{ ok: boolean }>(`/commission-offsets/alerts/read${id ? `?id=${id}` : ""}`, {}), onSuccess: () => qc.invalidateQueries({ queryKey: ["offset-alerts"] }) });
+  const unread = (q.data ?? []).filter((a) => !a.read);
+  if (!unread.length) return null;
+  return (
+    <section className="rounded-xl border border-[#86EFAC] bg-[#F0FDF4] p-3" data-testid="ps-offset-alerts">
+      <div className="mb-1.5 flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-[#166534]">Offset alerts ({unread.length})</h3>
+        <Button size="sm" variant="ghost" className="ml-auto h-7 text-xs" onClick={() => read.mutate(undefined)} data-testid="ps-offset-alerts-read-all">Mark all read</Button>
+      </div>
+      {unread.slice(0, 8).map((a) => (
+        <div key={a.id} className="flex flex-wrap items-center gap-2 border-t border-[#BBF7D0] py-1.5 text-[13px]" data-testid={`ps-offset-alert-${a.id}`}>
+          <span><b>{a.agent_name}</b>: oldest outstanding <span className="font-mono">{a.cleared_policy_number ?? "—"}</span> ({dmy(a.cleared_policy_date)}) cleared — {money(a.cleared_amount)} from the commission of <span className="font-mono">{a.source_policy_number ?? "—"}</span> · {a.ref}</span>
+          <span className="text-xs text-[#64748B]">{new Date(a.created_at).toLocaleString("en-IN")}</span>
+          <Button size="sm" variant="outline" className="ml-auto h-7" onClick={() => { onOpen(a.agent_id); read.mutate(a.id); }} data-testid={`ps-offset-alert-open-${a.id}`}>Open partner</Button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function EmailButton({ id, testId, small }: { id: string; testId: string; small?: boolean }) {
   const qc = useQueryClient();
   const send = useMutation({
@@ -281,6 +331,7 @@ export default function PartnerStatements() {
         <h2 className="font-heading text-2xl font-bold text-[#0F2747]">Partner Statements</h2>
         <p className="mt-1 text-sm text-muted-foreground">Premium the partner owes Srishvision, carried across months. Separate from commission and from premium remitted to the insurer.</p>
       </div>
+      <OffsetAlerts onOpen={(id) => { setPartner(id); setViewId(null); }} />
       <div className="flex flex-wrap items-end gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3" data-testid="ps-filters">
         <div><Label className="text-xs">Partner</Label>
           <SimpleSelect testId="ps-partner" className="h-9 w-64" value={partner} onChange={(v) => { setPartner(v); setViewId(null); }} placeholder="Select partner" searchable
@@ -347,6 +398,7 @@ export default function PartnerStatements() {
         </section>
       )}
 
+      {partner && <OffsetHistory partnerId={partner} />}
       {partner && m && <Adjustments partnerId={partner} canApprove={m.can_approve} policies={preview.data?.closing_lines ?? []} />}
     </div>
   );

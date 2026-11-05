@@ -50,7 +50,7 @@ async def offset_map(source_ids: list[str]) -> dict[str, float]:
     return {o["source_policy_id"]: o["offset_amount"] async for o in db.commission_offsets.find({"source_policy_id": {"$in": source_ids}, "status": "active"}, {"_id": 0})}
 
 
-async def _apply(doc: dict, payable: float, by_name: str) -> Optional[dict]:
+async def _apply(doc: dict, payable: float, by_name: str, reason: str = "") -> Optional[dict]:
     await _index()
     outs = []
     for d in await db.policies.find({**LIVE, "agent_id": doc["agent_id"], "payment_mode": {"$in": OUTSTANDING_MODES}}, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(5000):
@@ -74,7 +74,8 @@ async def _apply(doc: dict, payable: float, by_name: str) -> Optional[dict]:
          "source_policy_id": doc["id"], "source_policy_number": src.fields.policy_number or src.fields.vehicle_reg_no, "source_policy_date": _pdate(src),
          "eligible_commission": payable, "offset_amount": total, "commission_remaining": round(payable - total, 2),
          "outstanding_before": round(sum(a["before"] for a in allocs), 2), "outstanding_after": round(sum(a["after"] for a in allocs), 2),
-         "allocations": allocs, "offset_on": now.astimezone(IST).strftime("%Y-%m-%d"), "status": "active", "created_at": now, "created_by_name": by_name, "audit": []}
+         "allocations": allocs, "offset_on": now.astimezone(IST).strftime("%Y-%m-%d"), "status": "active", "created_at": now, "created_by_name": by_name, "reason": reason,
+         "audit": [{"at": now, "by_name": by_name, "action": "applied", "reason": reason}]}
     try:
         await db.commission_offsets.insert_one(dict(o))
     except Exception:  # noqa: BLE001 — another request applied it first (unique active index): never twice
@@ -84,7 +85,30 @@ async def _apply(doc: dict, payable: float, by_name: str) -> Optional[dict]:
                          recorded_by_name=by_name, settlement_id=o["id"])
         await db.policies.update_one({"id": a["policy_id"]}, {"$push": {"payments": e.model_dump(), "history": {**history(None, "Commission offset applied", f"₹{a['amount']:,.2f} · {o['ref']} from {o['source_policy_number']}"), "by_name": by_name}},
                                                            "$set": {"updated_at": now}})
+    if allocs[0]["after"] <= 0.009:  # the partner's oldest open premium is now fully cleared → alert Accounts
+        await _alert(o, allocs[0])
     return o
+
+
+async def _alert(o: dict, oldest: dict) -> None:
+    a = {"id": str(uuid.uuid4()), "offset_id": o["id"], "ref": o["ref"], "agent_id": o["agent_id"], "agent_name": o.get("agent_name"),
+         "source_policy_number": o["source_policy_number"], "cleared_policy_number": oldest["policy_number"], "cleared_policy_date": oldest["policy_date"],
+         "cleared_amount": oldest["amount"], "offset_amount": o["offset_amount"], "created_at": o["created_at"], "read_by": []}
+    await db.offset_alerts.insert_one(dict(a))
+    try:  # email every Accounts user who has the Partner Statements right and an email on file — never blocks the offset
+        from html import escape
+        from lib.email import send_email
+        to = [u["email"] async for u in db.users.find({"role": "accounts", "active": True, "can_partner_statements": True, "email": {"$nin": [None, ""]}}, {"_id": 0, "email": 1})]
+        html = (f'<table role="presentation" width="100%"><tr><td style="padding:24px;font-family:Arial,sans-serif;color:#0F2747">'
+                f'<p>Commission offset <strong>{escape(o["ref"])}</strong> fully cleared the oldest open premium of <strong>{escape(o.get("agent_name") or "")}</strong>.</p>'
+                f'<p>Policy {escape(oldest["policy_number"] or "-")} (dated {escape(oldest["policy_date"])}) — Rs. {oldest["amount"]:,.2f} settled from the commission of policy '
+                f'{escape(o["source_policy_number"] or "-")}. Total offset Rs. {o["offset_amount"]:,.2f}; commission still payable Rs. {o["commission_remaining"]:,.2f}.</p>'
+                f'<p style="font-size:12px;color:#888">Automatic alert from the policy MIS.</p></td></tr></table>')
+        for t in to:
+            await send_email(to=t, subject=f"Commission offset cleared {o.get('agent_name')}'s oldest outstanding", html=html)
+    except Exception as e:  # noqa: BLE001
+        import logging
+        logging.getLogger(__name__).warning(f"offset alert email failed: {e}")
 
 
 async def reverse_offset(offset_id: str, by_name: str, reason: str) -> bool:
@@ -115,7 +139,7 @@ async def reconcile_policy(policy_id: str, by_name: str, reason: str) -> None:
             return
         await reverse_offset(cur["id"], by_name, f"recalculated — {reason}")
     if payable > 0:
-        await _apply(doc, payable, by_name)
+        await _apply(doc, payable, by_name, reason)
 
 
 async def _has_open(agent_id: str) -> bool:
@@ -150,3 +174,12 @@ def is_offset_entry(e: dict) -> bool:
 
 def as_date(v) -> str:
     return v.astimezone(IST).strftime("%Y-%m-%d") if isinstance(v, datetime) else str(v)
+
+
+async def initial_sweep() -> None:
+    """Go-live: apply offsets once for every partner from commission already calculated (re-runs are harmless — applied once)."""
+    if await db.migrations.find_one({"id": "commission_offsets_initial_v1"}):
+        return
+    async for u in db.users.find({"role": "agent"}, {"_id": 0, "id": 1}):
+        await sweep_agent(u["id"], "System (go-live)", "initial offset of commission already earned")
+    await db.migrations.update_one({"id": "commission_offsets_initial_v1"}, {"$set": {"id": "commission_offsets_initial_v1", "at": now_utc()}}, upsert=True)
