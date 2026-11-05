@@ -425,7 +425,8 @@ export default function PolicyDetail() {
         <div className="h-[70vh] animate-pulse rounded-xl bg-muted" />
       ) : (
         <>
-        {data.payment_mode === "Cheque" && <ChequePanel policyId={data.id} cheque={data.cheque ?? null} gross={data.fields.gross_premium} me={me} />}
+        {(data.payment_mode === "Cheque" || data.cancellation) && <ChequePanel policyId={data.id} cheque={data.cheque ?? null} gross={data.fields.gross_premium} me={me}
+          cancelled={!!data.cancellation} reinstatement={data.reinstatement ?? null} />}
         <div className="grid gap-4 lg:h-[calc(100vh-9.5rem)] lg:grid-cols-12">
           <div className="lg:col-span-5">
             <DocumentViewer policy={data} />

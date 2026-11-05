@@ -34,6 +34,7 @@ class ChequeRow(BaseModel):
     policy_status: str
     cancelled: bool = False
     cheque: Optional[ChequeInfo] = None  # None = old Cheque policy without details yet
+    reinstatement: Optional[dict] = None  # pending / approved / rejected request (cancellation reversal)
 
 
 class ChequeDetailsIn(BaseModel):
@@ -77,7 +78,8 @@ def _row(d: dict) -> ChequeRow:
     f = d.get("fields") or {}
     return ChequeRow(policy_id=d["id"], policy_number=f.get("policy_number"), reg_no=f.get("vehicle_reg_no"), insured_name=f.get("insured_name"), insurer=f.get("insurer"),
                      agent_id=d.get("agent_id"), agent_name=d.get("agent_name"), agent_code=d.get("agent_code"), gross_premium=f.get("gross_premium"),
-                     policy_status=d.get("status", ""), cancelled=bool(d.get("cancellation")), cheque=d.get("cheque"))
+                     policy_status=d.get("status", ""), cancelled=bool(d.get("cancellation")), cheque=d.get("cheque"),
+                     reinstatement=d.get("reinstatement"))
 
 
 async def _load(policy_id: str, user: User) -> dict:
@@ -175,3 +177,94 @@ async def mark_read(id: Optional[str] = None, user: User = Depends(current_user)
     q = {"$and": [c for c in ({"id": id} if id else None, _scope(user)) if c]}
     await db.cheque_alerts.update_many(q if q["$and"] else {}, {"$addToSet": {"read_by": user.id}})
     return {"ok": True}
+
+
+# ---------- cancellation reversal (reinstatement) — requested by Back Office / Accounts, approved by Admin ----------
+class ReinstateIn(BaseModel):
+    payment_mode: Literal["Cheque", "Online", "Cash", "Partial Payment"]
+    cheque_number: Optional[str] = None
+    cheque_date: Optional[str] = None
+    reference: Optional[str] = None  # UTR / receipt of the replacement payment
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class Decision(BaseModel):
+    note: Optional[str] = None
+
+
+async def _cancelled(policy_id: str, user: User) -> dict:
+    doc = await db.policies.find_one({"$and": [{"id": policy_id}, NOT_DELETED, _scope(user)]}, {"_id": 0, "history": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Policy not found")
+    if not doc.get("cancellation"):
+        raise HTTPException(status_code=409, detail="Policy is not cancelled")
+    return doc
+
+
+@router.post("/{policy_id}/reinstate", response_model=ChequeRow)
+async def request_reinstatement(policy_id: str, body: ReinstateIn, user: User = Depends(current_user)):
+    """Replacement payment arrived: Admin reinstates at once; Back Office / Accounts create a request for Admin approval."""
+    if user.role == "agent":
+        raise HTTPException(status_code=403, detail="Not allowed")
+    doc = await _cancelled(policy_id, user)
+    if body.payment_mode == "Cheque" and not (body.cheque_number or "").strip():
+        raise HTTPException(status_code=400, detail="Enter the replacement cheque number")
+    if (doc.get("reinstatement") or {}).get("status") == "pending":
+        raise HTTPException(status_code=409, detail="A reinstatement request is already waiting for Admin approval")
+    req = {**body.model_dump(), "cheque_number": (body.cheque_number or "").strip().upper() or None, "status": "pending",
+           "requested_by_name": user.full_name, "requested_by_role": user.role, "requested_at": now_utc()}
+    await db.policies.update_one({"id": policy_id}, {"$set": {"reinstatement": req}, "$push": {"history": history(user, "Reinstatement requested", f"{body.payment_mode} · {body.reason}")}})
+    if user.role == "admin":
+        return await approve(policy_id, Decision(note="Entered by Admin"), user)
+    return _row({**doc, "reinstatement": req})
+
+
+@router.post("/{policy_id}/reinstate/approve", response_model=ChequeRow)
+async def approve(policy_id: str, body: Decision, user: User = Depends(current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only Admin can approve a reinstatement")
+    doc = await _cancelled(policy_id, user)
+    req = doc.get("reinstatement") or {}
+    if req.get("status") != "pending":
+        raise HTTPException(status_code=409, detail="No pending reinstatement request")
+    now = now_utc()
+    mode = req["payment_mode"]
+    sets: dict = {"cancellation": None, "payment_mode": mode, "updated_at": now,
+                  "reinstatement": {**req, "status": "approved", "decided_by_name": user.full_name, "decided_at": now, "decision_note": body.note},
+                  "cheque": ChequeInfo(number=req["cheque_number"], date=req.get("cheque_date") or None,
+                                       history=[ChequeEvent(to_status="Pending Clearance", by_name=user.full_name, by_role=user.role, at=now, reason="Replacement cheque (reinstatement)")]).model_dump()
+                  if mode == "Cheque" else None}
+    push = {"cancellation_history": {**doc["cancellation"], "reinstated_at": now, "reinstated_by_name": user.full_name, "reinstate_reason": req["reason"],
+                                     "replacement_mode": mode, "replacement_reference": req.get("cheque_number") or req.get("reference")},
+            "history": {"$each": [history(user, "Cancellation reversed", f"Reinstated · replacement {mode} {req.get('cheque_number') or req.get('reference') or ''} · {req['reason']}")]}}
+    if doc.get("cheque"):
+        push["cheque_history"] = doc["cheque"]
+    # commission reversal from the bounce: not yet deducted → voided; already deducted → policy unlocked so the next statement pays it again
+    rev = await db.commission_reversals.find_one({"policy_id": policy_id, "reason_code": "cheque_bounced", "voided": {"$ne": True}}, {"_id": 0})
+    if rev and not rev.get("applied_statement_id"):
+        await db.commission_reversals.update_one({"id": rev["id"]}, {"$set": {"voided": True, "voided_at": now, "voided_by_name": user.full_name, "voided_reason": "policy reinstated"}})
+        push["history"]["$each"].append(history(user, "Commission reversal voided", f"₹{rev['amount']:,.2f} — policy reinstated"))
+    elif rev:
+        await db.commission_reversals.update_one({"id": rev["id"]}, {"$set": {"voided": True, "voided_at": now, "voided_by_name": user.full_name, "voided_reason": "policy reinstated — commission payable again"}})
+        sets.update({"commission_statement_id": None, "commission_statement_no": None})
+        push["history"]["$each"].append(history(user, "Commission payable again", f"₹{rev['amount']:,.2f} reversed in {rev.get('applied_statement_no')} — included in the next statement"))
+    await db.policies.update_one({"id": policy_id}, {"$set": sets, "$push": push})
+    await sweep_agent(doc.get("agent_id"), user.full_name, "policy reinstated")
+    await db.cheque_alerts.insert_one({"id": str(uuid.uuid4()), "policy_id": policy_id, "policy_number": (doc.get("fields") or {}).get("policy_number"),
+                                       "agent_id": doc.get("agent_id"), "agent_name": doc.get("agent_name"), "branch": doc.get("branch"), "uploaded_by_id": doc.get("uploaded_by_id"),
+                                       "broker_id": doc.get("broker_id"), "status": "verified", "cheque_number": req.get("cheque_number") or "-",
+                                       "cheque_status": "Reinstated", "reason": req["reason"], "by_name": user.full_name, "at": now, "read_by": []})
+    return _row({**doc, **sets})
+
+
+@router.post("/{policy_id}/reinstate/reject", response_model=ChequeRow)
+async def reject(policy_id: str, body: Decision, user: User = Depends(current_user)):
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only Admin can reject a reinstatement")
+    doc = await _cancelled(policy_id, user)
+    req = doc.get("reinstatement") or {}
+    if req.get("status") != "pending":
+        raise HTTPException(status_code=409, detail="No pending reinstatement request")
+    upd = {**req, "status": "rejected", "decided_by_name": user.full_name, "decided_at": now_utc(), "decision_note": body.note}
+    await db.policies.update_one({"id": policy_id}, {"$set": {"reinstatement": upd}, "$push": {"history": history(user, "Reinstatement rejected", body.note or "")}})
+    return _row({**doc, "reinstatement": upd})

@@ -129,7 +129,7 @@ async def generate(body: StatementGenerateIn, user: User = Depends(admin_only)):
                                        commission_rate=(c.payable_rate or "") + (" (capped at receivable)" if c.capped else "") or None))
 
     # commission already paid on a policy whose cheque later bounced → deducted here (auditable commission_reversals)
-    revs = await db.commission_reversals.find({"agent_id": body.agent_id, "applied_statement_id": None}, {"_id": 0}).to_list(500)
+    revs = await db.commission_reversals.find({"agent_id": body.agent_id, "applied_statement_id": None, "voided": {"$ne": True}}, {"_id": 0}).to_list(500)
     for r in revs:
         lines.append(StatementLine(policy_id=r["policy_id"], policy_number=r.get("policy_number"), payable=-round(r["amount"], 2),
                                    rule_name=f"Reversal — {r['reason']} (paid in {r.get('statement_no') or '-'})"))

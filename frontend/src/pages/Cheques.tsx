@@ -8,7 +8,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { ChequeAlert, ChequeInfo, ChequeRow, User } from "@/lib/types";
+import type { ChequeAlert, ChequeInfo, ChequeRow, Reinstatement, User } from "@/lib/types";
 
 const TONE: Record<string, string> = {
   "Pending Clearance": "border-amber-400/50 bg-amber-50 text-amber-800",
@@ -47,7 +47,9 @@ function useChequeActions() {
 }
 
 /** Cheque block for one policy (policy details): number, amount, date, status, history; Admin / Accounts can clear or bounce. */
-export function ChequePanel({ policyId, cheque, gross, me }: { policyId: string; cheque: ChequeInfo | null; gross: number | null; me: User }) {
+export function ChequePanel({ policyId, cheque, gross, me, cancelled, reinstatement }: {
+  policyId: string; cheque: ChequeInfo | null; gross: number | null; me: User; cancelled?: boolean; reinstatement?: Reinstatement | null;
+}) {
   const { status, details } = useChequeActions();
   const [reason, setReason] = useState("");
   const [no, setNo] = useState("");
@@ -79,12 +81,50 @@ export function ChequePanel({ policyId, cheque, gross, me }: { policyId: string;
             onClick={() => { if (window.confirm("Mark this cheque Bounced? The policy is cancelled and its commission set to ₹0.")) status.mutate({ id: policyId, status: "Bounced", reason }); }} data-testid="policy-cheque-bounce">Mark Bounced</Button>
         </div>
       )}
+      {cancelled && <Reinstate policyId={policyId} me={me} req={reinstatement ?? null} />}
       {cheque && cheque.history.length > 0 && (
         <ul className="space-y-0.5 border-t border-border pt-2 text-xs text-muted-foreground" data-testid="policy-cheque-history">
           {cheque.history.map((h, i) => <li key={i}>{new Date(h.at).toLocaleString("en-IN")} · {h.from_status ? `${h.from_status} → ` : ""}<b>{h.to_status}</b> · {h.by_name}{h.by_role ? ` (${h.by_role})` : ""}{h.reason ? ` · ${h.reason}` : ""}</li>)}
         </ul>
       )}
     </section>
+  );
+}
+
+/** Cancellation reversal: Back Office / Accounts request with the replacement payment; Admin approves (or reinstates directly). */
+function Reinstate({ policyId, me, req }: { policyId: string; me: User; req: Reinstatement | null }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({ payment_mode: "Cheque", cheque_number: "", cheque_date: "", reference: "", reason: "" });
+  const done = (m: string) => { ["policy", "cheques", "cheque-alerts"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); toast.success(m); };
+  const ask = useMutation({ mutationFn: () => apiPost<ChequeRow>(`/cheques/${policyId}/reinstate`, { ...f, cheque_number: f.cheque_number || null, cheque_date: f.cheque_date || null, reference: f.reference || null }),
+    onSuccess: (r) => done(r.cancelled ? "Reinstatement sent to Admin for approval" : "Policy reinstated"), onError: (e: Error) => toast.error(e.message) });
+  const decide = useMutation({ mutationFn: (ok: boolean) => apiPost<ChequeRow>(`/cheques/${policyId}/reinstate/${ok ? "approve" : "reject"}`, {}),
+    onSuccess: (r) => done(r.cancelled ? "Reinstatement rejected" : "Policy reinstated"), onError: (e: Error) => toast.error(e.message) });
+  if (me.role === "agent") return req?.status === "pending" ? <p className="text-xs text-amber-600">Reinstatement requested — waiting for Admin approval.</p> : null;
+  if (req?.status === "pending") return (
+    <div className="space-y-1 rounded-md border border-amber-300 bg-amber-50 p-2 text-[13px] text-amber-900" data-testid="reinstate-pending">
+      <p><b>Reinstatement requested</b> by {req.requested_by_name} ({req.requested_by_role}) · replacement {req.payment_mode} {req.cheque_number ?? req.reference ?? ""} · {req.reason}</p>
+      {me.role === "admin" ? (
+        <div className="flex gap-2"><Button size="sm" className="h-7 bg-emerald-600 text-white hover:bg-emerald-700" disabled={decide.isPending} onClick={() => decide.mutate(true)} data-testid="reinstate-approve">Approve & reinstate</Button>
+          <Button size="sm" variant="outline" className="h-7" disabled={decide.isPending} onClick={() => decide.mutate(false)} data-testid="reinstate-reject">Reject</Button></div>
+      ) : <p className="text-xs">Waiting for Admin approval.</p>}
+    </div>
+  );
+  const ok = f.reason.trim().length >= 5 && (f.payment_mode !== "Cheque" || f.cheque_number.trim());
+  return (
+    <div className="space-y-2 border-t border-border pt-2" data-testid="reinstate-form">
+      <p className="text-xs font-semibold">Reverse cancellation (replacement payment received){req?.status === "rejected" ? ` · last request rejected by ${req.decided_by_name}` : ""}</p>
+      <div className="flex flex-wrap gap-2">
+        <SimpleSelect testId="reinstate-mode" searchable={false} className="h-8 w-40 text-xs" value={f.payment_mode} onChange={(v) => setF({ ...f, payment_mode: v || "Cheque" })} placeholder="Mode"
+          options={["Cheque", "Online", "Cash", "Partial Payment"].map((m) => ({ value: m, label: m }))} />
+        {f.payment_mode === "Cheque" ? <>
+          <Input className="h-8 w-44 font-mono" placeholder="New cheque no. *" value={f.cheque_number} onChange={(e) => setF({ ...f, cheque_number: e.target.value.toUpperCase() })} data-testid="reinstate-cheque-number" />
+          <Input type="date" className="h-8 w-40" value={f.cheque_date} onChange={(e) => setF({ ...f, cheque_date: e.target.value })} data-testid="reinstate-cheque-date" />
+        </> : <Input className="h-8 w-48" placeholder="UTR / receipt no." value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} data-testid="reinstate-reference" />}
+        <Input className="h-8 min-w-56 flex-1" placeholder="Reason (required)" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} data-testid="reinstate-reason" />
+        <Button size="sm" className="h-8" disabled={!ok || ask.isPending} onClick={() => ask.mutate()} data-testid="reinstate-submit">{me.role === "admin" ? "Reinstate policy" : "Request reinstatement"}</Button>
+      </div>
+    </div>
   );
 }
 

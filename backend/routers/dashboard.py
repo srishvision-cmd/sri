@@ -56,7 +56,7 @@ def _eff(d: dict) -> date:
 
 
 def _sum(docs: list, a: date, b: date) -> tuple[int, float]:
-    sel = [d for d in docs if a <= _eff(d) <= b]
+    sel = [d for d in docs if a <= _eff(d) <= b and not d.get("cancellation")]  # cancelled (cheque bounced) = no business
     return len(sel), round(sum(float((d.get("fields") or {}).get("net_premium") or 0) for d in sel), 2)
 
 

@@ -575,6 +575,9 @@ class Policy(BaseModel):
     onspot_status: Optional[OnSpotStatus] = None  # pending → confirmed / not_received
     cheque: Optional[ChequeInfo] = None  # payment_mode Cheque (new uploads)
     cancellation: Optional[Cancellation] = None  # "Cancelled – Cheque Bounced" (never auto-reactivated)
+    reinstatement: Optional[dict] = None  # cancellation reversal request: pending → approved (Admin) / rejected
+    cancellation_history: List[dict] = []  # earlier cancellations that were reversed (audit)
+    cheque_history: List[dict] = []  # earlier (bounced) cheques
     onspot_checked_by_name: Optional[str] = None
     onspot_checked_at: Optional[UtcDatetime] = None
     onspot_note: Optional[str] = None

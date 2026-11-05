@@ -679,7 +679,7 @@ async def list_policies_page(
         raise HTTPException(status_code=422, detail="Unknown sort column")
     q = filters.query(user)
     total = await db.policies.count_documents(q)
-    agg = await db.policies.aggregate([{"$match": q}, {"$group": {"_id": None, "s": {"$sum": {"$ifNull": ["$fields.gross_premium", 0]}}}}]).to_list(1)
+    agg = await db.policies.aggregate([{"$match": {"$and": [q, {"cancellation": None}]}}, {"$group": {"_id": None, "s": {"$sum": {"$ifNull": ["$fields.gross_premium", 0]}}}}]).to_list(1)
     pages = max(1, -(-total // page_size)) if page_size else 1
     page = min(page, pages)
     d = 1 if dir == "asc" else -1
@@ -1034,7 +1034,7 @@ async def agent_outstanding(filters: PolicyFilters = Depends(), user: User = Dep
     return sorted(agg.values(), key=lambda a: a.outstanding, reverse=True)
 
 
-STATS_PROJECTION = {"_id": 0, "status": 1, "fields": 1, "agent_name": 1, "payment_mode": 1, "payments": 1}
+STATS_PROJECTION = {"_id": 0, "status": 1, "fields": 1, "agent_name": 1, "payment_mode": 1, "payments": 1, "cancellation": 1}
 
 
 @router.get("/stats", response_model=Stats)
@@ -1049,6 +1049,8 @@ def aggregate_stats(docs: list) -> Stats:
     groups: dict = {k: defaultdict(lambda: [0, 0.0]) for k in ("lob", "insurer", "agent", "age", "product")}
     gross = net = owed = 0.0
     for d in docs:
+        if d.get("cancellation"):  # Cancelled – Cheque Bounced: no business, never in totals or charts
+            continue
         counts[d["status"]] += 1
         f = d.get("fields") or {}
         g = float(f.get("gross_premium") or 0)
@@ -1069,7 +1071,7 @@ def aggregate_stats(docs: list) -> Stats:
         return [GroupStat(label=k, count=v[0], premium=round(v[1], 2)) for k, v in items]
 
     return Stats(
-        total=len(docs),
+        total=sum(1 for d in docs if not d.get("cancellation")),
         processing=counts["processing"] + counts["uploaded"],
         extracted=counts["extracted"],
         flagged=counts["flagged"],
