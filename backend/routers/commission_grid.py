@@ -873,7 +873,7 @@ async def grid_ai_apply(body: AiGridApplyIn, user: User = Depends(admin_only)):
         valid_from, valid_to = _date(body.valid_from), _date(body.valid_to)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    parsed = [(i, {k: v for k, v in r.model_dump(exclude={"needs_review", "review_note"}).items() if v not in (None, "")}, "AI")
+    parsed = [(i, {k: v for k, v in r.model_dump(exclude={"needs_review", "review_note", "remarks"}).items() if v not in (None, "")}, "AI")
               for i, r in enumerate(body.rows, start=1)]
     res = await process_rows(parsed, body.preview, valid_from, valid_to)
     if not body.preview and not res.errors:  # remember this company's layout + the admin's corrections for next time

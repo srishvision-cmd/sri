@@ -56,6 +56,7 @@ export function AiGridCheckCell({ row, i, res, today }: { row: AiGridRow; i: num
   const ended = !!today && !!row.valid_to && row.valid_to < today;
   return (
     <td className="min-w-44 px-2 py-1.5" data-testid={`grid-ai-check-${i}`}>
+      {row.remarks && <div data-testid={`grid-ai-remarks-${i}`} className="text-muted-foreground"><span className="font-semibold">UW remark:</span> {row.remarks}</div>}
       {row.needs_review && <div className="flex items-start gap-1 text-amber-300"><AlertTriangle className="mt-0.5 size-3 shrink-0" /> {row.review_note ?? "Needs review"}</div>}
       {ended && (
         <div data-testid={`grid-ai-ended-${i}`} className="flex items-start gap-1 text-red-300">

@@ -5,8 +5,11 @@ the admin sees every collapse (and can split it back) before saving.
 """
 from models.commission import AiGridMerge, AiGridRow
 
-# the only columns allowed to differ inside a collapsed group → shown as "All …" on the merged rule
-DIMS = {"RTO": ("rtos",), "CC": ("cc_min", "cc_max"), "GVW": ("gvw_min", "gvw_max")}
+# the only columns allowed to differ inside a collapsed group → shown as "All …" on the merged rule.
+# GVW / CC slabs are never collapsed: two slabs paying the same % (e.g. 7501–12000 and 20001–42500) are separate rules,
+# and turning them into "All GVW" would open the range to vehicles the grid does not cover. Rows whose UW remarks differ
+# never collapse either (remarks are part of the key).
+DIMS = {"RTO": ("rtos",)}
 ALL_LABEL = {"RTO": "All RTOs", "CC": "All CC", "GVW": "All GVW"}
 LISTS = {"products", "makes", "vehicle_ages", "fuel_types", "tw_segments", "business_types", "rtos"}
 RATES = ("od_percent", "tp_percent", "net_percent", "odtp_percent", "flat_amount")

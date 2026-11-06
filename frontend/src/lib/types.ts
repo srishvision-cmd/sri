@@ -1355,6 +1355,7 @@ export interface AiGridRow {
   valid_to: string | null;
   needs_review: boolean;
   review_note: string | null;
+  remarks?: string | null; // UW remark printed on the row — validation only, never saved
 }
 
 export interface AiGridRead {

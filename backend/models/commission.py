@@ -511,6 +511,7 @@ class AiGridRow(BaseModel):
     valid_to: Optional[str] = None
     needs_review: bool = False  # AI was unsure (blurry / merged cells) — left unticked for the admin to check
     review_note: Optional[str] = None
+    remarks: Optional[str] = None  # UW remark / condition text printed on that row — check-screen validation only, never saved on the rule
 
 
 class AiGridRead(BaseModel):

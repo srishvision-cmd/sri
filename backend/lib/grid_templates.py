@@ -88,7 +88,7 @@ def _examples(approved: list[AiGridRow], old: list[dict]) -> list[dict]:
         sig = (r.get("ptype"), r.get("products"), r.get("vehicle_ages"), r.get("cover"), r.get("gvw_max"))
         if sig not in seen:
             seen.add(sig)
-            out.append({k: v for k, v in r.items() if k not in ("needs_review", "review_note")})
+            out.append({k: v for k, v in r.items() if k not in ("needs_review", "review_note", "remarks")})
         if len(out) >= MAX_EXAMPLES:
             break
     return out
