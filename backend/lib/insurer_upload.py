@@ -317,7 +317,7 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
         title = _title(rows, h)
         f = set(cols.values())
         declined = bool(DECLINED_WORDS.search(f"{name} {title}"))
-        if f & {"po", "od", "tp", "net", "odtp"} and "product" in f:
+        if f & {"po", "od", "tp", "net", "odtp"} and f & {"product", "gvw_condition", "age", "policy_type"}:  # a rate grid may have only a GVW column
             kind = "rates"
         elif "rto_code" in f:
             kind = "declined_rto" if declined else "zone"
@@ -367,7 +367,7 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
         for n, d in rec(rows, h, cols) if kind in ("rates", "declined_rto", "declined_model", "declined_vehicle") else []:
             ref = f"{file_name} · {name} · row {n}"
             if kind == "rates":
-                rules += _rate_rules(d, ref, ins_short, metro, confirms)
+                rules += _rate_rules(d, ref, ins_short, metro, confirms, f"{name} {title} {file_name}")
                 if d.get("broker"):
                     brokers.add(str(d["broker"]))
             elif kind == "declined_rto":
@@ -379,10 +379,17 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
     return {"insurer": insurer, "rules": rules, "zones": zones, "declined": declined, "confirmations": confirms, "notes": notes, "brokers": sorted(brokers)}
 
 
-def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoConfirm]) -> list[AutoRule]:
+def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoConfirm], context: str = "") -> list[AutoRule]:
+    gvw_txt = str(d.get("gvw_condition") or "").strip()
     product_text = str(d.get("product") or "")
     ptype, products = detect_product(product_text)
-    gmin, gmax = parse_gvw(d.get("gvw_condition") or product_text)
+    if not ptype:  # no product column (e.g. a GVW-only sheet): sheet / title / file name, else a GVW slab means goods carrying
+        ptype, products = detect_product(context)
+        if not ptype and gvw_txt and any(parse_gvw(gvw_txt)):
+            ptype, products = "GCV", ["GCV"]
+        if ptype and not product_text:
+            product_text = f"{ptype}{' GVW ' + gvw_txt if gvw_txt else ''}"
+    gmin, gmax = parse_gvw(gvw_txt or product_text)
     ages, stp_ages, age_ok = parse_age(d.get("age"))
     cond, labels, unparsed = decode_remarks(str(d.get("remarks") or ""), metro)
     rates = {"od_percent": _num(d.get("od")), "tp_percent": _num(d.get("tp")), "net_percent": _num(d.get("net")), "odtp_percent": _num(d.get("odtp"))}
