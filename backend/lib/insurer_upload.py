@@ -408,7 +408,8 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
         insurer = next((i for t in texts for i in insurers if insurer_matches(i, t)), None)
 
     metro = [(z.name, z.rtos) for z in zones if "metro" in z.name.lower()]
-    for nm, codes in [(z["name"], z["rtos"]) for z in existing_zones if z.get("insurer") in (None, insurer)] + STANDARD_RTO_GROUPS:
+    # saved groups (admin-managed; standard ones are seeded there once) — every group with "Metro" in its name counts
+    for nm, codes in [(z["name"], z["rtos"]) for z in existing_zones if z.get("insurer") in (None, insurer)]:
         if "metro" in nm.lower() and not any(n.lower() == nm.lower() for n, _ in metro):
             metro.append((nm, codes))
     rules: list[AutoRule] = []
@@ -498,7 +499,7 @@ def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoCon
             gvw_min=gmin, gvw_max=gmax, vehicle_ages=ag, cover=cv, ncb=cond.get("ncb", "any"), rtos=base_rtos, rto_label=rto_label,
             exclude_rtos=cond.get("exclude_rtos", []), exclude_rto_label=cond.get("exclude_rto_label"), makes=cond.get("makes", []),
             exclude_makes=cond.get("exclude_makes", []), exclude_new_makes=cond.get("exclude_new_makes", []), hazardous_less=cond.get("hazardous_less"),
-            dis_percent=_num(d.get("dis")), **rates, uw_remarks=str(d.get("remarks") or "")[:600] or None, conditions=conds, unparsed=unparsed, source_ref=ref))
+            dis_percent=_num(d.get("dis")), **rates, sheet=ref.split(" · ")[1] if ref.count(" · ") >= 2 else "", uw_remarks=str(d.get("remarks") or "")[:600] or None, conditions=conds, unparsed=unparsed, source_ref=ref))
     return out
 
 

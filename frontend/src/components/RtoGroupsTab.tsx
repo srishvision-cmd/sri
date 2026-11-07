@@ -52,10 +52,11 @@ export function RtoGroupsTab() {
         <div>
           <h3 className="font-heading text-sm font-semibold">{editing ? "Edit RTO group" : "New RTO group"}</h3>
           <p className="text-xs text-muted-foreground">Saved groups appear as quick zones in commission rules and in the Excel template's RTO dropdown.</p>
+          <p data-testid="rto-group-metro-note" className="mt-1 text-xs text-muted-foreground">Groups with <b>Metro</b> in the name (e.g. “Madurai Metro RTOs”) are used for “Metro / Non-Metro RTO codes” remarks in insurer grid uploads. Changes apply to the next upload — rules already saved keep their RTO codes. Codes are checked against the RTO master.</p>
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Group name</Label>
-          <Input data-testid="rto-group-name-input" value={f.name} maxLength={40} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Chennai City" />
+          <Input data-testid="rto-group-name-input" value={f.name} maxLength={40} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Madurai Metro RTOs" />
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Insurance company</Label>
@@ -89,7 +90,7 @@ export function RtoGroupsTab() {
           <tbody>
             {(zones.data ?? []).map((z) => (
               <tr key={z.id} data-testid={`rto-group-row-${z.id}`} className="border-t border-border/60 align-top">
-                <td className="px-3 py-2 font-medium">{z.name}</td>
+                <td className="px-3 py-2 font-medium">{z.name}{/metro/i.test(z.name) && <span data-testid={`rto-group-metro-${z.id}`} className="ml-2 rounded border border-teal-600 bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-teal-700">Metro remark</span>}</td>
                 <td className="px-3 py-2 text-xs">{z.insurer ?? <span className="text-muted-foreground">All companies</span>}</td>
                 <td className="max-w-md px-3 py-2 font-mono text-[11px] text-muted-foreground"><span className="font-sans font-semibold text-foreground">{z.rtos.length}</span> · {z.rtos.join(", ")}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">

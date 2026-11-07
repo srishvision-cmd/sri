@@ -2535,7 +2535,7 @@ export interface AutoRule {
   gvw_min: number | null; gvw_max: number | null; vehicle_ages: string[]; age_max_years: number | null; product_guess: string | null; cover: "any" | "package" | "satp"; ncb: "any" | "with" | "without";
   rtos: string[]; rto_label: string | null; exclude_rtos: string[]; exclude_rto_label: string | null; makes: string[]; exclude_makes: string[];
   exclude_new_makes: string[]; hazardous_less: number | null; dis_percent: number | null; od_percent: number | null; tp_percent: number | null;
-  net_percent: number | null; odtp_percent: number | null; uw_remarks: string | null; conditions: string[]; unparsed: string[]; source_ref: string;
+  net_percent: number | null; odtp_percent: number | null; uw_remarks: string | null; conditions: string[]; unparsed: string[]; source_ref: string; sheet: string;
 }
 export interface AutoZone { include: boolean; name: string; rtos: string[]; source_ref: string }
 export interface AutoDeclined {

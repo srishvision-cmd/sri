@@ -8,6 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SimpleSelect } from "@/components/SimpleSelect";
+import { useCommissionMasters } from "@/components/RuleDialog";
 import { apiGet, apiPost, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -85,6 +86,21 @@ export default function ReceivablesUpdate() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  const masters = useCommissionMasters();
+  const sheets = [...new Set(rules.map((r) => r.sheet).filter(Boolean))];
+  /** Product picker per sheet: every rule from the sheet gets this product (rule names follow); a guessed product counts as confirmed. */
+  const pickProduct = (sheet: string, ptype: string, product: string | null) => {
+    if (!ptype) return;
+    const products = product ? [product] : [...(masters.data?.product_types[ptype] ?? [])];
+    setRules((rs) => rs.map((r) => {
+      if (r.sheet !== sheet) return r;
+      const label = product ?? ptype;
+      const name = r.product_guess || !r.ptype ? r.name.replace(/^(\S+) (GCV|Private Car|Two Wheeler|PCV|Misc D)?\s*/, `$1 ${label} `).slice(0, 120) : r.name;
+      return { ...r, ptype, products, product_guess: null, name, include: r.unparsed.length === 0 && [r.net_percent, r.od_percent, r.tp_percent, r.odtp_percent].some((v) => v != null) };
+    }));
+    setCheck(null);
+    toast.success(`${sheet}: product set to ${product ?? `all ${ptype}`}`);
+  };
   const editRule = (i: number, patch: Partial<AutoRule>) => { setRules((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r))); setCheck(null); };
   const rowCheck = (i: number) => (rules[i].include ? check?.rules.rows.find((x) => x.row === i + 1) : undefined);
   const c = read?.counts;
@@ -148,6 +164,26 @@ export default function ReceivablesUpdate() {
             ))}
           </div>
 
+          {sheets.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-border bg-card p-3" data-testid="receivables-update-sheet-products">
+              <div className="text-sm font-semibold">Product per sheet <span className="font-normal text-muted-foreground">— set once for every rule read from that sheet</span></div>
+              {sheets.map((sh) => {
+                const mine = rules.filter((r) => r.sheet === sh);
+                const types = [...new Set(mine.map((r) => r.ptype ?? ""))];
+                const prods = [...new Set(mine.map((r) => r.products.join(", ")))];
+                const guessed = mine.some((r) => r.product_guess || !r.ptype);
+                const pt = types.length === 1 ? types[0] : "";
+                const pr = pt && prods.length === 1 && mine[0].products.length === 1 ? mine[0].products[0] : "";
+                return (
+                  <div key={sh} className={cn("flex flex-wrap items-center gap-2 rounded-lg px-2 py-1.5 text-sm", guessed && "bg-amber-50")} data-testid={`ru-sheet-${sh}`}>
+                    <b className="w-40 truncate">{sh}</b><span className="text-xs text-muted-foreground">{mine.length} rules{guessed ? " · product not stated in the file" : ""}</span>
+                    <SimpleSelect value={pt} onChange={(v) => pickProduct(sh, v, null)} options={Object.keys(masters.data?.product_types ?? {}).map((t) => ({ value: t, label: t }))} placeholder="Product type" testId={`ru-sheet-ptype-${sh}`} className="w-44" />
+                    <SimpleSelect value={pr} onChange={(v) => pickProduct(sh, pt, v || null)} allLabel={pt ? `All ${pt}` : "All products"} options={(masters.data?.product_types[pt] ?? []).map((p) => ({ value: p, label: p }))} placeholder="Product" testId={`ru-sheet-product-${sh}`} className="w-56" />
+                  </div>
+                );
+              })}
+            </div>
+          )}
           {rules.some((r) => r.product_guess) && (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm" data-testid="receivables-update-product-guess">
               <TriangleAlert className="size-4 text-amber-700" />

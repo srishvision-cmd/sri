@@ -345,9 +345,15 @@ async def list_zones(_: User = Depends(current_user)):
 
 @router.post("/commission/zones", response_model=CompanyZone)
 async def save_zone(body: CompanyZoneIn, _: User = Depends(admin_only)):
-    rtos = sorted({r.strip().upper().replace(" ", "") for r in body.rtos if r.strip()})
+    from lib.insurer_upload import in_rto_master, norm_rto
+    raw = [r for r in body.rtos if r.strip()]
+    rtos = sorted({norm_rto(r) or r.strip().upper().replace(" ", "") for r in raw})
     if not rtos:
         raise HTTPException(status_code=400, detail="Add at least one RTO code")
+    from lib.insurer_upload import STATE_CODES
+    bad = [r for r in rtos if r not in STATE_CODES and not (norm_rto(r) and in_rto_master(r))]  # whole-state prefixes (TN) stay allowed
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Not in the RTO master: {', '.join(bad[:8])} — check the codes (e.g. TN58)")
     z = CompanyZone(insurer=(body.insurer or "").strip() or None, name=body.name.strip(), rtos=rtos)
     existing = await db.company_zones.find_one({"insurer": z.insurer, "name": {"$regex": f"^{re.escape(z.name)}$", "$options": "i"}}, {"_id": 0})
     if existing:  # same company + name = update its RTOs

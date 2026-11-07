@@ -38,6 +38,7 @@ class AutoRule(BaseModel):
     conditions: List[str] = []  # decoded conditions in plain words
     unparsed: List[str] = []  # remark parts that could not be converted (also in Needs confirmation)
     source_ref: str = ""
+    sheet: str = ""  # sheet / PDF table the rule came from — the upload screen's product picker works per sheet
 
 
 class AutoZone(BaseModel):

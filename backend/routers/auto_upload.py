@@ -131,11 +131,15 @@ async def _ai_read(data: bytes, name: str, ext: str, insurer: str, lk: dict) -> 
 
 
 async def ensure_standard_groups() -> None:
-    """Standard Metro RTO groups for all companies (insurer None) — created once, never overwritten."""
+    """Standard Metro RTO groups for all companies (insurer None) — created ONCE. After that the admin owns them in
+    Commission Grid → RTO groups (edit / rename / delete / add e.g. Madurai Metro); they are never re-created or overwritten."""
     from lib.insurer_upload import STANDARD_RTO_GROUPS
+    if await db.app_settings.find_one({"key": "standard_rto_groups_seeded"}, {"_id": 1}):
+        return
     for name, codes in STANDARD_RTO_GROUPS:
         if not await db.company_zones.find_one({"insurer": None, "name": name}, {"_id": 1}):
             await db.company_zones.insert_one(CompanyZone(insurer=None, name=name, rtos=codes).model_dump())
+    await db.app_settings.update_one({"key": "standard_rto_groups_seeded"}, {"$set": {"at": now_utc().isoformat()}}, upsert=True)
 
 
 def _raw(r: AutoRule, insurer: str, batch: str | None) -> dict:
