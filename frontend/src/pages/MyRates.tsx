@@ -6,6 +6,7 @@ import { BadgePercent, Bike, Bus, Car, CalendarClock, FileText, HeartPulse, Pack
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { RateAlerts } from "@/components/RateAlerts";
+import { PartnerRateChanges } from "@/components/PartnerRateChanges";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { useCommissionMasters } from "@/components/RuleDialog";
 import { apiGet } from "@/lib/api";
@@ -187,6 +188,7 @@ export default function MyRates() {
       )}
 
       {card.data && <RateAlerts rates={rates} today={card.data.as_of} />}
+      {!isAdmin && <PartnerRateChanges />}
 
       {rates.length > 0 && (
         <section className="space-y-3" data-testid="rate-step-type">

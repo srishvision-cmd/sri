@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
+import { ZoneSyncDialog } from "@/components/ZoneSyncDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,6 +25,7 @@ export function RtoGroupsTab() {
   const masters = useCommissionMasters();
   const [f, setF] = useState(EMPTY);
   const [editing, setEditing] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState<CompanyZone | null>(null);
   const codes = parseCodes(f.codes);
   const state = masters.data?.rto_states.find((s) => s.code === f.state);
 
@@ -52,7 +54,7 @@ export function RtoGroupsTab() {
         <div>
           <h3 className="font-heading text-sm font-semibold">{editing ? "Edit RTO group" : "New RTO group"}</h3>
           <p className="text-xs text-muted-foreground">Saved groups appear as quick zones in commission rules and in the Excel template's RTO dropdown.</p>
-          <p data-testid="rto-group-metro-note" className="mt-1 text-xs text-muted-foreground">Groups with <b>Metro</b> in the name (e.g. “Madurai Metro RTOs”) are used for “Metro / Non-Metro RTO codes” remarks in insurer grid uploads. Changes apply to the next upload — rules already saved keep their RTO codes. Codes are checked against the RTO master.</p>
+          <p data-testid="rto-group-metro-note" className="mt-1 text-xs text-muted-foreground">Groups with <b>Metro</b> in the name (e.g. “Madurai Metro RTOs”) are used for “Metro / Non-Metro RTO codes” remarks in insurer grid uploads. Changes apply to the next upload; use <b>Sync rules</b> to re-apply an edited group to rules already saved (before / after preview first). Codes are checked against the RTO master.</p>
         </div>
         <div className="space-y-1">
           <Label className="text-xs">Group name</Label>
@@ -94,6 +96,7 @@ export function RtoGroupsTab() {
                 <td className="px-3 py-2 text-xs">{z.insurer ?? <span className="text-muted-foreground">All companies</span>}</td>
                 <td className="max-w-md px-3 py-2 font-mono text-[11px] text-muted-foreground"><span className="font-sans font-semibold text-foreground">{z.rtos.length}</span> · {z.rtos.join(", ")}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">
+                  <Button size="sm" variant="outline" className="mr-1 h-8" data-testid={`rto-group-sync-${z.id}`} onClick={() => setSyncing(z)}><RefreshCw className="size-3.5" /> Sync rules</Button>
                   <Button size="icon" variant="ghost" aria-label={`Edit ${z.name}`} data-testid={`rto-group-edit-${z.id}`} onClick={() => edit(z)}><Pencil className="size-4" /></Button>
                   <Button size="icon" variant="ghost" aria-label={`Delete ${z.name}`} data-testid={`rto-group-delete-${z.id}`} disabled={del.isPending}
                     onClick={() => { if (confirm(`Delete RTO group "${z.name}"? Rules keep their RTO codes.`)) del.mutate(z.id); }}><Trash2 className="size-4 text-red-300" /></Button>
@@ -106,6 +109,7 @@ export function RtoGroupsTab() {
           </tbody>
         </table>
       </div>
+      <ZoneSyncDialog zone={syncing} onClose={() => setSyncing(null)} />
     </div>
   );
 }

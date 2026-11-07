@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, CheckCircle2, FileUp, History, ListChecks, RotateCcw, Save, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, FileUp, History, ListChecks, RotateCcw, Save, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { useCommissionMasters } from "@/components/RuleDialog";
-import { apiGet, apiPost, apiUpload } from "@/lib/api";
+import { apiGet, apiGetDownload, apiPost, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { AutoAction, AutoApplyIn, AutoApplyOut, AutoBatch, AutoDeclined, AutoRead, AutoRule, AutoZone } from "@/lib/types";
@@ -76,6 +76,8 @@ export default function ReceivablesUpdate() {
     onSuccess: (r) => {
       ["commission-rules", "policies", "commission", "my-rates", "commission-compare", "auto-upload-batches", "declined-rtos", "company-zones", "brokers"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
       toast.success(`Saved — ${r.rules.created} new, ${r.rules.updated} updated rules${r.rules.errors.length ? `, ${r.rules.errors.length} rows skipped` : ""}`);
+      if (r.rate_alerts) toast.info(`${r.alert_partners} partner${r.alert_partners === 1 ? "" : "s"} notified — ${r.rate_alerts} payable rate change${r.rate_alerts === 1 ? "" : "s"} (old → new)`);
+      qc.invalidateQueries({ queryKey: ["rate-change-alerts"] });
       setRead(null); setCheck(null);
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -118,6 +120,12 @@ export default function ReceivablesUpdate() {
           <Link to="/commission" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="receivables-update-back"><ArrowLeft className="size-3" /> Commission Grid</Link>
           <h1 className="font-heading text-2xl font-semibold tracking-tight">Receivables Update — from insurer grid</h1>
           <p className="max-w-3xl text-sm text-muted-foreground">Upload any insurer's grid (Excel, CSV, PDF or image). Receivable rules, RTO groups and declined RTO / model / vehicle lists are created automatically — you only review, then save. Payables are not touched here. Commission already saved on policies never changes.</p>
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          <Button variant="outline" data-testid="receivables-update-sample" onClick={() => apiGetDownload(`/commission/auto-upload/sample${insurer ? `?insurer=${encodeURIComponent(insurer)}` : ""}`, "Sample-Insurer-Grid.xlsx").catch((e) => toast.error(errorMessage(e)))}>
+            <Download className="size-4" /> Download sample grid
+          </Button>
+          <p className="max-w-56 text-right text-[11px] text-muted-foreground">Share with branches — files in this layout read with no confirmations.</p>
         </div>
       </div>
 

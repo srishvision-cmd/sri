@@ -50,6 +50,7 @@ from routers import rule_purge as rule_purge_router
 from routers import margin_presets as margin_presets_router
 from routers import grid_templates as grid_templates_router
 from routers import auto_upload as auto_upload_router
+from routers import grid_extras as grid_extras_router
 from routers import rate_cards as rate_cards_router
 from lib.migrations import run_migrations
 from lib import payable_dedup
@@ -189,6 +190,7 @@ api_router.include_router(cheques_router.router)
 api_router.include_router(auto_upload_router.router)
 api_router.include_router(rate_cards_router.router)
 api_router.include_router(rate_cards_router.cron_router)
+api_router.include_router(grid_extras_router.router)
 
 # Include the router in the main app
 app.include_router(api_router)

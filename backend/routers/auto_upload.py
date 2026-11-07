@@ -8,10 +8,11 @@ import uuid
 from datetime import date
 from typing import List
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 
 from lib.auth import require_roles
 from lib.db import db
+from lib.rate_change_alerts import record as record_alerts, snapshot as rate_snapshot
 from lib.insurer_upload import FIELDS, counts, decode_remarks, norm_head, read_workbook
 from models.auto_upload import (AutoAction, AutoApplyIn, AutoApplyOut, AutoBatch, AutoConfirm, AutoDeclined, AutoRead, AutoRule,
                                 AutoSynonyms)
@@ -217,7 +218,7 @@ async def _apply_zones(zones, insurer: str, preview: bool) -> List[AutoAction]:
 
 
 @router.post("/apply", response_model=AutoApplyOut)
-async def apply(body: AutoApplyIn, user: User = Depends(admin_only)):
+async def apply(body: AutoApplyIn, background: BackgroundTasks, user: User = Depends(admin_only)):
     """preview=true → what would be created / updated / unchanged (nothing saved). preview=false → save + one rollback batch."""
     from routers.commission_grid import _lookups, process_rows
     try:
@@ -233,6 +234,8 @@ async def apply(body: AutoApplyIn, user: User = Depends(admin_only)):
     new_brokers = sorted({r.broker for r in body.rules if r.include and r.broker and r.broker.lower() not in known})
     batch = None if body.preview else str(uuid.uuid4())
     before = None if body.preview else await _snapshot()
+    on = max(body.valid_from, _today())
+    rates_before = None if body.preview else await rate_snapshot(user, body.insurer, on)
     broker_acts = [AutoAction(label=f"Broker · {b}", action="create", detail="new broker from the file") for b in new_brokers]
     if not body.preview:
         for b in new_brokers:
@@ -252,7 +255,8 @@ async def apply(body: AutoApplyIn, user: User = Depends(admin_only)):
     await db.rule_upload_batches.insert_one({"id": batch, "file_name": body.file_name, "insurer": body.insurer, "valid_from": body.valid_from,
                                              "by_name": user.full_name, "at": now_utc().isoformat(), "summary": summary, "created": created, "changed": changed,
                                              "rolled_back_at": None})
-    return AutoApplyOut(preview=False, batch_id=batch, rules=res, zones=zones, declined=declined, brokers=broker_acts)
+    n_alerts, n_partners = await record_alerts(rates_before, await rate_snapshot(user, body.insurer, on), on, f"Grid upload · {body.file_name}", batch, background)
+    return AutoApplyOut(preview=False, batch_id=batch, rules=res, zones=zones, declined=declined, brokers=broker_acts, rate_alerts=n_alerts, alert_partners=n_partners)
 
 
 @router.get("/batches", response_model=List[AutoBatch])
@@ -279,5 +283,6 @@ async def rollback(id: str, _: User = Depends(admin_only)):
             await db[c].replace_one({"id": d["id"]}, d, upsert=True)
     at = now_utc().isoformat()
     await db.rule_upload_batches.update_one({"id": id}, {"$set": {"rolled_back_at": at}})
+    await db.partner_rate_alerts.update_many({"batch_id": id}, {"$set": {"withdrawn": True}})  # the rates went back → alerts no longer true
     b.update(rolled_back_at=at)
     return AutoBatch(**{k: v for k, v in b.items() if k not in ("created", "changed")}, can_rollback=False)

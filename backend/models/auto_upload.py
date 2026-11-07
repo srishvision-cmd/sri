@@ -121,6 +121,8 @@ class AutoApplyOut(BaseModel):
     zones: List[AutoAction] = []
     declined: List[AutoAction] = []
     brokers: List[AutoAction] = []
+    rate_alerts: int = 0  # partner rate-change alerts created by this save
+    alert_partners: int = 0
 
 
 class AutoBatch(BaseModel):

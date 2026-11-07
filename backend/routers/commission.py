@@ -357,8 +357,10 @@ async def save_zone(body: CompanyZoneIn, _: User = Depends(admin_only)):
     z = CompanyZone(insurer=(body.insurer or "").strip() or None, name=body.name.strip(), rtos=rtos)
     existing = await db.company_zones.find_one({"insurer": z.insurer, "name": {"$regex": f"^{re.escape(z.name)}$", "$options": "i"}}, {"_id": 0})
     if existing:  # same company + name = update its RTOs
-        await db.company_zones.update_one({"id": existing["id"]}, {"$set": {"rtos": rtos, "name": z.name}})
-        return CompanyZone(**{**existing, "rtos": rtos, "name": z.name})
+        synced = existing.get("synced_rtos") if existing.get("synced_rtos") is not None else existing.get("rtos")  # remembered for Metro Group Sync
+        await db.company_zones.update_one({"id": existing["id"]}, {"$set": {"rtos": rtos, "name": z.name, "synced_rtos": synced}})
+        return CompanyZone(**{**existing, "rtos": rtos, "name": z.name, "synced_rtos": synced})
+    z.synced_rtos = []  # a new group: no saved rule carries it yet
     await db.company_zones.insert_one(z.model_dump())
     return z
 

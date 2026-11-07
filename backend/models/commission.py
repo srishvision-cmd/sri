@@ -259,6 +259,7 @@ class CompanyZoneIn(BaseModel):
 
 class CompanyZone(CompanyZoneIn):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    synced_rtos: Optional[List[str]] = None  # codes saved rules were last in step with (Metro Group Sync); None = current codes
     created_at: UtcDatetime = Field(default_factory=now_utc)
 
 

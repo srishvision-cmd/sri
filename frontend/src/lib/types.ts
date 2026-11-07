@@ -597,6 +597,7 @@ export interface CompanyZoneIn {
 export interface CompanyZone extends CompanyZoneIn {
   id: string;
   created_at: string;
+  synced_rtos?: string[] | null;
 }
 
 export interface VehicleModelIn {
@@ -2553,7 +2554,7 @@ export interface AutoRead {
 }
 export interface AutoApplyIn { file_name: string; insurer: string; valid_from: string; preview: boolean; rules: AutoRule[]; zones: AutoZone[]; declined: AutoDeclined[] }
 export interface AutoAction { label: string; action: "create" | "update" | "unchanged" | "error"; detail: string | null }
-export interface AutoApplyOut { preview: boolean; batch_id: string | null; rules: GridUploadResult; zones: AutoAction[]; declined: AutoAction[]; brokers: AutoAction[] }
+export interface AutoApplyOut { preview: boolean; batch_id: string | null; rules: GridUploadResult; zones: AutoAction[]; declined: AutoAction[]; brokers: AutoAction[]; rate_alerts: number; alert_partners: number }
 export interface AutoBatch { id: string; file_name: string; insurer: string; valid_from: string; by_name: string; at: string; summary: string; rolled_back_at: string | null; can_rollback: boolean }
 
 // ---- Payables Update (partner rate cards) — mirrors backend/models/rate_card.py ----
@@ -2576,3 +2577,16 @@ export interface GroupMovePlan { group: string; card: string; partners: number; 
 export interface GroupMoveOut { preview: boolean; plans: GroupMovePlan[]; applied: string[] }
 export interface PartnerUploadLine { partner: string; name: string | null; card: string | null; action: "join" | "override" | "unchanged" | "error"; detail: string }
 export interface PartnerUploadOut { preview: boolean; lines: PartnerUploadLine[]; applied: string[] }
+
+// ---- Metro Group Sync + partner rate-change alerts — mirrors backend/models/grid_extras.py ----
+export interface ZoneSyncRule { rule_id: string; name: string; kind: string; insurer: string | null; field: "rtos" | "exclude_rtos"; valid_from: string | null; before: string[]; after: string[]; added: string[]; removed: string[] }
+export interface ZoneSyncPreview { zone_id: string; zone_name: string; metro: boolean; old_codes: string[]; new_codes: string[]; effective_from: string; rules: ZoneSyncRule[] }
+export interface ZoneSyncIn { rule_ids: string[]; effective_from: string }
+export interface ZoneSyncResultRow { rule_id: string; name: string; ok: boolean; detail: string | null }
+export interface ZoneSyncOut { updated: number; errors: number; rows: ZoneSyncResultRow[]; rate_alerts: number }
+export interface RateValues { od_percent: number | null; tp_percent: number | null; net_percent: number | null; odtp_percent: number | null }
+export interface RateChangeAlert {
+  id: string; agent_id: string; agent_name: string | null; batch_id: string | null; source: string; insurer: string | null; rate_name: string; conditions: string;
+  kind: "up" | "down" | "new" | "removed" | "changed"; old: RateValues | null; new: RateValues | null; effective_from: string; created_at: string; read_at: string | null;
+}
+export interface AlertReadIn { ids: string[] }

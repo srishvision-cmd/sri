@@ -68,7 +68,7 @@ STANDARD_RTO_GROUPS = [
     ("Coimbatore Metro RTOs", ["TN37", "TN38", "TN39", "TN40", "TN42", "TN66", "TN99"]),
 ]
 DECLINED_WORDS = re.compile(r"declin|exclu|negative|not allowed|blocked", re.I)
-SPLIT = re.compile(r"[.;]|,(?=\s*[a-zA-Z])|\s&\s|\band\b", re.I)
+SPLIT = re.compile(r"[.;]|,(?=\s*[a-zA-Z])(?!\s*[A-Za-z]{2}\s*[-_ ]?\d)|\s&\s|\band\b", re.I)
 
 
 def norm_head(v) -> str:

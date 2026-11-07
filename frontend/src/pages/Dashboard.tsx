@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import type { AgentRateCard, DashboardCompare, DashView, GroupStat, Policy, Role, Stats, User } from "@/lib/types";
 import { AsOfInput, CompareSelect, Delta, Labeled, PeriodStrip, TrendCard, istToday } from "@/components/DashPeriod";
 import { RateAlerts } from "@/components/RateAlerts";
+import { PartnerRateChanges } from "@/components/PartnerRateChanges";
 import { HoldNotice } from "@/components/HoldNotice";
 import { MissingPayablesAlert } from "@/components/MissingPayablesAlert";
 import { ApprovalAlert } from "@/components/ApprovalAlert";
@@ -349,6 +350,7 @@ export default function Dashboard() {
       {me.role === "admin" && <ApprovalAlert />}
       {me.role === "admin" && <MissingPayablesAlert />}
       {myRates.data && <RateAlerts rates={myRates.data.rates} today={myRates.data.as_of} link max={4} />}
+      {me.role === "agent" && <PartnerRateChanges max={4} />}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <Kpi label="Policies" value={s ? String(s.total) : "—"} sub={s ? `${s.processing} in OCR` : undefined} icon={FileText} tone="blue" testId="kpi-total-policies" delta={s && <Delta cur={s.total} prev={p?.total} compact testId="kpi-total-policies-delta" />} vsLine={s && vsLine(p?.total, s.total)} />
