@@ -305,7 +305,7 @@ def _set_payable(res: CommissionResult, rec: Optional[dict], payables: List[dict
         res.payable, res.payable_rule_id, res.payable_rate = amount(derived, ctx), f"auto:{rec['id']}", rate_text(derived)
         res.payable_rule_name = f"Auto · {rec['name']} {margin_text(line)} (Group {agent.get('agent_group')})"
         return
-    pay = pay or best_rule(payables, ctx)
+    pay = hazardous_adjusted(pay or best_rule(payables, ctx), ctx)
     if not pay:
         return
     res.payable, res.payable_rule_id, res.payable_rule_name, res.payable_rate = amount(pay, ctx), pay["id"], pay["name"], rate_text(pay)

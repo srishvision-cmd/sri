@@ -8,6 +8,7 @@ import { canPartnerStatements, canPremiumRecon } from "@/lib/auth";
 
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const ReceivablesUpdate = lazy(() => import("@/pages/ReceivablesUpdate"));
+const PayablesUpdate = lazy(() => import("@/pages/PayablesUpdate"));
 const Upload = lazy(() => import("@/pages/Upload"));
 const Policies = lazy(() => import("@/pages/Policies"));
 const PolicyDetail = lazy(() => import("@/pages/PolicyDetail"));
@@ -76,6 +77,7 @@ export default function App() {
         <Route path="/statements" element={<NotBackoffice><Page><Statements /></Page></NotBackoffice>} />
         <Route path="/commission" element={<AdminOnly><Page><Commission /></Page></AdminOnly>} />
         <Route path="/commission/receivables-update" element={<AdminOnly><Page><ReceivablesUpdate /></Page></AdminOnly>} />
+        <Route path="/commission/payables-update" element={<AdminOnly><Page><PayablesUpdate /></Page></AdminOnly>} />
         <Route path="/calculator" element={<Page><Calculator /></Page>} />
         <Route path="/calculator/quotes" element={<Page><CalcQuotes /></Page>} />
         <Route path="/calculator/analysis" element={<Page><QuoteAnalysis /></Page>} />

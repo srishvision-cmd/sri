@@ -2551,3 +2551,17 @@ export interface AutoApplyIn { file_name: string; insurer: string; valid_from: s
 export interface AutoAction { label: string; action: "create" | "update" | "unchanged" | "error"; detail: string | null }
 export interface AutoApplyOut { preview: boolean; batch_id: string | null; rules: GridUploadResult; zones: AutoAction[]; declined: AutoAction[]; brokers: AutoAction[] }
 export interface AutoBatch { id: string; file_name: string; insurer: string; valid_from: string; by_name: string; at: string; summary: string; rolled_back_at: string | null; can_rollback: boolean }
+
+// ---- Payables Update (partner rate cards) — mirrors backend/models/rate_card.py ----
+export interface CardRow {
+  product_type: string; product: string | null; mode: "rate" | "margin";
+  od_percent: number | null; tp_percent: number | null; net_percent: number | null; margin: number | null;
+}
+export interface RateCardIn {
+  name: string; description: string | null; insurer: string | null; broker_id: string | null; valid_from: string; is_default: boolean;
+  rows: CardRow[]; partner_ids: string[]; overrides: Record<string, CardRow[]>;
+}
+export interface RateCard extends RateCardIn { id: string; created_at: string; updated_at: string }
+export interface CardCeiling { product_type: string; product: string | null; rules: number; text: string; od_max: number | null; tp_max: number | null; net_max: number | null }
+export interface RateCardView extends RateCard { members: number; ceilings: CardCeiling[] }
+export interface CardApplyOut { preview: boolean; batch_id: string | null; partners: number; rules: GridUploadResult; ended: string[] }
