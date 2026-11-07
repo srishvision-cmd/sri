@@ -55,6 +55,7 @@ async def read_file(file: UploadFile = File(...), insurer: str = Form(""), _: Us
     data = await file.read()
     if len(data) > 15 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File is larger than 15 MB")
+    await ensure_standard_groups()
     lk = await _lookups()
     insurers = lk["insurers"]
     if insurer and insurer not in insurers:
@@ -65,7 +66,18 @@ async def read_file(file: UploadFile = File(...), insurer: str = Form(""), _: Us
         except Exception:
             raise HTTPException(status_code=400, detail="Could not read this file — save it as .xlsx and try again")
     elif ext in AI_EXT:
-        out = await _ai_read(data, name, ext, insurer, lk)
+        out = None
+        if ext == ".pdf":  # ruled tables → deterministic reader (same as Excel); otherwise AI
+            try:
+                out = read_workbook(data, name, insurer or None, insurers, lk["zones"], await _synonyms())
+            except Exception:
+                out = None
+            if out and not (out["rules"] or out["zones"] or out["declined"]):
+                out = None
+            if out:
+                out["notes"].insert(0, "PDF tables read directly (no AI) — same rules as the Excel reader")
+        if out is None:
+            out = await _ai_read(data, name, ext, insurer, lk)
     else:
         raise HTTPException(status_code=400, detail="Upload an Excel (.xlsx), CSV, PDF or image (PNG / JPG / WEBP) — old .xls files: save as .xlsx first")
     if not (out["rules"] or out["zones"] or out["declined"]):
@@ -118,12 +130,20 @@ async def _ai_read(data: bytes, name: str, ext: str, insurer: str, lk: dict) -> 
             "brokers": sorted({r.broker for r in rows if r.broker})}
 
 
+async def ensure_standard_groups() -> None:
+    """Standard Metro RTO groups for all companies (insurer None) — created once, never overwritten."""
+    from lib.insurer_upload import STANDARD_RTO_GROUPS
+    for name, codes in STANDARD_RTO_GROUPS:
+        if not await db.company_zones.find_one({"insurer": None, "name": name}, {"_id": 1}):
+            await db.company_zones.insert_one(CompanyZone(insurer=None, name=name, rtos=codes).model_dump())
+
+
 def _raw(r: AutoRule, insurer: str, batch: str | None) -> dict:
     return {"kind": "Receivable", "name": r.name, "insurer": insurer, "broker": r.broker or "", "ptype": r.ptype or "", "products": ", ".join(r.products),
             "rtos": ", ".join(r.rtos), "vehicle_ages": ", ".join(r.vehicle_ages), "makes": ", ".join(r.makes), "ncb": r.ncb if r.ncb != "any" else "",
             "cover": r.cover if r.cover != "any" else "", "gvw_min": r.gvw_min, "gvw_max": r.gvw_max, "od_percent": r.od_percent, "tp_percent": r.tp_percent,
             "net_percent": r.net_percent, "odtp_percent": r.odtp_percent, "exclude_makes": r.exclude_makes, "exclude_rtos": r.exclude_rtos,
-            "exclude_new_makes": r.exclude_new_makes, "hazardous_less": r.hazardous_less, "dis_percent": r.dis_percent, "uw_remarks": r.uw_remarks,
+            "exclude_new_makes": r.exclude_new_makes, "hazardous_less": r.hazardous_less, "age_max_years": r.age_max_years, "dis_percent": r.dis_percent, "uw_remarks": r.uw_remarks,
             "source_ref": r.source_ref, "import_batch": batch}
 
 

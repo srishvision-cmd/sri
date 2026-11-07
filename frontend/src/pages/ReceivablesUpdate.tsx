@@ -148,6 +148,13 @@ export default function ReceivablesUpdate() {
             ))}
           </div>
 
+          {rules.some((r) => r.product_guess) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm" data-testid="receivables-update-product-guess">
+              <TriangleAlert className="size-4 text-amber-700" />
+              <span className="mr-auto">{rules.filter((r) => r.product_guess).length} rules: the file never names the product — the GVW slabs suggest <b>GCV (goods carrying)</b>. They stay unticked until you confirm.</span>
+              <Button size="sm" onClick={() => { setRules((rs) => rs.map((r) => (r.product_guess ? { ...r, product_guess: null, include: r.unparsed.length === 0 } : r))); setCheck(null); }} data-testid="receivables-update-confirm-gcv">Confirm GCV for these rules</Button>
+            </div>
+          )}
           {tab === "rules" && (
             <div className="overflow-x-auto rounded-xl border border-border">
               <table className="w-full text-xs" data-testid="receivables-update-rules">

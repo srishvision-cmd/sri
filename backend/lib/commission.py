@@ -141,7 +141,9 @@ CONDITIONS = [
      lambda r, c, _b: f"Make is '{c['make'] or 'blank'}', rule needs {', '.join(r['makes'])}", True),
     (lambda r, c: _lc(r["model"]) in _lc(c["model"]) if r.get("model") else None,
      lambda r, c, _b: f"Model is '{c['model'] or 'blank'}', rule needs {r['model']}", True),
-    # optional exclusion conditions (auto upload of insurer grids); unset on every older rule → None → no effect
+    # optional conditions from the auto upload of insurer grids; unset on every older rule → None → no effect
+    (lambda r, c: c.get("age_years") is not None and c["age_years"] <= r["age_max_years"] if r.get("age_max_years") is not None else None,
+     lambda r, c, _b: f"Vehicle age {c.get('age_years') if c.get('age_years') is not None else 'unknown'} yrs, rule allows up to {r['age_max_years']:g}", True),
     (lambda r, c: not any(make_matches(m, c["make"]) for m in r["exclude_makes"]) if r.get("exclude_makes") else None,
      lambda r, c, _b: f"Make is '{c['make']}', rule excludes {', '.join(r['exclude_makes'])}", True),
     (lambda r, c: not _rto_in(c["rto"], r["exclude_rtos"]) if r.get("exclude_rtos") else None,
@@ -660,6 +662,7 @@ def signature(r: dict) -> tuple:
     norm = lambda v: f"{float(v):g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v or "").lower()  # 500 == 500.0  # noqa: E731
     seg = (tuple(sorted(r["tw_segments"])),) if r.get("tw_segments") else ()  # appended only when set → existing rule keys unchanged
     excl = tuple((k, tuple(sorted(r[k]))) for k in ("exclude_makes", "exclude_rtos", "exclude_new_makes") if r.get(k))  # same: only when set
+    excl += (("age_max_years", r["age_max_years"]),) if r.get("age_max_years") is not None else ()
     return tuple(norm(r.get(k)) for k in _SIG_KEYS) + lists + seg + excl
 
 

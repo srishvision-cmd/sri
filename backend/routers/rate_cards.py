@@ -182,7 +182,7 @@ def _raw(rec: dict, row: CardRow, agent: dict, card: dict, bnames: dict) -> dict
            "ptype": ptype or "All products", "products": ", ".join(prods), "model": rec.get("model") or "",
            "ncb": rec.get("ncb") if rec.get("ncb") in ("with", "without") else "", "cover": rec.get("cover") if rec.get("cover") in ("package", "satp") else "",
            **{k: rec.get(k) for k in ("gvw_min", "gvw_max", "cc_min", "cc_max", "seating_min", "seating_max")},
-           **(rates := _payable_rates(rec, row)), "hazardous_less": rec.get("hazardous_less"),
+           **(rates := _payable_rates(rec, row)), "hazardous_less": rec.get("hazardous_less"), "age_max_years": rec.get("age_max_years"),
            "above_receivable_reason": (row.override_reason or "").strip()[:300] or None if _above(rec, rates) else None, "source_ref": f"Rate card {card['name']} · from receivable '{rec['name']}'",
            "import_batch": f"card:{card['id']}"}
     for k in COND_KEYS:

@@ -94,6 +94,7 @@ class CommissionRuleIn(BaseModel):
     exclude_makes: List[str] = []  # "Other than TATA" → policy make must NOT be one of these
     exclude_rtos: List[str] = []  # "Other than TN-18, 28…" / "Non-Metro" → policy RTO must NOT start with one of these
     exclude_new_makes: List[str] = []  # "Except New Mahindra" → a NEW vehicle of these makes does not match
+    age_max_years: Optional[float] = Field(default=None, ge=0, le=99)  # "upto 25 Years for STP" → vehicle age ≤ 25 (age bands stop at "Above 15")
     hazardous_less: Optional[float] = Field(default=None, ge=0, le=100)  # "For Hazardous category PO will be 5% less" → minus these points when hazardous
     dis_percent: Optional[float] = None  # DIS % printed on the insurer grid — reference only, never used in maths
     uw_remarks: Optional[str] = Field(default=None, max_length=600)  # insurer's UW remark, verbatim

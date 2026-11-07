@@ -17,6 +17,8 @@ class AutoRule(BaseModel):
     gvw_min: Optional[float] = None
     gvw_max: Optional[float] = None
     vehicle_ages: List[str] = []
+    age_max_years: Optional[float] = None  # SATP "upto 25 years": bands reach "Above 15 Years", this caps it at 25
+    product_guess: Optional[str] = None  # product only inferred from the GVW slab → admin must confirm (rule unticked)
     cover: Literal["any", "package", "satp"] = "any"
     ncb: Literal["any", "with", "without"] = "any"
     rtos: List[str] = []

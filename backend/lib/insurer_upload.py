@@ -14,6 +14,14 @@ from openpyxl import load_workbook
 from lib.commission import insurer_matches, make_matches
 from models.auto_upload import AutoConfirm, AutoCounts, AutoDeclined, AutoRule, AutoZone
 from models.masters import MAKES, PRODUCT_TYPES, RTO_STATES
+from models.rto import TN_RTO
+
+TN_CODES = set(TN_RTO.values())
+
+
+def in_rto_master(code: str) -> bool:
+    """TN codes are checked against the VAHAN TN RTO master; other states by state code + number format."""
+    return code in TN_CODES if code.startswith("TN") else code[:2] in STATE_CODES
 
 # normalised heading → field. Extended at runtime by the admin's saved synonyms (AutoSynonyms.extra).
 SYNONYMS: dict[str, str] = {}
@@ -53,6 +61,12 @@ AGE_BANDS = [("New Vehicle", 0, 0), ("1-5 Years", 1, 5), ("6-7 Years", 6, 7), ("
 STATE_ALIASES = {"tamilnadu": "TN", "pondicherry": "PY", "puducherry": "PY", "orissa": "OD", "odisha": "OD", "delhi": "DL", "ncr": "DL"}
 STATE_CODES = {c for c, _, _ in RTO_STATES}
 ALL_MAKES = list(dict.fromkeys(m for v in MAKES.values() for m in v))  # master order: main OEM first (TATA → Tata Motors)
+# Standard RTO groups (VAHAN codes, shared reference lists) — saved once for all companies, so "Metro RTO codes" /
+# "Non-Metro RTO Codes" remarks resolve for every insurer without uploading a Metro sheet. A file's own list wins.
+STANDARD_RTO_GROUPS = [
+    ("Chennai Metro RTOs", ["TN01", "TN02", "TN03", "TN04", "TN05", "TN06", "TN07", "TN09", "TN10", "TN11", "TN13", "TN14", "TN18", "TN19", "TN20", "TN22", "TN85", "TN87"]),
+    ("Coimbatore Metro RTOs", ["TN37", "TN38", "TN39", "TN40", "TN42", "TN66", "TN99"]),
+]
 DECLINED_WORDS = re.compile(r"declin|exclu|negative|not allowed|blocked", re.I)
 SPLIT = re.compile(r"[.;]|,(?=\s*[a-zA-Z])|\s&\s|\band\b", re.I)
 
@@ -147,10 +161,16 @@ def detect_product(text) -> tuple[Optional[str], list[str]]:
             if key in t and prod in PRODUCT_TYPES.get("PCV", []):
                 return "PCV", [prod]
         return "PCV", []
-    if re.search(r"\b(two wheeler|2w|tw|bike|scooter|motorcycle)\b", t):
-        return "Two Wheeler", list(PRODUCT_TYPES["Two Wheeler"])
-    if re.search(r"\b(private car|pvt car|car|\bpc\b)\b", t):
-        return "Private Car", list(PRODUCT_TYPES["Private Car"])
+    for ptype, rx in (("Two Wheeler", r"\b(two wheeler|2w|tw|bike|scooter|motorcycle)\b"), ("Private Car", r"\b(private car|pvt car|car|pc)\b")):
+        if re.search(rx, t):
+            # a named cover narrows to that product (Package / SAOD / SATP / bundle); otherwise every product of the type
+            for key, suffix in ((r"\b(saod|own damage|stand ?alone od)\b", "SAOD"), (r"\b(satp|liability|tp only|act only)\b", "SATP"),
+                                (r"\b(1\+3|1\+5|bundle)\b", "Bundle"), (r"\b(3\+3|long term)\b", "Long Term"), (r"\b(package|comprehensive|comp)\b", "Package")):
+                if re.search(key, t):
+                    hit = [p for p in PRODUCT_TYPES[ptype] if suffix.lower() in p.lower()]
+                    if hit:
+                        return ptype, hit
+            return ptype, list(PRODUCT_TYPES[ptype])
     if re.search(r"\b(tractor|misc|harvester|crane)\b", t):
         return "Misc D", list(PRODUCT_TYPES.get("Misc D", []))
     return None, []
@@ -271,6 +291,18 @@ def decode_remarks(remark: str, metro: list[tuple[str, list[str]]]) -> tuple[dic
 
 # ---------------- workbook → sections ----------------
 def _sheets(data: bytes, file_name: str) -> list[tuple[str, list[list]]]:
+    if file_name.lower().endswith(".pdf"):
+        # a PDF exported from Excel / printed grid with ruled tables → the same deterministic reader; scans go to the AI reader
+        import pymupdf
+        doc = pymupdf.open(stream=data, filetype="pdf")
+        out = []
+        for i, page in enumerate(doc, start=1):
+            title = [[ln] for ln in (page.get_text().split("\n")[:2])]
+            for j, t in enumerate(page.find_tables().tables, start=1):
+                rows = [[(c or "").replace("\n", " ").strip() or None for c in r] for r in t.extract()]
+                if rows:
+                    out.append((f"Page {i} table {j}", title + rows))
+        return out
     if file_name.lower().endswith(".csv"):
         text = data.decode("utf-8-sig", errors="replace")
         return [("CSV", [list(r) for r in csv.reader(io.StringIO(text))])]
@@ -330,13 +362,32 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
         sections.append((kind, name, rows, h, cols, title))
 
     def rec(rows, h, cols):
+        """Data rows as {field: value}. Merged cells (blank under a merged Product / Policy type / Age cell) take the value
+        above; a row with a single text cell and no rate (e.g. "GCCV – LCV") is a section heading → '_section' of later rows."""
+        prev: dict = {}
+        section = None
         for n, row in enumerate(rows[h + 1:], start=h + 2):
             d = {fld: row[j] for j, fld in cols.items() if j < len(row) and row[j] not in (None, "")}
-            if d:
-                yield n, {k: str(v).strip() if not isinstance(v, (int, float)) else v for k, v in d.items()}
+            cells = [v for v in row if v not in (None, "")]
+            if len(cells) == 1 and isinstance(cells[0], str) and not (set(d) & {"po", "od", "tp", "net", "odtp", "rto_code", "make", "model"}):
+                section = cells[0].strip()
+                prev = {}
+                continue
+            if not d:
+                continue
+            if set(d) & {"po", "od", "tp", "net", "odtp"}:
+                for k in ("product", "policy_type", "age", "state", "insurer", "broker"):
+                    if k not in d and k in prev:
+                        d[k] = prev[k]
+                prev = {k: d[k] for k in ("product", "policy_type", "age", "state", "insurer", "broker") if k in d}
+            out = {k: str(v).strip() if not isinstance(v, (int, float)) else v for k, v in d.items()}
+            if section:
+                out["_section"] = section
+            yield n, out
 
     notes: list[str] = []
     zones: list[AutoZone] = []
+    zone_bad: list[tuple[str, str]] = []
     for kind, name, rows, h, cols, title in sections:
         if kind == "skip":
             notes.append(f"Sheet '{name}' skipped — no commission / RTO / declined table recognised")
@@ -345,9 +396,10 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
         codes, bad = [], []
         for n, d in rec(rows, h, cols):
             c = norm_rto(d.get("rto_code"))
-            codes.append(c) if c else bad.append((n, d.get("rto_code")))
+            codes.append(c) if c and in_rto_master(c) else bad.append((n, d.get("rto_code")))
         zones.append(AutoZone(name=_zone_name(title, name), rtos=sorted(set(codes)), source_ref=f"{file_name} · {name}"))
-        notes += [f"{name} row {n}: '{v}' is not an RTO code — ignored" for n, v in bad if v]
+        notes += [f"{name} row {n}: '{v}' is not in the RTO master — not added to the group" for n, v in bad if v]
+        zone_bad.extend((f"{file_name} · {name} · row {n}", str(v)) for n, v in bad if v)
 
     # insurer: admin's pick > insurer column > file name / titles
     texts = [str(d.get("insurer")) for kind, _, rows, h, cols, _ in sections if kind != "skip" for _, d in rec(rows, h, cols) if d.get("insurer")]
@@ -355,11 +407,12 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
     if not insurer:
         insurer = next((i for t in texts for i in insurers if insurer_matches(i, t)), None)
 
-    metro = [(z.name, z.rtos) for z in zones if "metro" in z.name.lower()] + \
-            [(z["name"], z["rtos"]) for z in existing_zones if "metro" in z["name"].lower() and z.get("insurer") in (None, insurer)
-             and not any(x.name.lower() == z["name"].lower() for x in zones)]
+    metro = [(z.name, z.rtos) for z in zones if "metro" in z.name.lower()]
+    for nm, codes in [(z["name"], z["rtos"]) for z in existing_zones if z.get("insurer") in (None, insurer)] + STANDARD_RTO_GROUPS:
+        if "metro" in nm.lower() and not any(n.lower() == nm.lower() for n, _ in metro):
+            metro.append((nm, codes))
     rules: list[AutoRule] = []
-    confirms: list[AutoConfirm] = []
+    confirms: list[AutoConfirm] = [AutoConfirm(source_ref=ref, text=v, reason="RTO code not found in the RTO master — not added") for ref, v in zone_bad]
     declined: list[AutoDeclined] = []
     brokers: set[str] = set()
     ins_short = (insurer or "Company").split(" /")[0].split()[0]
@@ -367,7 +420,7 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
         for n, d in rec(rows, h, cols) if kind in ("rates", "declined_rto", "declined_model", "declined_vehicle") else []:
             ref = f"{file_name} · {name} · row {n}"
             if kind == "rates":
-                rules += _rate_rules(d, ref, ins_short, metro, confirms, f"{name} {title} {file_name}")
+                rules += _rate_rules(d, ref, ins_short, metro, confirms, [d.get("_section") or "", " ".join(str(v) for v in d.values()), _heading(rows, h), name, file_name])
                 if d.get("broker"):
                     brokers.add(str(d["broker"]))
             elif kind == "declined_rto":
@@ -379,14 +432,26 @@ def read_workbook(data: bytes, file_name: str, insurer: Optional[str], insurers:
     return {"insurer": insurer, "rules": rules, "zones": zones, "declined": declined, "confirmations": confirms, "notes": notes, "brokers": sorted(brokers)}
 
 
-def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoConfirm], context: str = "") -> list[AutoRule]:
+def _heading(rows: list[list], h: int) -> str:
+    """Title / merged heading rows above the table header."""
+    return " ".join(str(v) for r in rows[:h] for v in r if v not in (None, ""))
+
+
+def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoConfirm], context: list[str]) -> list[AutoRule]:
     gvw_txt = str(d.get("gvw_condition") or "").strip()
     product_text = str(d.get("product") or "")
     ptype, products = detect_product(product_text)
-    if not ptype:  # no product column (e.g. a GVW-only sheet): sheet / title / file name, else a GVW slab means goods carrying
-        ptype, products = detect_product(context)
-        if not ptype and gvw_txt and any(parse_gvw(gvw_txt)):
-            ptype, products = "GCV", ["GCV"]
+    guess = None
+    if not ptype:
+        # no product in the row: section heading → other row text (HCV / LCV / goods…) → heading rows above the table → sheet name → file name
+        for ctx in context:
+            ptype, products = detect_product(ctx)
+            if ptype:
+                break
+        if not ptype and gvw_txt and any(v is not None for v in parse_gvw(gvw_txt)):
+            ptype, products, guess = "GCV", ["GCV"], "GCV"  # last resort — flagged, never auto-ticked
+            confirms.append(AutoConfirm(source_ref=ref, text=gvw_txt, reason="Product not stated anywhere in the file — GVW slab suggests GCV (goods carrying). Rule left unticked: confirm the product",
+                                        suggestions=["GCV", "GCV - 3W Goods Carrying"]))
         if ptype and not product_text:
             product_text = f"{ptype}{' GVW ' + gvw_txt if gvw_txt else ''}"
     gmin, gmax = parse_gvw(gvw_txt or product_text)
@@ -410,9 +475,10 @@ def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoCon
     base_rtos = cond.get("rtos") or states
     rto_label = cond.get("rto_label") or (f"{', '.join(states)} (state)" if states and not cond.get("rtos") else None)
     cover = parse_cover(d.get("policy_type"))
-    variants = [(cover, ages)] if stp_ages is None else [("package", ages), ("satp", stp_ages)]
+    stp_max = _age_upper(d.get("age"))
+    variants = [(cover, ages, None)] if stp_ages is None else [("package", ages, None), ("satp", stp_ages, stp_max if stp_max and stp_max > 15 else None)]
     out = []
-    for cv, ag in variants:
+    for cv, ag, amax in variants:
         suffix = [s for s in (
             f"Only {cond['makes'][0]}" if cond.get("makes") else None,
             f"Other than {cond['exclude_makes'][0]}" if cond.get("exclude_makes") else None,
@@ -424,16 +490,24 @@ def _rate_rules(d: dict, ref: str, ins: str, metro: list, confirms: list[AutoCon
         age_txt = str(d.get("age") or "").strip()
         name = " · ".join([f"{ins} {product_text}".strip(), *([age_txt] if age_txt else []), *suffix])[:120]
         conds = [*(["GVW " + f"{gmin or 0:g}–{gmax:g} kg" if gmax is not None else f"GVW ≥ {gmin:g} kg"] if gmin is not None or gmax is not None else []),
-                 *([f"Age: {', '.join(ag)}"] if ag else []), *([f"State: {', '.join(states)}"] if states and not cond.get("rtos") else []),
+                 *([f"Age: {', '.join(ag)}" + (f" (max {amax:g} yrs)" if amax else "")] if ag else []), *([f"State: {', '.join(states)}"] if states and not cond.get("rtos") else []),
                  *([f"Cover: {cv.upper()}"] if cv != "any" else []), *labels]
         out.append(AutoRule(
-            include=not unparsed and bool(ptype) and any(v is not None for v in rates.values()),
+            include=not unparsed and bool(ptype) and not guess and any(v is not None for v in rates.values()), product_guess=guess, age_max_years=amax,
             name=name, product_text=product_text, ptype=ptype, products=products, broker=str(d["broker"]) if d.get("broker") else None,
             gvw_min=gmin, gvw_max=gmax, vehicle_ages=ag, cover=cv, ncb=cond.get("ncb", "any"), rtos=base_rtos, rto_label=rto_label,
             exclude_rtos=cond.get("exclude_rtos", []), exclude_rto_label=cond.get("exclude_rto_label"), makes=cond.get("makes", []),
             exclude_makes=cond.get("exclude_makes", []), exclude_new_makes=cond.get("exclude_new_makes", []), hazardous_less=cond.get("hazardous_less"),
             dis_percent=_num(d.get("dis")), **rates, uw_remarks=str(d.get("remarks") or "")[:600] or None, conditions=conds, unparsed=unparsed, source_ref=ref))
     return out
+
+
+def _age_upper(text) -> Optional[float]:
+    """Upper age of the SATP clause ('… & upto 25 Years for STP' → 25)."""
+    for c in re.split(r"&|\band\b|;", str(text or "").lower()):
+        if re.search(r"\b(stp|satp|tp|liability|act)\b", c) and (r := _age_clause(c)) and r[1] != 999:
+            return r[1]
+    return None
 
 
 def _scope(text) -> tuple[Optional[str], list[str], Optional[float], Optional[float]]:

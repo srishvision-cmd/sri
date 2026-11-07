@@ -362,7 +362,7 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
     for k in ("exclude_makes", "exclude_rtos", "exclude_new_makes"):
         if raw.get(k):
             d[k] = _split(raw[k]) if not isinstance(raw[k], list) else list(raw[k])
-    for k in ("hazardous_less", "dis_percent"):
+    for k in ("hazardous_less", "dis_percent", "age_max_years"):
         if raw.get(k) not in (None, ""):
             d[k] = _num(raw[k])
     for k in ("uw_remarks", "source_ref", "import_batch", "above_receivable_reason"):
