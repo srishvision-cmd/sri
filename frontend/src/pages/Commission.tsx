@@ -1,4 +1,4 @@
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { GridTemplatesButton } from "@/components/GridTemplates";
 import { PurgeRulesButton } from "@/components/PurgeRules";
 import { rtoLabel } from "@/lib/rates";
@@ -107,6 +107,7 @@ function GridExcel({ kind }: { kind: RuleKind }) {
           onChange={(e) => { const f = e.target.files?.[0]; if (f) check.mutate({ f }); e.target.value = ""; }} />
       </label>
       <AiGridUpload kind={kind} />
+      {kind === "receivable" && <Link to="/commission/receivables-update" data-testid="receivables-update-link"><Button size="sm" className="bg-amber-600 text-white hover:bg-amber-500"><Upload className="size-3.5" /> Upload insurer grid (auto-update all)</Button></Link>}
       <GridTemplatesButton />
       <PurgeRulesButton />
       <Dialog open={!!result} onOpenChange={(o) => !o && !save.isPending && close()}>

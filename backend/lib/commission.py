@@ -42,6 +42,8 @@ def policy_context(doc: dict, agent: Optional[dict] = None) -> dict:
         "business_type": f.get("business_type"),
         "make": f.get("make"),
         "model": f.get("model"),
+        "hazardous": str(f.get("hazardous") or "").strip().lower() in ("true", "yes", "y", "1"),  # optional flag (quote / policy)
+        "age_years": f.get("vehicle_age_years"),
         "start": (f.get("start_date") or "")[:10] or _ist_date(doc.get("created_at")),
         "od": f.get("od_premium") or 0,
         "tp": f.get("tp_premium") or 0,
@@ -139,8 +141,37 @@ CONDITIONS = [
      lambda r, c, _b: f"Make is '{c['make'] or 'blank'}', rule needs {', '.join(r['makes'])}", True),
     (lambda r, c: _lc(r["model"]) in _lc(c["model"]) if r.get("model") else None,
      lambda r, c, _b: f"Model is '{c['model'] or 'blank'}', rule needs {r['model']}", True),
+    # optional exclusion conditions (auto upload of insurer grids); unset on every older rule → None → no effect
+    (lambda r, c: not any(make_matches(m, c["make"]) for m in r["exclude_makes"]) if r.get("exclude_makes") else None,
+     lambda r, c, _b: f"Make is '{c['make']}', rule excludes {', '.join(r['exclude_makes'])}", True),
+    (lambda r, c: not _rto_in(c["rto"], r["exclude_rtos"]) if r.get("exclude_rtos") else None,
+     lambda r, c, _b: f"RTO is '{_norm_rto(c['rto'])}', rule excludes {', '.join(r['exclude_rtos'][:6])}{'…' if len(r['exclude_rtos']) > 6 else ''}", True),
+    (lambda r, c: not (_is_new(c) and any(make_matches(m, c["make"]) for m in r["exclude_new_makes"])) if r.get("exclude_new_makes") else None,
+     lambda r, c, _b: f"New {c['make']} vehicle — rule excludes new {', '.join(r['exclude_new_makes'])}", True),
     (_dates_ok, lambda r, c, _b: f"Risk start {c['start'] or 'blank'} is outside the rule dates", False),
 ]
+
+
+def _rto_in(rto, codes: list) -> bool:
+    v = _norm_rto(rto)
+    return bool(v) and any(v.startswith(_norm_rto(p)) for p in codes)
+
+
+def _is_new(c: dict) -> bool:
+    return c.get("business_type") == "New" or c.get("age_band") == "New Vehicle"
+
+
+def hazardous_adjusted(rule: Optional[dict], ctx: dict) -> Optional[dict]:
+    """'For Hazardous category PO will be N% less': the rule's % components minus N points when the vehicle is hazardous."""
+    less = (rule or {}).get("hazardous_less")
+    if not rule or not less or not ctx.get("hazardous"):
+        return rule
+    d = dict(rule)
+    for k in PCT:
+        if d.get(k) is not None:
+            d[k] = round(max(0.0, d[k] - less), 4)
+    d["name"] = f"{rule['name']} (Hazardous −{less:g}%)"
+    return d
 
 
 def explain(rule: dict, ctx: dict, brokers: dict) -> List[str]:
@@ -310,6 +341,8 @@ _DECLINED_CHECKS = (
     (lambda d: bool(d.get("models")), _declined_model),
     (lambda d: d.get("cc_min") is not None or d.get("cc_max") is not None, lambda d, c: _declined_range(d, c, "cc", "{:g} cc")),
     (lambda d: d.get("gvw_min") is not None or d.get("gvw_max") is not None, lambda d, c: _declined_range(d, c, "gvw", "GVW {:g} kg")),
+    (lambda d: d.get("age_min") is not None or d.get("age_max") is not None,
+     lambda d, c: f"age {c['age_years']:g} yrs" if c.get("age_years") is not None and _in_range(c["age_years"], d.get("age_min"), d.get("age_max")) else None),
 )
 
 
@@ -357,7 +390,7 @@ def _apply_declined(res: CommissionResult, declined: List[dict], ctx: dict, ptyp
 def compute(doc: dict, rules: List[dict], agent: Optional[dict], holds: List[dict] = (), declined: List[dict] = ()) -> CommissionResult:
     """Receivable (best matching receivable rule) → payable → declined RTO → margin, for one policy."""
     ctx = policy_context(doc, agent)
-    rec = best_rule([r for r in rules if r["kind"] == "receivable"], ctx)
+    rec = hazardous_adjusted(best_rule([r for r in rules if r["kind"] == "receivable"], ctx), ctx)
     res = CommissionResult()
     _set_receivable(res, rec, ctx)
     ptype = product_type_of([ctx["product"]] if ctx["product"] else []) or (product_type_of(rec.get("products") or []) if rec else None)
@@ -624,7 +657,8 @@ def signature(r: dict) -> tuple:
     lists = tuple(tuple(sorted(r.get(k) or [])) for k in ("products", "rtos", "vehicle_ages", "fuel_types", "makes", "business_types", "broker_ids"))
     norm = lambda v: f"{float(v):g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v or "").lower()  # 500 == 500.0  # noqa: E731
     seg = (tuple(sorted(r["tw_segments"])),) if r.get("tw_segments") else ()  # appended only when set → existing rule keys unchanged
-    return tuple(norm(r.get(k)) for k in _SIG_KEYS) + lists + seg
+    excl = tuple((k, tuple(sorted(r[k]))) for k in ("exclude_makes", "exclude_rtos", "exclude_new_makes") if r.get(k))  # same: only when set
+    return tuple(norm(r.get(k)) for k in _SIG_KEYS) + lists + seg + excl
 
 
 def receivables_in_scope(payable: dict, receivables: List[dict]) -> List[dict]:

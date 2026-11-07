@@ -107,6 +107,7 @@ def _clean(body: CommissionRuleIn) -> dict:
     if d["products"] and set(d["products"]) <= set(PRODUCT_TYPES["GCV"]) and d["gvw_min"] is None and d["gvw_max"] is None:
         raise HTTPException(status_code=400, detail="GCV rules need a GVW slab (GVW from and/or to)")
     d["rtos"] = sorted({r.strip().upper().replace(" ", "") for r in d["rtos"] if r.strip()})
+    d["exclude_rtos"] = sorted({r.strip().upper().replace(" ", "").replace("-", "") for r in d.get("exclude_rtos") or [] if r.strip()})
     if d["kind"] == "receivable":
         d["agent_group"] = d["agent_id"] = None
     if not any(d[c] is not None for c in ("od_percent", "tp_percent", "net_percent", "odtp_percent", "flat_amount")):
@@ -179,7 +180,14 @@ async def update_rule(id: str, body: CommissionRuleIn, _: User = Depends(admin_o
         raise HTTPException(status_code=404, detail="Rule not found")
     if old.get("superseded_by"):
         raise HTTPException(status_code=409, detail="This is an old version — edit the current rule instead")
-    return await apply_rule_update(old, _clean(body), body.apply_to_past, keep_terms=False)
+    d = _clean(body)
+    for k in AUTO_KEYS:  # the rule form does not show the auto-upload conditions → an edit keeps them
+        if k not in body.model_fields_set:
+            d[k] = old.get(k, d[k])
+    return await apply_rule_update(old, d, body.apply_to_past, keep_terms=False)
+
+
+AUTO_KEYS = ("exclude_makes", "exclude_rtos", "exclude_new_makes", "hazardous_less", "dis_percent", "uw_remarks", "source_ref", "import_batch")
 
 
 async def apply_rule_update(old: dict, d: dict, apply_to_past: bool = False, keep_terms: bool = True) -> CommissionRule:

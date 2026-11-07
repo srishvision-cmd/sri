@@ -422,15 +422,49 @@ async def _with_commission(vehicle, quotes: List[InsurerQuote], agent_id: Option
             "vehicle_reg_no": vehicle.reg_no, "rto": (vehicle.rto_code or "").upper() or None, "cc": vehicle.cc, "gvw": vehicle.gvw, "seating_capacity": vehicle.seating,
             "vehicle_age_years": q.applied.get("vehicle_age"), "fuel_type": vehicle.fuel, "make": vehicle.make, "model": vehicle.model,
             "ncb_percent": q.applied.get("ncb_percent"), "start_date": vehicle.policy_start or today_iso(),
+            "registration_date": vehicle.registration_date, "mfg_year": vehicle.manufacture_year, "hazardous": "yes" if vehicle.hazardous else None,
             "od_premium": b.net_od + b.addons, "tp_premium": tp, "net_premium": b.net_od + b.addons + tp, "gross_premium": b.final_premium}})
     comm = await commissions_for(docs, lock=False) if docs and agent_id else {}
     for i, q in enumerate(quotes):
         c = comm.get(f"calc-{i}")
         q.commission = round(c.payable, 2) if c and c.payable is not None and not c.declined else None
         q.commission_rule = c.payable_rule_name if c else None
+    await _grid_rules(docs, quotes)
+
+
+async def _grid_rules(docs: List[dict], quotes: List[InsurerQuote]) -> None:
+    """Winning RECEIVABLE rule of the Commission Grid for each quote (display only, admin) — the same resolver as policies.
+    A quote has no broker yet, so when no common rule matches, each broker's rules are tried and the broker is named."""
+    from lib.commission import compute, load_full_context
+    if not docs:
+        return
+    rules, agents, holds, declined = await load_full_context()
+    rec = [r for r in rules if r["kind"] == "receivable"]
+    brokers = {b["id"]: b["name"] for b in await db.brokers.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(1000)}
+    broker_ids = list(dict.fromkeys(b for r in rec for b in r.get("broker_ids") or []))
+    by_id = {r["id"]: r for r in rec}
+    for d in docs:
+        q = quotes[int(d["id"].split("-")[1])]
+        hit, via = None, None
+        for bid in [None, *broker_ids]:
+            res = compute({**d, "agent_id": None, "broker_id": bid}, rec, None, holds, declined)
+            if res.declined:
+                q.grid_rule = f"Declined in Commission Grid — {res.note}"
+                break
+            if res.receivable_rule_id:
+                hit, via = res, bid
+                break
+        if hit:
+            r = by_id.get(hit.receivable_rule_id, {})
+            q.grid_rule = " · ".join(x for x in (f"Receivable rule: {hit.receivable_rule_name}", hit.receivable_rate, f"broker {brokers.get(via)}" if via else None,
+                                                  f"from {r.get('valid_from')}" if r.get("valid_from") else None,
+                                                  f"source {r['source_ref']}" if r.get("source_ref") else None, f"id {r.get('id', '')[:8]}") if x)
 
 
 def _strip(quotes: List[InsurerQuote], user: User) -> List[InsurerQuote]:
+    if user.role != "admin":
+        for q in quotes:
+            q.grid_rule = None  # receivable (what the broker pays us) is admin-only
     if user.role not in COMMISSION_ROLES:
         for q in quotes:
             q.commission, q.commission_rule, q.highest_commission = None, None, False

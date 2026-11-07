@@ -2016,6 +2016,7 @@ export interface InsurerQuote {
   applied: Record<string, unknown>;
   commission: number | null;
   commission_rule: string | null;
+  grid_rule?: string | null; // admin only: winning receivable rule or declined reason
   lowest_premium: boolean;
   highest_commission: boolean;
 }
@@ -2523,3 +2524,30 @@ export interface Reinstatement {
   decided_by_name?: string | null; decided_at?: string | null; decision_note?: string | null;
 }
 export interface ChequeAlert { id: string; policy_id: string; policy_number: string | null; agent_id: string | null; agent_name: string | null; cheque_number: string; status: string; reason: string | null; by_name: string; at: string; read: boolean }
+
+// ---- Receivables Update (insurer grid auto upload) — mirrors backend/models/auto_upload.py ----
+export interface AutoRule {
+  include: boolean; name: string; product_text: string; ptype: string | null; products: string[]; broker: string | null;
+  gvw_min: number | null; gvw_max: number | null; vehicle_ages: string[]; cover: "any" | "package" | "satp"; ncb: "any" | "with" | "without";
+  rtos: string[]; rto_label: string | null; exclude_rtos: string[]; exclude_rto_label: string | null; makes: string[]; exclude_makes: string[];
+  exclude_new_makes: string[]; hazardous_less: number | null; dis_percent: number | null; od_percent: number | null; tp_percent: number | null;
+  net_percent: number | null; odtp_percent: number | null; uw_remarks: string | null; conditions: string[]; unparsed: string[]; source_ref: string;
+}
+export interface AutoZone { include: boolean; name: string; rtos: string[]; source_ref: string }
+export interface AutoDeclined {
+  include: boolean; kind: "rto" | "model" | "vehicle"; summary: string; product_type: string | null; products: string[]; rtos: string[];
+  makes: string[]; models: string[]; gvw_min: number | null; gvw_max: number | null; age_min: number | null; age_max: number | null; note: string | null; source_ref: string;
+}
+export interface AutoConfirm { source_ref: string; text: string; reason: string; suggestions: string[] }
+export interface AutoCounts {
+  receivable: number; payable: number; rto_groups: number; rto_group_codes: number; declined_rtos: number; declined_models: number;
+  declined_vehicles: number; adjustments: number; needs_confirmation: number;
+}
+export interface AutoRead {
+  file_name: string; insurer: string | null; insurers: string[]; new_brokers: string[]; rules: AutoRule[]; zones: AutoZone[];
+  declined: AutoDeclined[]; confirmations: AutoConfirm[]; notes: string[]; counts: AutoCounts; default_from: string;
+}
+export interface AutoApplyIn { file_name: string; insurer: string; valid_from: string; preview: boolean; rules: AutoRule[]; zones: AutoZone[]; declined: AutoDeclined[] }
+export interface AutoAction { label: string; action: "create" | "update" | "unchanged" | "error"; detail: string | null }
+export interface AutoApplyOut { preview: boolean; batch_id: string | null; rules: GridUploadResult; zones: AutoAction[]; declined: AutoAction[]; brokers: AutoAction[] }
+export interface AutoBatch { id: string; file_name: string; insurer: string; valid_from: string; by_name: string; at: string; summary: string; rolled_back_at: string | null; can_rollback: boolean }

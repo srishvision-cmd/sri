@@ -497,6 +497,7 @@ class InsurerQuote(BaseModel):
     applied: dict = {}  # master rows / settings version used (frozen with the quote)
     commission: Optional[float] = None  # expected agent payable (existing payable grid) — stripped for unauthorised roles
     commission_rule: Optional[str] = None
+    grid_rule: Optional[str] = None  # admin only: winning receivable rule (name · rate · from · source) or the declined reason
     lowest_premium: bool = False
     highest_commission: bool = False
 

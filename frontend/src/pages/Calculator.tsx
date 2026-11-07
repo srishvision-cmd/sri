@@ -947,6 +947,9 @@ export default function Calculator() {
                   )}
                 </tbody>
               </table>
+              {quotes.filter((q) => q.grid_rule).map((q) => (
+                <p key={`g-${q.insurer}`} data-testid={`calc-grid-rule-${slug(q.insurer)}`} className={cn("mt-1 text-[11px]", q.grid_rule!.startsWith("Declined") ? "text-[#DC2626]" : "text-[#0F766E]")}><b>{q.insurer}:</b> {q.grid_rule}</p>
+              ))}
               {quotes.filter((q) => q.reasons.length).map((q) => (
                 <p key={q.insurer} data-testid={`calc-reasons-${slug(q.insurer)}`} className={cn("mt-1 text-[11px]", q.status === "ok" ? "text-[#64748B]" : "text-[#DC2626]")}><b>{q.insurer}:</b> {q.reasons.join(" · ")}</p>
               ))}

@@ -358,6 +358,16 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
         d[k] = _num(raw.get(k))
     d["valid_from"], d["valid_to"] = _date(raw.get("valid_from")), _date(raw.get("valid_to"))
     d["active"] = s("active").lower() not in ("no", "n", "false", "0", "inactive")
+    # optional auto-upload conditions (lib/insurer_upload.py); the downloadable Excel template has no such columns
+    for k in ("exclude_makes", "exclude_rtos", "exclude_new_makes"):
+        if raw.get(k):
+            d[k] = _split(raw[k]) if not isinstance(raw[k], list) else list(raw[k])
+    for k in ("hazardous_less", "dis_percent"):
+        if raw.get(k) not in (None, ""):
+            d[k] = _num(raw[k])
+    for k in ("uw_remarks", "source_ref", "import_batch"):
+        if raw.get(k):
+            d[k] = str(raw[k])[:600]
     if all(d.get(k) is None for k in ("od_percent", "tp_percent", "net_percent", "odtp_percent")):
         req.append("At least one commission % (OD, TP, Net or OD+TP) is required")
     d["name"] = s("name") or _auto_name(d, ptype)
@@ -366,7 +376,7 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
 
 
 def _same_rate(old: dict, d: dict) -> bool:
-    return all(old.get(k) == d.get(k) for k in (*COMPONENTS, "valid_to", "active", "name"))
+    return all(old.get(k) == d.get(k) for k in (*COMPONENTS, "valid_to", "active", "name", "hazardous_less"))
 
 
 def _fmt(v) -> str:
@@ -533,9 +543,11 @@ async def grid_upload_errors(file: UploadFile = File(...), valid_from: Optional[
 
 
 async def process_rows(parsed: list[tuple[int, dict, str]], preview: bool, valid_from: Optional[str] = None, valid_to: Optional[str] = None,
-                       apply_to_past: bool = False) -> GridUploadResult:
-    """Check (preview) or save grid rows given as (row number, {column key: value}, sheet) — shared by Excel and AI uploads."""
+                       apply_to_past: bool = False, extra_brokers: tuple = ()) -> GridUploadResult:
+    """Check (preview) or save grid rows given as (row number, {column key: value}, sheet) — shared by Excel and AI uploads.
+    extra_brokers: brokers the auto upload will create on save (preview only, so their rows can be checked)."""
     lk = await _lookups()
+    lk["brokers"] = [*lk["brokers"], *extra_brokers]
     names = {b["id"]: b["name"] for b in lk["brokers"]} | {a["id"]: agent_label(a) for a in lk["agents"]}
     res = GridUploadResult(preview=preview)
     parsed.sort(key=lambda nr: 0 if str(nr[1].get("kind") or "").lower().startswith("rec") else 1)  # receivables first
