@@ -187,7 +187,7 @@ async def update_rule(id: str, body: CommissionRuleIn, _: User = Depends(admin_o
     return await apply_rule_update(old, d, body.apply_to_past, keep_terms=False)
 
 
-AUTO_KEYS = ("exclude_makes", "exclude_rtos", "exclude_new_makes", "hazardous_less", "dis_percent", "uw_remarks", "source_ref", "import_batch")
+AUTO_KEYS = ("exclude_makes", "exclude_rtos", "exclude_new_makes", "hazardous_less", "dis_percent", "uw_remarks", "source_ref", "import_batch", "above_receivable_reason")
 
 
 async def apply_rule_update(old: dict, d: dict, apply_to_past: bool = False, keep_terms: bool = True) -> CommissionRule:

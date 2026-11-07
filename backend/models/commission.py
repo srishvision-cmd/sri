@@ -99,6 +99,7 @@ class CommissionRuleIn(BaseModel):
     uw_remarks: Optional[str] = Field(default=None, max_length=600)  # insurer's UW remark, verbatim
     source_ref: Optional[str] = Field(default=None, max_length=300)  # file · sheet · row the rule came from
     import_batch: Optional[str] = None  # auto-upload batch that last wrote this rule
+    above_receivable_reason: Optional[str] = Field(default=None, max_length=300)  # admin-approved: payable may exceed the receivable (rate cards)
     valid_from: Optional[str] = None  # effective from (YYYY-MM-DD), compared with policy risk start (else upload) date
     valid_to: Optional[str] = None  # applicable to (inclusive); also set by the system when a newer version supersedes this rate
     apply_to_past: bool = False  # edit only: overwrite the rule (no new version) so past policies use the new rate too

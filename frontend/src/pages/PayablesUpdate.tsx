@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Copy, History, ListChecks, Minus, Plus, RotateCcw, Save, Star, TriangleAlert, Trash2, UserPlus, X } from "lucide-react";
+import { ArrowLeft, Copy, Download, FileUp, History, Shuffle, ListChecks, Minus, Plus, RotateCcw, Save, Star, TriangleAlert, Trash2, UserPlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,23 +10,23 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SimpleSelect } from "@/components/SimpleSelect";
 import { useCommissionMasters } from "@/components/RuleDialog";
-import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api";
+import { apiDelete, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { productLabel } from "@/lib/productNames";
 import { cn } from "@/lib/utils";
-import type { AgentOption, AutoBatch, CardApplyOut, CardCeiling, CardRow, RateCardIn, RateCardView } from "@/lib/types";
+import type { AgentOption, AutoBatch, CardApplyOut, CardCeiling, CardRow, GroupMoveOut, PartnerUploadOut, RateCardIn, RateCardView } from "@/lib/types";
 
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const blankCard = (): RateCardIn => ({ name: "New card", description: null, insurer: null, broker_id: null, valid_from: `${today().slice(0, 7)}-01`, is_default: false, rows: [], partner_ids: [], overrides: {} });
 const num = (v: string) => (v === "" ? null : Number(v));
-const rowKey = (r: { product_type: string; product: string | null }) => `${r.product_type}|${r.product ?? ""}`;
+const rowKey = (r: { insurer?: string | null; product_type: string; product: string | null }) => `${r.insurer ?? ""}|${r.product_type}|${r.product ?? ""}`;
 
-/** Payable cell above the highest receivable of the products it covers → red. */
+/** Payable cell above the receivable of any rule it covers (lowest receivable) → red; needs a reason. */
 function over(r: CardRow, c?: CardCeiling) {
   if (!c || r.mode !== "rate") return { od: false, tp: false, net: false };
-  return { od: r.od_percent != null && c.od_max != null && r.od_percent > c.od_max, tp: r.tp_percent != null && c.tp_max != null && r.tp_percent > c.tp_max,
-    net: r.net_percent != null && c.net_max != null && r.net_percent > c.net_max };
+  const gt = (v: number | null, lim?: number | null) => v != null && lim != null && v > lim;
+  return { od: gt(r.od_percent, c.od_min), tp: gt(r.tp_percent, c.tp_min), net: gt(r.net_percent, c.net_min) };
 }
 
 function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
@@ -54,7 +54,7 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
               const o = over(r, c);
               return (
                 <tr key={rowKey(r)} className="border-t border-border/60" data-testid={`${testPrefix}-row-${i}`}>
-                  <td className="px-3 py-2 font-medium">{r.product_type}</td>
+                  <td className="px-3 py-2 font-medium">{r.product_type}{r.insurer && <div className="text-[11px] font-normal text-muted-foreground">{r.insurer} only</div>}</td>
                   <td className="px-2">{r.product ? productLabel(r.product) : `All ${r.product_type}`}</td>
                   <td className="px-2">
                     <SimpleSelect value={r.mode} onChange={(v) => set(i, { mode: v as CardRow["mode"] })} options={[{ value: "rate", label: "Payable %" }, { value: "margin", label: "Points below receivable" }]} placeholder="Cell holds" testId={`${testPrefix}-mode-${i}`} className="w-48" />
@@ -63,7 +63,12 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
                     : <><td className="px-2 text-xs text-muted-foreground" colSpan={3}>receivable of each rule − points</td><td className="px-2">{cell(i, "margin")}</td></>}
                   <td className="max-w-64 px-2 text-xs" data-testid={`${testPrefix}-ceiling-${i}`}>
                     <span className={cn(o.od || o.tp || o.net ? "font-semibold text-red-700" : "text-muted-foreground")}>{c ? `${c.text} · ${c.rules} rules` : "—"}</span>
-                    {(o.od || o.tp || o.net) && <div className="flex items-center gap-1 text-red-700"><TriangleAlert className="size-3" /> above receivable — will be refused</div>}
+                    {(o.od || o.tp || o.net) && (
+                      <div className="mt-1 space-y-1">
+                        <div className="flex items-center gap-1 text-red-700"><TriangleAlert className="size-3" /> above receivable — {r.override_reason?.trim() ? "allowed with your reason" : "type a reason to allow"}</div>
+                        <Input value={r.override_reason ?? ""} onChange={(e) => set(i, { override_reason: e.target.value || null })} placeholder="Reason (kept in history)" maxLength={300} className="h-7 text-xs" data-testid={`${testPrefix}-reason-${i}`} />
+                      </div>
+                    )}
                   </td>
                   <td className="px-2"><Button size="icon" variant="ghost" aria-label="Remove product" onClick={() => onChange(rows.filter((_, j) => j !== i))} data-testid={`${testPrefix}-remove-${i}`}><Trash2 className="size-4" /></Button></td>
                 </tr>
@@ -76,7 +81,7 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
         <SimpleSelect value={addType} onChange={(v) => { setAddType(v); setAddProduct(""); }} options={Object.keys(productTypes).map((t) => ({ value: t, label: t }))} placeholder="Product type" testId={`${testPrefix}-add-type`} className="w-44" />
         <SimpleSelect value={addProduct} onChange={setAddProduct} allLabel={addType ? `All ${addType}` : "All products"} options={(productTypes[addType] ?? []).map((p) => ({ value: p, label: p }))} placeholder="Product" testId={`${testPrefix}-add-product`} className="w-56" />
         <Button size="sm" variant="outline" disabled={!addType || rows.some((r) => rowKey(r) === `${addType}|${addProduct}`)} data-testid={`${testPrefix}-add`}
-          onClick={() => { onChange([...rows, { product_type: addType, product: addProduct || null, mode: "rate", od_percent: null, tp_percent: null, net_percent: null, margin: null }]); setAddProduct(""); }}><Plus className="size-3.5" /> Add product</Button>
+          onClick={() => { onChange([...rows, { insurer: null, product_type: addType, product: addProduct || null, mode: "rate", od_percent: null, tp_percent: null, net_percent: null, margin: null }]); setAddProduct(""); }}><Plus className="size-3.5" /> Add product</Button>
         <span className="mx-1 h-5 w-px bg-border" />
         {[1, -1].map((d) => (
           <Button key={d} size="sm" variant="outline" data-testid={`${testPrefix}-all-${d > 0 ? "plus" : "minus"}`} disabled={!rows.length}
@@ -103,6 +108,8 @@ export default function PayablesUpdate() {
   const [assignPick, setAssignPick] = useState<string[]>([]);
   const [overrideFor, setOverrideFor] = useState<AgentOption | null>(null);
   const [search, setSearch] = useState("");
+  const [groupPlan, setGroupPlan] = useState<GroupMoveOut | null>(null);
+  const [upload, setUpload] = useState<{ file: File; out: PartnerUploadOut } | null>(null);
 
   const list = cards.data ?? [];
   const current = list.find((c) => c.id === selId) ?? null;
@@ -113,7 +120,7 @@ export default function PayablesUpdate() {
   const onAnyCard = new Set(list.flatMap((c) => c.partner_ids));
   const unassigned = (agents.data ?? []).filter((a) => !onAnyCard.has(a.id));
   const dirty = !!draft && (!current || JSON.stringify(pickIn(draft)) !== JSON.stringify(pickIn(current)));
-  const overAny = (draft?.rows ?? []).some((r) => { const o = over(r, current?.ceilings.find((c) => rowKey(c) === rowKey(r))); return o.od || o.tp || o.net; });
+  const overAny = (draft?.rows ?? []).some((r) => { const o = over(r, current?.ceilings.find((c) => rowKey(c) === rowKey(r))); return (o.od || o.tp || o.net) && !r.override_reason?.trim(); });
 
   const invalidate = () => ["rate-cards", "commission-rules", "policies", "commission", "my-rates", "auto-upload-batches"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
   const saveCard = useMutation({
@@ -138,6 +145,24 @@ export default function PayablesUpdate() {
   const removeCard = useMutation({
     mutationFn: (id: string) => apiDelete(`/commission/rate-cards/${id}`),
     onSuccess: () => { invalidate(); pick(null); toast.success("Card deleted"); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const groups = useMutation({
+    mutationFn: (preview: boolean) => apiPost<GroupMoveOut>(`/commission/rate-cards/from-groups?preview=${preview}`, {}),
+    onSuccess: (r) => {
+      if (r.preview) { setGroupPlan(r); return; }
+      invalidate(); setGroupPlan(null);
+      toast.success(r.applied.length ? `Moved ${r.applied.length} groups to cards` : "Nothing to move — every group already has a card");
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const partnerUpload = useMutation({
+    mutationFn: ({ file, preview }: { file: File; preview: boolean }) => { const fd = new FormData(); fd.append("file", file); return apiUpload<PartnerUploadOut>(`/commission/rate-cards/partner-upload?preview=${preview}`, fd); },
+    onSuccess: (r, v) => {
+      if (r.preview) { setUpload({ file: v.file, out: r }); return; }
+      invalidate(); setUpload(null);
+      toast.success(`Partner grid saved — ${r.applied.length} card${r.applied.length === 1 ? "" : "s"} updated`);
+    },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const rollback = useMutation({
@@ -170,6 +195,14 @@ export default function PayablesUpdate() {
               <div className="text-xs text-muted-foreground">{c.is_default ? "Default for new partners · " : ""}{c.insurer ?? "All companies"} · {c.rows.length} products</div>
             </button>
           ))}
+          <div className="space-y-2 rounded-xl border border-border p-3" data-testid="rate-cards-tools">
+            <Button size="sm" variant="outline" className="w-full justify-start" disabled={groups.isPending} onClick={() => groups.mutate(true)} data-testid="rate-cards-move-groups"><Shuffle className="size-3.5" /> Move groups to cards</Button>
+            <label className={cn("flex h-8 w-full cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-sm transition-colors hover:bg-muted/40", partnerUpload.isPending && "pointer-events-none opacity-60")}>
+              <FileUp className="size-3.5" /> {partnerUpload.isPending ? "Reading…" : "Upload partner grid"}
+              <input type="file" accept=".xlsx,.xlsm" className="hidden" data-testid="rate-cards-partner-upload" onChange={(e) => { const f = e.target.files?.[0]; if (f) partnerUpload.mutate({ file: f, preview: true }); e.target.value = ""; }} />
+            </label>
+            <a href="/api/commission/rate-cards/partner-template" className="flex items-center gap-1 text-xs text-teal-700 hover:underline" data-testid="rate-cards-partner-template"><Download className="size-3" /> Partner grid template</a>
+          </div>
           <div className="rounded-xl border border-amber-500/40 bg-amber-50 p-3 text-xs" data-testid="rate-cards-attention">
             <div className="mb-1 font-semibold text-amber-800">Needs attention</div>
             <div>{unassigned.length} partner{unassigned.length === 1 ? "" : "s"} not on any card{list.some((c) => c.is_default) ? " (follow the Default card unless already in an old partner group)" : " — mark one card as Default"}</div>
@@ -221,13 +254,14 @@ export default function PayablesUpdate() {
               <div className="space-y-1 rounded-xl border border-sky-300 bg-sky-50 p-3 text-sm" data-testid="rate-card-review">
                 <div className="font-semibold">“{draft.name}” affects {review.partners} partners · from {draft.valid_from}: {review.rules.created} new · {review.rules.updated} changed · {review.rules.unchanged} unchanged payable rules{review.ended.length ? ` · ${review.ended.length} stopped` : ""}</div>
                 {review.rules.rows.filter((r) => r.action === "update").slice(0, 12).map((r) => <div key={`${r.sheet}-${r.row}`} className="text-xs text-sky-800">{r.sheet}: {r.name} — {r.changes.join(", ")}</div>)}
+                {review.overrides.slice(0, 8).map((e) => <div key={e} className="text-xs text-pink-800" data-testid="rate-card-review-override">Above receivable (approved): {e}</div>)}
                 {review.ended.slice(0, 8).map((e) => <div key={e} className="text-xs text-muted-foreground">Stopped: {e}</div>)}
                 {review.rules.errors.slice(0, 8).map((e, i) => <div key={i} className="text-xs text-red-700" data-testid={`rate-card-review-error-${i}`}>{e.sheet} · line {e.row}: {e.error}</div>)}
               </div>
             )}
 
             <div className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-background/95 p-3 backdrop-blur">
-              <span className="mr-auto text-xs text-muted-foreground">{dirty ? "Unsaved changes" : "No changes"} · Card: {draft.name} · From {draft.valid_from} · Receivables are NOT touched{overAny ? " · some cells are above the receivable" : ""}</span>
+              <span className="mr-auto text-xs text-muted-foreground">{dirty ? "Unsaved changes" : "No changes"} · Card: {draft.name} · From {draft.valid_from} · Receivables are NOT touched{overAny ? " · some cells are above the receivable with no reason" : ""}</span>
               <Button variant="ghost" onClick={() => pick(current)} data-testid="rate-card-discard"><X className="size-4" /> Discard</Button>
               <Button variant="outline" disabled={saveCard.isPending} onClick={() => saveCard.mutate()} data-testid="rate-card-review-button"><ListChecks className="size-4" /> {saveCard.isPending ? "Checking…" : "Review"}</Button>
               <Button disabled={!review || dirty || review.rules.errors.length > 0 || applyCard.isPending} onClick={() => applyCard.mutate()} data-testid="rate-card-save"><Save className="size-4" /> {applyCard.isPending ? "Saving…" : "Save payables"}</Button>
@@ -247,6 +281,42 @@ export default function PayablesUpdate() {
           </div>
         ))}
       </section>
+
+      <Dialog open={!!groupPlan} onOpenChange={(o) => !o && setGroupPlan(null)}>
+        <DialogContent className="sm:max-w-2xl" data-testid="rate-cards-groups-dialog">
+          <DialogHeader><DialogTitle>Move partner groups to rate cards</DialogTitle></DialogHeader>
+          <p className="text-xs text-muted-foreground">Each group becomes a card with the same points below receivable per company and product, and all its partners move onto it. Their payables are written from the 1st of this month. Groups stay as they are (unused once partners are on cards).</p>
+          <ul className="max-h-80 space-y-2 overflow-y-auto text-sm">
+            {(groupPlan?.plans ?? []).length === 0 && <li className="text-muted-foreground">No partner groups.</li>}
+            {groupPlan?.plans.map((g) => (
+              <li key={g.group} className={cn("rounded-lg border px-3 py-2", g.exists && "opacity-60")} data-testid={`rate-cards-group-${g.group}`}>
+                <b>{g.group}</b> → card “{g.card}” · {g.partners} partners · {g.rows} product lines{g.exists ? " · card already exists — skipped" : g.rows === 0 ? " · no margins — skipped" : ""}
+                {g.skipped.map((x) => <div key={x} className="text-xs text-amber-800">Not moved: {x}</div>)}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter><Button variant="ghost" onClick={() => setGroupPlan(null)}>Cancel</Button>
+            <Button disabled={groups.isPending || !groupPlan?.plans.some((g) => !g.exists && g.rows > 0)} onClick={() => groups.mutate(false)} data-testid="rate-cards-groups-confirm">{groups.isPending ? "Moving…" : "Move all"}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!upload} onOpenChange={(o) => !o && setUpload(null)}>
+        <DialogContent className="sm:max-w-2xl" data-testid="rate-cards-upload-dialog">
+          <DialogHeader><DialogTitle>Partner grid — {upload?.file.name}</DialogTitle></DialogHeader>
+          <p className="text-xs text-muted-foreground">Each partner is matched to the card named in the file, else the card with exactly their rates, else their current card, else the Default card. Lines that differ become their override.</p>
+          <ul className="max-h-80 space-y-1 overflow-y-auto text-sm">
+            {upload?.out.lines.map((l, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2" data-testid={`rate-cards-upload-line-${i}`}>
+                <span className={cn("rounded px-1.5 py-0.5 text-xs font-semibold", l.action === "error" ? "bg-red-100 text-red-700" : l.action === "unchanged" ? "bg-muted text-muted-foreground" : l.action === "override" ? "bg-pink-100 text-pink-800" : "bg-teal-100 text-teal-800")}>
+                  {l.action === "join" ? "Join" : l.action === "override" ? "Override" : l.action === "unchanged" ? "No change" : "Error"}</span>
+                <b>{l.partner.toUpperCase()}</b>{l.name && <span className="text-muted-foreground">{l.name}</span>}<span className="text-xs">{l.detail || l.card}</span>
+              </li>
+            ))}
+          </ul>
+          <DialogFooter><Button variant="ghost" onClick={() => setUpload(null)}>Cancel</Button>
+            <Button disabled={partnerUpload.isPending || !upload?.out.lines.some((l) => l.action === "join" || l.action === "override")} onClick={() => upload && partnerUpload.mutate({ file: upload.file, preview: false })} data-testid="rate-cards-upload-confirm">{partnerUpload.isPending ? "Saving…" : "Save & write payables"}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={assignOpen} onOpenChange={setAssignOpen}>
         <DialogContent className="sm:max-w-lg" data-testid="rate-card-assign-dialog">

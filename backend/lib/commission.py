@@ -310,7 +310,9 @@ def _set_payable(res: CommissionResult, rec: Optional[dict], payables: List[dict
         return
     res.payable, res.payable_rule_id, res.payable_rule_name, res.payable_rate = amount(pay, ctx), pay["id"], pay["name"], rate_text(pay)
     limit = res.receivable or 0
-    if res.payable > limit:  # payable to agent may never exceed what the broker pays us
+    if res.payable > limit and rec and pay.get("above_receivable_reason"):  # admin-approved above-receivable payable (rate card)
+        res.note = f"Payable above receivable — approved: {pay['above_receivable_reason']}"
+    elif res.payable > limit:  # payable to agent may never exceed what the broker pays us
         res.capped = True
         res.note = "Payable capped at receivable" if rec else "No receivable rule matches — payable held at ₹0"
         res.payable = limit
@@ -679,7 +681,10 @@ def receivables_in_scope(payable: dict, receivables: List[dict]) -> List[dict]:
 
 def check_against(payable: dict, receivables: List[dict]) -> Optional[str]:
     """Error text if a commission component of the payable rule exceeds the same component of a receivable in scope
-    (see receivables_in_scope); components the receivable does not define are not compared."""
+    (see receivables_in_scope); components the receivable does not define are not compared.
+    A payable carrying an admin's above_receivable_reason (rate-card margin override) is allowed through."""
+    if payable.get("above_receivable_reason"):
+        return None
     for r in receivables_in_scope(payable, receivables):
         for c in COMPONENTS:
             pv, rv = payable.get(c), r.get(c)

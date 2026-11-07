@@ -2554,14 +2554,19 @@ export interface AutoBatch { id: string; file_name: string; insurer: string; val
 
 // ---- Payables Update (partner rate cards) — mirrors backend/models/rate_card.py ----
 export interface CardRow {
-  product_type: string; product: string | null; mode: "rate" | "margin";
+  insurer?: string | null; product_type: string; product: string | null; mode: "rate" | "margin";
   od_percent: number | null; tp_percent: number | null; net_percent: number | null; margin: number | null;
+  od_margin?: number | null; tp_margin?: number | null; override_reason?: string | null;
 }
 export interface RateCardIn {
   name: string; description: string | null; insurer: string | null; broker_id: string | null; valid_from: string; is_default: boolean;
   rows: CardRow[]; partner_ids: string[]; overrides: Record<string, CardRow[]>;
 }
 export interface RateCard extends RateCardIn { id: string; created_at: string; updated_at: string }
-export interface CardCeiling { product_type: string; product: string | null; rules: number; text: string; od_max: number | null; tp_max: number | null; net_max: number | null }
+export interface CardCeiling { insurer?: string | null; product_type: string; product: string | null; rules: number; text: string; od_max: number | null; tp_max: number | null; net_max: number | null; od_min?: number | null; tp_min?: number | null; net_min?: number | null }
 export interface RateCardView extends RateCard { members: number; ceilings: CardCeiling[] }
-export interface CardApplyOut { preview: boolean; batch_id: string | null; partners: number; rules: GridUploadResult; ended: string[] }
+export interface CardApplyOut { preview: boolean; batch_id: string | null; partners: number; rules: GridUploadResult; ended: string[]; overrides: string[] }
+export interface GroupMovePlan { group: string; card: string; partners: number; rows: number; skipped: string[]; exists: boolean }
+export interface GroupMoveOut { preview: boolean; plans: GroupMovePlan[]; applied: string[] }
+export interface PartnerUploadLine { partner: string; name: string | null; card: string | null; action: "join" | "override" | "unchanged" | "error"; detail: string }
+export interface PartnerUploadOut { preview: boolean; lines: PartnerUploadLine[]; applied: string[] }

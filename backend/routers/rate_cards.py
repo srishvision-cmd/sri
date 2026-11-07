@@ -7,14 +7,20 @@ recorded as a rollback batch. The engine is unchanged: a partner's own rule alre
 from datetime import date, timedelta
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+import io
+import re
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook, load_workbook
 
 from lib.auth import require_roles
 from lib.commission import derive_payable, insurer_matches, product_type_of, rate_text
 from lib.db import db
 from models.common import now_utc
 from models.masters import PRODUCT_TYPES
-from models.rate_card import CardApplyOut, CardCeiling, CardRow, RateCard, RateCardIn, RateCardView
+from models.rate_card import (CardApplyOut, CardCeiling, CardRow, GroupMoveOut, GroupMovePlan, PartnerUploadLine, PartnerUploadOut, RateCard, RateCardIn,
+                               RateCardView)
 from models.user import User
 
 router = APIRouter(prefix="/commission/rate-cards", tags=["rate-cards"])
@@ -46,19 +52,27 @@ async def _receivables(card: dict) -> list[dict]:
     return out
 
 
+def _ins_ok(row: CardRow, rec: dict) -> bool:
+    return not row.insurer or bool(rec.get("insurer") and (rec["insurer"] == row.insurer or insurer_matches(row.insurer, rec["insurer"])))
+
+
 def _row_for(rec: dict, rows: list[CardRow]) -> Optional[CardRow]:
-    """Most specific card row for a receivable rule: the product row beats the product-type row."""
+    """Most specific card row for a receivable rule: company + product > company + type > product > type."""
     prods = rec.get("products") or []
     ptype = product_type_of(prods)
     if not ptype:
         return None
-    exact = next((x for x in rows if x.product_type == ptype and x.product and prods == [x.product]), None)
-    return exact or next((x for x in rows if x.product_type == ptype and not x.product), None)
+    fit = [x for x in rows if x.product_type == ptype and (not x.product or prods == [x.product]) and _ins_ok(x, rec)]
+    return max(fit, key=lambda x: (bool(x.insurer), bool(x.product)), default=None)
+
+
+def _above(rec: dict, rates: dict) -> bool:
+    return any(rates.get(k) is not None and rec.get(k) is not None and rates[k] > rec[k] for k in ("od_percent", "tp_percent", "net_percent", "odtp_percent"))
 
 
 def _payable_rates(rec: dict, row: CardRow) -> dict:
     if row.mode == "margin":
-        d = derive_payable(rec, row.margin or 0)
+        d = derive_payable(rec, row.margin or 0, tp_margin=row.tp_margin, od_margin=row.od_margin)
         return {k: d.get(k) for k in ("od_percent", "tp_percent", "net_percent", "odtp_percent", "flat_amount")}
     return {"od_percent": row.od_percent, "tp_percent": row.tp_percent, "net_percent": row.net_percent, "odtp_percent": None, "flat_amount": None}
 
@@ -68,9 +82,10 @@ def _ceilings(rows: list[CardRow], recs: list[dict]) -> list[CardCeiling]:
     for row in rows:
         mine = [r for r in recs if _row_for(r, [row]) is row]
         mx = lambda k: max((r[k] for r in mine if r.get(k) is not None), default=None)  # noqa: E731
+        mn = lambda k: min((r[k] for r in mine if r.get(k) is not None), default=None)  # noqa: E731
         texts = sorted({t for r in mine if (t := rate_text(r))})
-        out.append(CardCeiling(product_type=row.product_type, product=row.product, rules=len(mine), od_max=mx("od_percent"), tp_max=mx("tp_percent"),
-                               net_max=mx("net_percent"), text=(" / ".join(texts[:3]) + (f" … (+{len(texts) - 3})" if len(texts) > 3 else "")) or "no receivable rule"))
+        out.append(CardCeiling(insurer=row.insurer, product_type=row.product_type, product=row.product, rules=len(mine), od_max=mx("od_percent"), tp_max=mx("tp_percent"),
+                               net_max=mx("net_percent"), od_min=mn("od_percent"), tp_min=mn("tp_percent"), net_min=mn("net_percent"), text=(" / ".join(texts[:3]) + (f" … (+{len(texts) - 3})" if len(texts) > 3 else "")) or "no receivable rule"))
     return out
 
 
@@ -84,7 +99,7 @@ def _check(body: RateCardIn) -> None:
             raise HTTPException(status_code=400, detail=f"{r.product or r.product_type}: enter the points below receivable")
         if r.mode == "rate" and all(v is None for v in (r.od_percent, r.tp_percent, r.net_percent)):
             raise HTTPException(status_code=400, detail=f"{r.product or r.product_type}: enter OD %, TP % or Net %")
-    keys = [(r.product_type, r.product) for r in body.rows]
+    keys = [(r.insurer, r.product_type, r.product) for r in body.rows]
     if len(keys) != len(set(keys)):
         raise HTTPException(status_code=400, detail="Each product appears once on a card")
     try:
@@ -148,7 +163,8 @@ def _raw(rec: dict, row: CardRow, agent: dict, card: dict, bnames: dict) -> dict
            "ptype": ptype or "All products", "products": ", ".join(prods), "model": rec.get("model") or "",
            "ncb": rec.get("ncb") if rec.get("ncb") in ("with", "without") else "", "cover": rec.get("cover") if rec.get("cover") in ("package", "satp") else "",
            **{k: rec.get(k) for k in ("gvw_min", "gvw_max", "cc_min", "cc_max", "seating_min", "seating_max")},
-           **_payable_rates(rec, row), "hazardous_less": rec.get("hazardous_less"), "source_ref": f"Rate card {card['name']} · from receivable '{rec['name']}'",
+           **(rates := _payable_rates(rec, row)), "hazardous_less": rec.get("hazardous_less"),
+           "above_receivable_reason": (row.override_reason or "").strip()[:300] or None if _above(rec, rates) else None, "source_ref": f"Rate card {card['name']} · from receivable '{rec['name']}'",
            "import_batch": f"card:{card['id']}"}
     for k in COND_KEYS:
         raw[k] = ", ".join(rec.get(k) or []) if k in ("rtos", "vehicle_ages", "fuel_types", "tw_segments", "business_types", "makes") else (rec.get(k) or [])
@@ -157,6 +173,10 @@ def _raw(rec: dict, row: CardRow, agent: dict, card: dict, bnames: dict) -> dict
 
 @router.post("/{id}/apply", response_model=CardApplyOut)
 async def apply_card(id: str, preview: bool = True, user: User = Depends(admin_only)):
+    return await _apply(id, preview, user)
+
+
+async def _apply(id: str, preview: bool, user: User) -> CardApplyOut:
     from routers.auto_upload import SNAP, _snapshot
     from routers.commission import _sync_chain, _today
     from routers.commission_grid import process_rows
@@ -173,8 +193,8 @@ async def apply_card(id: str, preview: bool = True, user: User = Depends(admin_o
     base_rows = [CardRow(**r) for r in card.get("rows") or []]
     parsed, n = [], 0
     for aid in members:
-        over = {(r.product_type, r.product): r for r in (CardRow(**x) for x in (card.get("overrides") or {}).get(aid, []))}
-        rows = [over.get((r.product_type, r.product), r) for r in base_rows] + [r for k, r in over.items() if k not in {(x.product_type, x.product) for x in base_rows}]
+        over = {_k(r): r for r in (CardRow(**x) for x in (card.get("overrides") or {}).get(aid, []))}
+        rows = [over.get(_k(r), r) for r in base_rows] + [r for k, r in over.items() if k not in {_k(x) for x in base_rows}]
         for rec in recs:
             row = _row_for(rec, rows)
             if row:
@@ -188,8 +208,9 @@ async def apply_card(id: str, preview: bool = True, user: User = Depends(admin_o
     before = None if preview else await _snapshot()
     res = await process_rows(parsed, preview, card["valid_from"], None, False)
     ended = [f"{uname.get(r.get('agent_id') or '', '?').upper()} · {r['name']}" for r in stale]
+    overs = [f"{p[2]} · {p[1]['name']} — {p[1]['above_receivable_reason']}" for p in parsed if p[1].get("above_receivable_reason")]
     if preview:
-        return CardApplyOut(preview=True, partners=len(members), rules=res, ended=ended)
+        return CardApplyOut(preview=True, partners=len(members), rules=res, ended=ended, overrides=overs)
     end = (date.fromisoformat(card["valid_from"]) - timedelta(days=1)).isoformat()
     for r in stale:
         await db.commission_rules.update_one({"id": r["id"]}, {"$set": {"valid_to": max(end, r.get("valid_from") or end), "superseded_by": "ended", "updated_at": now_utc()}})
@@ -200,7 +221,177 @@ async def apply_card(id: str, preview: bool = True, user: User = Depends(admin_o
     await db.rule_upload_batches.insert_one({
         "id": batch, "file_name": f"Rate card: {card['name']}", "insurer": card.get("insurer") or "All companies", "valid_from": card["valid_from"],
         "by_name": user.full_name, "at": now_utc().isoformat(), "rolled_back_at": None,
-        "summary": f"{len(members)} partners · {res.created} new · {res.updated} updated · {res.unchanged} unchanged payable rules · {len(stale)} stopped",
+        "summary": f"{len(members)} partners · {res.created} new · {res.updated} updated · {res.unchanged} unchanged payable rules · {len(stale)} stopped"
+                   + (f" · {len(overs)} above receivable (reason: {'; '.join(sorted({o.split(' — ', 1)[1] for o in overs}))[:200]})" if overs else ""),
+        "overrides": overs,
         "created": {c: [i for i in after[c] if i not in before[c]] for c in SNAP},
         "changed": {c: [d for i, d in before[c].items() if i in after[c] and after[c][i] != d] for c in SNAP}})
-    return CardApplyOut(preview=False, batch_id=batch, partners=len(members), rules=res, ended=ended)
+    return CardApplyOut(preview=False, batch_id=batch, partners=len(members), rules=res, ended=ended, overrides=overs)
+
+
+def _k(r: CardRow) -> tuple:
+    return (r.insurer, r.product_type, r.product)
+
+
+# ---------------- Move partner groups to rate cards (one click) ----------------
+def _group_rows(g: dict) -> tuple[list[CardRow], list[str]]:
+    rows: dict[tuple, CardRow] = {}
+    skipped = []
+    for m in sorted((m for m in g.get("margins") or [] if not m.get("ended") and not m.get("valid_to")), key=lambda m: m.get("valid_from") or ""):
+        if m.get("business_type"):
+            skipped.append(f"{m.get('insurer') or 'All companies'} · {m.get('product') or m.get('product_type') or 'All products'} · {m['business_type']} only — cards have no business-type line")
+            continue
+        for pt in ([m["product_type"]] if m.get("product_type") else list(PRODUCT_TYPES)):
+            r = CardRow(insurer=m.get("insurer"), product_type=pt, product=m.get("product"), mode="margin", margin=m["margin"],
+                        od_margin=m.get("od_margin"), tp_margin=m.get("tp_margin"))
+            rows[_k(r)] = r
+    return list(rows.values()), skipped
+
+
+@router.post("/from-groups", response_model=GroupMoveOut)
+async def from_groups(preview: bool = True, user: User = Depends(admin_only)):
+    """Every partner group → a rate card with the same margins (points below receivable, per company / product) and the
+    group's partners on it. Groups whose card name already exists are skipped. Saving also writes the card payables."""
+    from routers.commission import _today
+    groups = await db.agent_groups.find({}, {"_id": 0}).sort("name", 1).to_list(200)
+    names = {c["name"].lower() for c in await db.rate_cards.find({}, {"_id": 0, "name": 1}).to_list(200)}
+    agents = await _agents()
+    plans, applied = [], []
+    for g in groups:
+        rows, skipped = _group_rows(g)
+        members = [a["id"] for a in agents if a.get("agent_group") == g["name"]]
+        plan = GroupMovePlan(group=g["name"], card=g["name"][:60], partners=len(members), rows=len(rows), skipped=skipped, exists=g["name"].lower() in names)
+        plans.append(plan)
+        if preview or plan.exists or not rows:
+            continue
+        card = await _save(RateCardIn(name=plan.card, description=f"Moved from partner group {g['name']}", valid_from=f"{_today()[:7]}-01", rows=rows,
+                                      partner_ids=members), None)
+        res = await _apply(card.id, False, user)
+        applied.append(f"{card.name}: {res.partners} partners · {res.rules.created} new · {res.rules.updated} updated payable rules"
+                       + (f" · {len(res.rules.errors)} lines refused" if res.rules.errors else ""))
+    return GroupMoveOut(preview=preview, plans=plans, applied=applied)
+
+
+# ---------------- Partner payable grid upload ----------------
+_HEAD = {"partnerid": "partner", "partner": "partner", "partnercode": "partner", "agentcode": "partner", "agentid": "partner", "username": "partner",
+         "partnername": "name", "name": "name", "company": "insurer", "insurer": "insurer", "insurancecompany": "insurer",
+         "producttype": "product_type", "product": "product", "payableod%": "od", "od%": "od", "payabletp%": "tp", "tp%": "tp",
+         "payablenet%": "net", "net%": "net", "%po": "net", "payout%": "net", "pointsbelowreceivable": "margin", "margin": "margin", "points": "margin",
+         "card": "card", "ratecard": "card", "reason": "reason", "overridereason": "reason"}
+TEMPLATE_COLS = ["Partner ID", "Partner Name", "Card", "Company", "Product Type", "Product", "Payable OD %", "Payable TP %", "Payable Net %", "Points below receivable", "Reason"]
+
+
+@router.get("/partner-template")
+async def partner_template(_: User = Depends(admin_only)):
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Partner payables"
+    ws.append(TEMPLATE_COLS)
+    ws.append(["AG0001", "Sample Partner", "Gold", "", "GCV", "", "", "", "", 2, ""])
+    ws.append(["AG0001", "Sample Partner", "Gold", "Shriram General", "Private Car", "", 20, 0, "", "", ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="partner-payables-template.xlsx"'})
+
+
+def _f(v):
+    try:
+        return None if v in (None, "") else float(str(v).replace("%", "").strip())
+    except ValueError:
+        raise ValueError(f"'{v}' is not a number")
+
+
+def _same_rows(a: list[CardRow], b: list[CardRow]) -> bool:
+    dump = lambda rows: sorted((r.model_dump(exclude={"override_reason"}) for r in rows), key=lambda d: str(d))  # noqa: E731
+    return dump(a) == dump(b)
+
+
+@router.post("/partner-upload", response_model=PartnerUploadOut)
+async def partner_upload(file: UploadFile = File(...), preview: bool = True, user: User = Depends(admin_only)):
+    """Excel of partner payables → each partner is matched automatically: the Card column (by name), else a card whose
+    rates are exactly the partner's, else the partner's current card, else the Default card. Lines that differ from that
+    card become the partner's override. Saving updates the cards and writes their payables."""
+    if not (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Upload an Excel (.xlsx) file — download the template for the columns")
+    try:
+        ws = load_workbook(io.BytesIO(await file.read()), data_only=True, read_only=True).worksheets[0]
+        raw = [list(r) for r in ws.iter_rows(values_only=True)]
+    except Exception:
+        raise HTTPException(status_code=400, detail="Could not read this Excel file")
+    hi = next((i for i, r in enumerate(raw[:10]) if sum(re.sub(r"[^a-z0-9%]", "", str(v or "").lower()) in _HEAD for v in r) >= 3), None)
+    if hi is None:
+        raise HTTPException(status_code=400, detail="Heading row not found — needs Partner ID, Product Type and a rate column (see template)")
+    cols = {j: _HEAD[re.sub(r"[^a-z0-9%]", "", str(v or "").lower())] for j, v in enumerate(raw[hi]) if re.sub(r"[^a-z0-9%]", "", str(v or "").lower()) in _HEAD}
+    agents = {a["username"].lower(): a for a in await _agents()}
+    cards = await db.rate_cards.find({}, {"_id": 0}).to_list(200)
+    by_name = {c["name"].lower(): c for c in cards}
+    default = next((c for c in cards if c.get("is_default")), None)
+    per: dict[str, dict] = {}
+    lines: list[PartnerUploadLine] = []
+    for n, row in enumerate(raw[hi + 1:], start=hi + 2):
+        d = {f: row[j] for j, f in cols.items() if j < len(row) and row[j] not in (None, "")}
+        if not d:
+            continue
+        pid = str(d.get("partner") or "").strip()
+        try:
+            if not pid or pid.lower() not in agents:
+                raise ValueError(f"row {n}: partner '{pid or 'blank'}' not found")
+            pt, prod = str(d.get("product_type") or "").strip(), (str(d["product"]).strip() if d.get("product") else None)
+            pt = next((t for t in PRODUCT_TYPES if t.lower() == pt.lower()), pt)
+            margin, od, tp, net = _f(d.get("margin")), _f(d.get("od")), _f(d.get("tp")), _f(d.get("net"))
+            ins = str(d["insurer"]).strip() if d.get("insurer") else None
+            r = CardRow(insurer=ins, product_type=pt, product=prod, mode="margin" if margin is not None else "rate", margin=margin,
+                        od_percent=None if margin is not None else od, tp_percent=None if margin is not None else tp, net_percent=None if margin is not None else net,
+                        override_reason=str(d["reason"])[:300] if d.get("reason") else None)
+            _check(RateCardIn(name="x", valid_from="2000-01-01", rows=[r]))
+        except (ValueError, HTTPException) as e:
+            lines.append(PartnerUploadLine(partner=pid or "?", action="error", detail=str(getattr(e, "detail", e))))
+            continue
+        p = per.setdefault(pid.lower(), {"agent": agents[pid.lower()], "rows": {}, "card": None, "name": d.get("name")})
+        p["rows"][_k(r)] = r
+        if d.get("card"):
+            p["card"] = str(d["card"]).strip()
+    changes: dict[str, dict] = {}
+    for key, p in per.items():
+        a, rows = p["agent"], list(p["rows"].values())
+        cur = next((c for c in cards if a["id"] in (c.get("partner_ids") or [])), None)
+        if p["card"] and p["card"].lower() not in by_name:
+            lines.append(PartnerUploadLine(partner=a["username"], name=a.get("full_name"), card=p["card"], action="error", detail=f"card '{p['card']}' not found"))
+            continue
+        target = (by_name.get(p["card"].lower()) if p["card"] else None) or next((c for c in cards if _same_rows([CardRow(**x) for x in c.get("rows") or []], rows)), None) or cur or default
+        if not target:
+            lines.append(PartnerUploadLine(partner=a["username"], name=a.get("full_name"), action="error", detail="no card to join — add a Card column or mark a Default card"))
+            continue
+        base = {_k(CardRow(**x)): CardRow(**x) for x in target.get("rows") or []}
+        diff = [r for r in rows if _k(r) not in base or base[_k(r)].model_dump(exclude={"override_reason"}) != r.model_dump(exclude={"override_reason"})]
+        old_over = [CardRow(**x) for x in (target.get("overrides") or {}).get(a["id"], [])]
+        joined = a["id"] in (target.get("partner_ids") or [])
+        if joined and _same_rows(diff, old_over):
+            lines.append(PartnerUploadLine(partner=a["username"], name=a.get("full_name"), card=target["name"], action="unchanged"))
+            continue
+        lines.append(PartnerUploadLine(partner=a["username"], name=a.get("full_name"), card=target["name"], action="override" if diff else "join",
+                                       detail=(f"{'joins' if not joined else 'on'} {target['name']}" + (f"{' (moves from ' + cur['name'] + ')' if cur and cur['id'] != target['id'] else ''}")
+                                               + (f" · override: {', '.join((r.insurer + ' ' if r.insurer else '') + (r.product or r.product_type) for r in diff)}" if diff else ""))))
+        ch = changes.setdefault(target["id"], {"add": [], "over": {}})
+        ch["add"].append(a["id"])
+        ch["over"][a["id"]] = diff
+    applied = []
+    if not preview:
+        for cid, ch in changes.items():
+            c = await db.rate_cards.find_one({"id": cid}, {"_id": 0})
+            over = dict(c.get("overrides") or {})
+            for aid, diff in ch["over"].items():
+                if diff:
+                    over[aid] = [r.model_dump() for r in diff]
+                else:
+                    over.pop(aid, None)
+            body = RateCardIn(**{**c, "partner_ids": list(dict.fromkeys([*(c.get("partner_ids") or []), *ch["add"]])), "overrides": over})
+            await _save(body, cid)
+        for cid in {*changes, *[c["id"] for c in cards if set(c.get("partner_ids") or []) & {a for ch in changes.values() for a in ch["add"]}]}:
+            res = await _apply(cid, False, user)
+            name = next((c["name"] for c in cards if c["id"] == cid), cid)
+            applied.append(f"{name}: {res.partners} partners · {res.rules.created} new · {res.rules.updated} updated payable rules"
+                           + (f" · {len(res.ended)} stopped" if res.ended else "") + (f" · {len(res.rules.errors)} refused" if res.rules.errors else ""))
+    return PartnerUploadOut(preview=preview, lines=lines, applied=applied)

@@ -365,7 +365,7 @@ def _parse_row(raw: dict, lk: dict, sheet_type: str = "") -> tuple[Optional[str]
     for k in ("hazardous_less", "dis_percent"):
         if raw.get(k) not in (None, ""):
             d[k] = _num(raw[k])
-    for k in ("uw_remarks", "source_ref", "import_batch"):
+    for k in ("uw_remarks", "source_ref", "import_batch", "above_receivable_reason"):
         if raw.get(k):
             d[k] = str(raw[k])[:600]
     if all(d.get(k) is None for k in ("od_percent", "tp_percent", "net_percent", "odtp_percent")):
