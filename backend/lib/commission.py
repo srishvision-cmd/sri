@@ -669,6 +669,9 @@ def receivables_in_scope(payable: dict, receivables: List[dict]) -> List[dict]:
     ov = [r for r in receivables if r.get("active", True) and overlaps(payable, r)]
     sig = signature(payable)
     exact = [r for r in ov if signature(r) == sig]
+    if not exact and payable.get("business_types"):  # a business-type line narrowing one receivable rule (rate cards: New / Renewal …)
+        wide = signature({**payable, "business_types": []})
+        exact = [r for r in ov if not r.get("business_types") and signature(r) == wide]
     if exact:
         return exact
     for key in ("insurer", "broker_ids"):

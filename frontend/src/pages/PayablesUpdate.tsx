@@ -15,12 +15,13 @@ import { useAgentOptions, useBrokers } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
 import { productLabel } from "@/lib/productNames";
 import { cn } from "@/lib/utils";
-import type { AgentOption, AutoBatch, CardApplyOut, CardCeiling, CardRow, GroupMoveOut, PartnerUploadOut, RateCardIn, RateCardView } from "@/lib/types";
+import type { AgentOption, AutoBatch, CardApplyOut, CardCeiling, CardRow, CopyMonthOut, GroupMoveOut, PartnerUploadOut, RateCardIn, RateCardView } from "@/lib/types";
 
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 const blankCard = (): RateCardIn => ({ name: "New card", description: null, insurer: null, broker_id: null, valid_from: `${today().slice(0, 7)}-01`, is_default: false, rows: [], partner_ids: [], overrides: {} });
 const num = (v: string) => (v === "" ? null : Number(v));
-const rowKey = (r: { insurer?: string | null; product_type: string; product: string | null }) => `${r.insurer ?? ""}|${r.product_type}|${r.product ?? ""}`;
+const rowKey = (r: { insurer?: string | null; product_type: string; product: string | null; business_type?: string | null }) => `${r.insurer ?? ""}|${r.product_type}|${r.product ?? ""}|${r.business_type ?? ""}`;
+const BUSINESS = ["New", "Renewal", "Rollover", "Used"];
 
 /** Payable cell above the receivable of any rule it covers (lowest receivable) → red; needs a reason. */
 function over(r: CardRow, c?: CardCeiling) {
@@ -34,6 +35,7 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
 }) {
   const [addType, setAddType] = useState("");
   const [addProduct, setAddProduct] = useState("");
+  const [addBiz, setAddBiz] = useState("");
   const set = (i: number, patch: Partial<CardRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const ceil = (r: CardRow) => ceilings.find((c) => rowKey(c) === rowKey(r));
   const cell = (i: number, k: "od_percent" | "tp_percent" | "net_percent" | "margin", bad = false) => (
@@ -45,10 +47,10 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
       <div className="overflow-x-auto rounded-xl border border-border">
         <table className="w-full text-sm" data-testid={`${testPrefix}-table`}>
           <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
-            <tr><th className="px-3 py-2">Product type</th><th className="px-2">Product</th><th className="px-2">Cell holds</th><th className="px-2">Payable OD %</th><th className="px-2">Payable TP %</th><th className="px-2">Payable Net %</th><th className="px-2">Points below receivable</th><th className="px-2">Receivable (ceiling)</th><th /></tr>
+            <tr><th className="px-3 py-2">Product type</th><th className="px-2">Product</th><th className="px-2">Business</th><th className="px-2">Cell holds</th><th className="px-2">Payable OD %</th><th className="px-2">Payable TP %</th><th className="px-2">Payable Net %</th><th className="px-2">Points below receivable</th><th className="px-2">Receivable (ceiling)</th><th /></tr>
           </thead>
           <tbody>
-            {rows.length === 0 && <tr><td colSpan={9} className="px-3 py-4 text-center text-xs text-muted-foreground">No products yet — add one below.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={10} className="px-3 py-4 text-center text-xs text-muted-foreground">No products yet — add one below.</td></tr>}
             {rows.map((r, i) => {
               const c = ceil(r);
               const o = over(r, c);
@@ -56,6 +58,7 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
                 <tr key={rowKey(r)} className="border-t border-border/60" data-testid={`${testPrefix}-row-${i}`}>
                   <td className="px-3 py-2 font-medium">{r.product_type}{r.insurer && <div className="text-[11px] font-normal text-muted-foreground">{r.insurer} only</div>}</td>
                   <td className="px-2">{r.product ? productLabel(r.product) : `All ${r.product_type}`}</td>
+                  <td className="px-2" data-testid={`${testPrefix}-business-${i}`}>{r.business_type ?? <span className="text-muted-foreground">All</span>}</td>
                   <td className="px-2">
                     <SimpleSelect value={r.mode} onChange={(v) => set(i, { mode: v as CardRow["mode"] })} options={[{ value: "rate", label: "Payable %" }, { value: "margin", label: "Points below receivable" }]} placeholder="Cell holds" testId={`${testPrefix}-mode-${i}`} className="w-48" />
                   </td>
@@ -80,8 +83,9 @@ function RatesTable({ rows, onChange, ceilings, testPrefix, productTypes }: {
       <div className="flex flex-wrap items-center gap-2">
         <SimpleSelect value={addType} onChange={(v) => { setAddType(v); setAddProduct(""); }} options={Object.keys(productTypes).map((t) => ({ value: t, label: t }))} placeholder="Product type" testId={`${testPrefix}-add-type`} className="w-44" />
         <SimpleSelect value={addProduct} onChange={setAddProduct} allLabel={addType ? `All ${addType}` : "All products"} options={(productTypes[addType] ?? []).map((p) => ({ value: p, label: p }))} placeholder="Product" testId={`${testPrefix}-add-product`} className="w-56" />
-        <Button size="sm" variant="outline" disabled={!addType || rows.some((r) => rowKey(r) === `${addType}|${addProduct}`)} data-testid={`${testPrefix}-add`}
-          onClick={() => { onChange([...rows, { insurer: null, product_type: addType, product: addProduct || null, mode: "rate", od_percent: null, tp_percent: null, net_percent: null, margin: null }]); setAddProduct(""); }}><Plus className="size-3.5" /> Add product</Button>
+        <SimpleSelect value={addBiz} onChange={setAddBiz} allLabel="All business" options={BUSINESS.map((b) => ({ value: b, label: b }))} placeholder="Business" testId={`${testPrefix}-add-business`} className="w-36" />
+        <Button size="sm" variant="outline" disabled={!addType || rows.some((r) => rowKey(r) === `|${addType}|${addProduct}|${addBiz}`)} data-testid={`${testPrefix}-add`}
+          onClick={() => { onChange([...rows, { insurer: null, product_type: addType, product: addProduct || null, business_type: addBiz || null, mode: "rate", od_percent: null, tp_percent: null, net_percent: null, margin: null }]); setAddProduct(""); }}><Plus className="size-3.5" /> Add product</Button>
         <span className="mx-1 h-5 w-px bg-border" />
         {[1, -1].map((d) => (
           <Button key={d} size="sm" variant="outline" data-testid={`${testPrefix}-all-${d > 0 ? "plus" : "minus"}`} disabled={!rows.length}
@@ -109,6 +113,7 @@ export default function PayablesUpdate() {
   const [overrideFor, setOverrideFor] = useState<AgentOption | null>(null);
   const [search, setSearch] = useState("");
   const [groupPlan, setGroupPlan] = useState<GroupMoveOut | null>(null);
+  const [change, setChange] = useState("0");
   const [upload, setUpload] = useState<{ file: File; out: PartnerUploadOut } | null>(null);
 
   const list = cards.data ?? [];
@@ -145,6 +150,21 @@ export default function PayablesUpdate() {
   const removeCard = useMutation({
     mutationFn: (id: string) => apiDelete(`/commission/rate-cards/${id}`),
     onSuccess: () => { invalidate(); pick(null); toast.success("Card deleted"); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const copyMonth = useMutation({
+    mutationFn: () => apiPost<CopyMonthOut>("/commission/rate-cards/copy-next-month", { change: Number(change) || 0 }),
+    onSuccess: (r) => { invalidate(); toast.success(`${r.cards} cards copied to a draft from ${r.valid_from} — applied automatically on that day`); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const applyDue = useMutation({
+    mutationFn: () => apiPost<CopyMonthOut>("/commission/rate-cards/apply-next-month", {}),
+    onSuccess: (r) => { invalidate(); setSelId(null); setDraft(null); toast.success(r.applied.length ? `Applied: ${r.applied.join(" · ")}` : "No draft is due yet"); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const cancelDraft = useMutation({
+    mutationFn: (id: string) => apiDelete(`/commission/rate-cards/${id}/next-month`),
+    onSuccess: () => { invalidate(); toast.success("Next-month draft removed"); },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const groups = useMutation({
@@ -193,6 +213,7 @@ export default function PayablesUpdate() {
               className={cn("w-full rounded-xl border px-3 py-2 text-left transition-colors", c.id === selId ? "border-teal-600 bg-teal-50" : "border-border hover:bg-muted/40")}>
               <div className="flex items-center justify-between gap-2"><b className="text-sm">{c.name}</b><span className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{c.members} partners</span></div>
               <div className="text-xs text-muted-foreground">{c.is_default ? "Default for new partners · " : ""}{c.insurer ?? "All companies"} · {c.rows.length} products</div>
+              {c.next_month && <div className="mt-0.5 text-[11px] text-sky-800" data-testid={`rate-card-next-${c.id}`}>Next month draft from {c.next_month.valid_from}{c.next_month.change ? ` (${c.next_month.change > 0 ? "+" : ""}${c.next_month.change}%)` : ""}</div>}
             </button>
           ))}
           <div className="space-y-2 rounded-xl border border-border p-3" data-testid="rate-cards-tools">
@@ -201,6 +222,14 @@ export default function PayablesUpdate() {
               <FileUp className="size-3.5" /> {partnerUpload.isPending ? "Reading…" : "Upload partner grid"}
               <input type="file" accept=".xlsx,.xlsm" className="hidden" data-testid="rate-cards-partner-upload" onChange={(e) => { const f = e.target.files?.[0]; if (f) partnerUpload.mutate({ file: f, preview: true }); e.target.value = ""; }} />
             </label>
+            <div className="space-y-1 border-t border-border pt-2">
+              <div className="flex items-center gap-2">
+                <Input type="number" step="0.5" value={change} onChange={(e) => setChange(e.target.value)} className="h-8 w-20 font-mono" aria-label="Change % for next month" data-testid="rate-cards-copy-change" />
+                <span className="text-xs text-muted-foreground">% change (+ / −)</span>
+              </div>
+              <Button size="sm" variant="outline" className="w-full justify-start" disabled={copyMonth.isPending || !list.length}
+                onClick={() => { if (window.confirm(`Copy every card into next month${Number(change) ? ` with ${Number(change) > 0 ? "+" : ""}${Number(change)}%` : ""}? Today's rates do not change.`)) copyMonth.mutate(); }} data-testid="rate-cards-copy-month"><Copy className="size-3.5" /> Copy all cards to next month</Button>
+            </div>
             <a href="/api/commission/rate-cards/partner-template" className="flex items-center gap-1 text-xs text-teal-700 hover:underline" data-testid="rate-cards-partner-template"><Download className="size-3" /> Partner grid template</a>
           </div>
           <div className="rounded-xl border border-amber-500/40 bg-amber-50 p-3 text-xs" data-testid="rate-cards-attention">
@@ -223,6 +252,13 @@ export default function PayablesUpdate() {
               </div>
             </div>
 
+            {current?.next_month && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2 text-xs" data-testid="rate-card-next-banner">
+                <span className="mr-auto">Next-month draft by {current.next_month.by_name}: {current.next_month.rows.length} lines from <b>{current.next_month.valid_from}</b>{current.next_month.change ? ` · ${current.next_month.change > 0 ? "+" : ""}${current.next_month.change}%` : ""} — applied automatically on that day.</span>
+                {current.next_month.valid_from.slice(0, 7) <= today().slice(0, 7) && <Button size="sm" onClick={() => applyDue.mutate()} disabled={applyDue.isPending} data-testid="rate-card-next-apply">Apply now</Button>}
+                <Button size="sm" variant="ghost" onClick={() => cancelDraft.mutate(current.id)} data-testid="rate-card-next-cancel">Cancel draft</Button>
+              </div>
+            )}
             <div className="space-y-2">
               <h3 className="font-heading text-sm font-semibold">Card rates — one line per product</h3>
               <RatesTable rows={draft.rows} onChange={(rows) => edit({ rows })} ceilings={current?.ceilings ?? []} testPrefix="rate-card" productTypes={pt} />

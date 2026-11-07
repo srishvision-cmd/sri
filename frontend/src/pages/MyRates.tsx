@@ -169,6 +169,9 @@ export default function MyRates() {
             {isAdmin ? "Preview exactly what a partner sees." : "Pick what you are selling, answer a couple of simple questions, and see every company's grid — highest first."}
           </p>
         </div>
+        <a href={`/api/commission/rate-cards/my-pdf${agentId ? `?agent_id=${agentId}` : ""}`} data-testid="my-rates-download-pdf">
+          <Button variant="outline" size="sm"><FileText className="size-4" /> Download PDF</Button>
+        </a>
         {isAdmin && (
           <SimpleSelect value={agentId} onChange={(v) => { setAgentId(v); setPick({}); }} allLabel="Common rates (all partners)" placeholder="Partner" testId="my-rates-agent-select" className="w-72" searchable
             options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} · ${a.username.toUpperCase()}` }))} />

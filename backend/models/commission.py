@@ -222,6 +222,10 @@ class AgentRate(BaseModel):
     seating_max: Optional[float] = None
     makes: List[str] = []
     model: Optional[str] = None
+    exclude_makes: List[str] = []
+    exclude_rtos: List[str] = []
+    exclude_new_makes: List[str] = []
+    hazardous_less: Optional[float] = None
     valid_from: Optional[str] = None
     valid_to: Optional[str] = None
     od_percent: Optional[float] = None

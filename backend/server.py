@@ -188,6 +188,7 @@ api_router.include_router(commission_offsets_router.router)
 api_router.include_router(cheques_router.router)
 api_router.include_router(auto_upload_router.router)
 api_router.include_router(rate_cards_router.router)
+api_router.include_router(rate_cards_router.cron_router)
 
 # Include the router in the main app
 app.include_router(api_router)

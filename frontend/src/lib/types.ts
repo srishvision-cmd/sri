@@ -1098,6 +1098,10 @@ export interface AgentRate {
   upcoming: boolean;
   terms: string[]; // T&C to show on this rate (empty = show nothing)
   declined_rtos: string[]; // Declined RTOs master codes for this company + product
+  exclude_makes?: string[];
+  exclude_rtos?: string[];
+  exclude_new_makes?: string[];
+  hazardous_less?: number | null;
 }
 
 export interface AgentRateCard {
@@ -2554,7 +2558,7 @@ export interface AutoBatch { id: string; file_name: string; insurer: string; val
 
 // ---- Payables Update (partner rate cards) — mirrors backend/models/rate_card.py ----
 export interface CardRow {
-  insurer?: string | null; product_type: string; product: string | null; mode: "rate" | "margin";
+  insurer?: string | null; product_type: string; product: string | null; business_type?: string | null; mode: "rate" | "margin";
   od_percent: number | null; tp_percent: number | null; net_percent: number | null; margin: number | null;
   od_margin?: number | null; tp_margin?: number | null; override_reason?: string | null;
 }
@@ -2562,8 +2566,10 @@ export interface RateCardIn {
   name: string; description: string | null; insurer: string | null; broker_id: string | null; valid_from: string; is_default: boolean;
   rows: CardRow[]; partner_ids: string[]; overrides: Record<string, CardRow[]>;
 }
-export interface RateCard extends RateCardIn { id: string; created_at: string; updated_at: string }
-export interface CardCeiling { insurer?: string | null; product_type: string; product: string | null; rules: number; text: string; od_max: number | null; tp_max: number | null; net_max: number | null; od_min?: number | null; tp_min?: number | null; net_min?: number | null }
+export interface NextMonth { valid_from: string; change: number; rows: CardRow[]; overrides: Record<string, CardRow[]>; by_name: string; at: string }
+export interface RateCard extends RateCardIn { id: string; created_at: string; updated_at: string; next_month?: NextMonth | null }
+export interface CopyMonthOut { cards: number; valid_from: string; applied: string[] }
+export interface CardCeiling { insurer?: string | null; business_type?: string | null; product_type: string; product: string | null; rules: number; text: string; od_max: number | null; tp_max: number | null; net_max: number | null; od_min?: number | null; tp_min?: number | null; net_min?: number | null }
 export interface RateCardView extends RateCard { members: number; ceilings: CardCeiling[] }
 export interface CardApplyOut { preview: boolean; batch_id: string | null; partners: number; rules: GridUploadResult; ended: string[]; overrides: string[] }
 export interface GroupMovePlan { group: string; card: string; partners: number; rows: number; skipped: string[]; exists: boolean }

@@ -13,6 +13,7 @@ class CardRow(BaseModel):
     insurer: Optional[str] = None  # None = the card's company (or all); set = this line only for that company (groups moved to cards)
     product_type: str = Field(min_length=1)
     product: Optional[str] = None  # None = every product of the type
+    business_type: Optional[str] = None  # New / Renewal / Rollover / Used (None = all business) — the specific line wins
     mode: Literal["rate", "margin"] = "rate"  # rate = payable % · margin = points below each receivable rule
     od_percent: Optional[float] = Field(default=None, ge=0, le=100)
     tp_percent: Optional[float] = Field(default=None, ge=0, le=100)
@@ -35,8 +36,19 @@ class RateCardIn(BaseModel):
     overrides: Dict[str, List[CardRow]] = {}  # partner id → only the rows that differ from the card
 
 
+class NextMonth(BaseModel):
+    """'Copy to next month' draft: applied automatically on the 1st (daily job) or by the admin once that month starts."""
+    valid_from: str
+    change: float = 0  # +/− percentage points (rate lines move by it; points-below lines move the opposite way)
+    rows: List[CardRow] = []
+    overrides: Dict[str, List[CardRow]] = {}
+    by_name: str = ""
+    at: str = Field(default_factory=lambda: now_utc().isoformat())
+
+
 class RateCard(RateCardIn):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    next_month: Optional[NextMonth] = None
     created_at: str = Field(default_factory=lambda: now_utc().isoformat())
     updated_at: str = Field(default_factory=lambda: now_utc().isoformat())
 
@@ -45,6 +57,7 @@ class CardCeiling(BaseModel):
     insurer: Optional[str] = None
     product_type: str
     product: Optional[str] = None
+    business_type: Optional[str] = None
     rules: int = 0  # receivable rules this row applies to
     text: str = "no receivable rule"  # e.g. "Net 12–51%"
     od_max: Optional[float] = None
@@ -95,4 +108,14 @@ class PartnerUploadLine(BaseModel):
 class PartnerUploadOut(BaseModel):
     preview: bool
     lines: List[PartnerUploadLine]
+    applied: List[str] = []
+
+
+class CopyMonthIn(BaseModel):
+    change: float = Field(default=0, ge=-50, le=50)
+
+
+class CopyMonthOut(BaseModel):
+    cards: int
+    valid_from: str
     applied: List[str] = []
