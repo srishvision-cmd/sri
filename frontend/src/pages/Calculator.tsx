@@ -229,11 +229,12 @@ export default function Calculator() {
     enabled: debounced.insurers.length > 0 && !!debounced.vehicle.product_code && debounced.vehicle.customer_name.trim().length >= 2 && !vehicleIdError(debounced.vehicle),
     placeholderData: (p, pq) => {
       const pv = pq ? (JSON.parse(String(pq.queryKey[1])) as QuoteIn).vehicle : null;
-      return pv && pv.product_type === debounced.vehicle.product_type && pv.product_code === debounced.vehicle.product_code ? p : undefined;
+      return pv && pv.product_type === debounced.vehicle.product_type && pv.product_code === debounced.vehicle.product_code && pv.vehicle_status === debounced.vehicle.vehicle_status ? p : undefined;
     },
   });
   // results are shown only for the product currently on screen (never a previous product's quotes)
-  const sameProduct = debounced.vehicle.product_type === v.product_type && debounced.vehicle.product_code === v.product_code && !!v.product_code;
+  const sameProduct = debounced.vehicle.product_type === v.product_type && debounced.vehicle.product_code === v.product_code && !!v.product_code
+    && debounced.vehicle.vehicle_status === v.vehicle_status;  // New ↔ Registered switch: never show the other type's NCB / quotes
   const quotes: InsurerQuote[] = sameProduct ? preview.data?.quotes ?? [] : [];
   const qOf = (name: string) => quotes.find((q) => q.insurer === name);
   const insurers = meta.data?.insurers ?? [];
