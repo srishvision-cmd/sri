@@ -542,3 +542,16 @@ async def read_notifications(body: NotifReadIn, user: User = Depends(current_use
         q["id"] = {"$in": body.ids}
     res = await db.notifications.update_many(q, {"$set": {"read_at": _now()}})
     return {"ok": True, "updated": res.modified_count}
+
+
+# ---------------- AI vehicle picture (quotation PDF + calculator preview) ----------------
+@router.get("/vehicle-image")
+async def vehicle_image(make: str, model: str, product_type: str = "", user: User = Depends(workers)):
+    """Flat illustrated picture for a make + model — cached; generated once (~10–30 s) on first request."""
+    from lib.vehicle_image import cached, generate, vkey
+    if not vkey(make, model):
+        raise HTTPException(status_code=400, detail="Make and model are needed")
+    data = await cached(make, model) or await generate(make.strip()[:40], model.strip()[:60], product_type.strip()[:30] or "vehicle")
+    if not data:
+        raise HTTPException(status_code=404, detail="Vehicle picture is not available right now")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

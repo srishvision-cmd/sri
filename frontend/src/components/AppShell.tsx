@@ -1,6 +1,7 @@
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { NotificationBell } from "@/components/NotificationBell";
+import { MobileRequiredDialog } from "@/components/PasswordOtp";
 import { MonthExtBanner } from "@/components/MonthExtBanner";
 import { ArrowLeft, Inbox, BadgePercent, Bot, CalendarClock, Database, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -27,10 +28,10 @@ const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
   "nav-calculator": "quotes", "nav-quote-requests": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
   "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-cheques": "commission", "nav-recon": "commission",
-  "nav-onspot": "commission", "nav-statements": "commission", "nav-partner-statements": "commission", "nav-calc-masters": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
+  "nav-onspot": "commission", "nav-statements": "commission", "nav-partner-statements": "commission", "nav-calc-masters": "admin", "nav-inspection-rules": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
 const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-quote-requests", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
-  "nav-my-rates", "nav-outstanding", "nav-cheques", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
+  "nav-my-rates", "nav-outstanding", "nav-cheques", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-inspection-rules", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
   { to: "/upload", label: "Upload & OCR", icon: UploadCloud, roles: ["admin", "agent", "backoffice"], testId: "nav-upload" },
@@ -40,6 +41,7 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/cheques", label: "Cheque Status", icon: Wallet, roles: ["admin", "agent", "backoffice", "accounts"], testId: "nav-cheques" },
   { to: "/calculator", label: "New Quotation", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
   { to: "/quote-requests", label: "Quote Requests", icon: Inbox, roles: ["admin", "agent", "backoffice"], testId: "nav-quote-requests" },
+  { to: "/inspection-rules", label: "Inspection Rules", icon: ShieldCheck, roles: ["admin"], testId: "nav-inspection-rules" },
   { to: "/calculator/quotes", label: "Quote List", icon: ClipboardList, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-quotes" },
   { to: "/calculator/analysis", label: "Quote Analysis", icon: BarChart3, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-analysis" },
   { to: "/calculator/masters", label: "Calculator Masters", icon: SlidersHorizontal, roles: ["admin"], testId: "nav-calc-masters" },
@@ -143,6 +145,7 @@ export default function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
+      {me && <MobileRequiredDialog me={me} />}
       {me && <ChangePasswordDialog open={pwOpen || me.must_change_password} onOpenChange={setPwOpen} forced={me.must_change_password} />}
 
       <div className="flex min-w-0 flex-1 flex-col">

@@ -17,11 +17,13 @@ import { Label } from "@/components/ui/label";
 import { apiPost } from "@/lib/api";
 import { beginSession } from "@/lib/session";
 import { errorMessage } from "@/lib/fields";
+import { ForgotPasswordDialog } from "@/components/PasswordOtp";
 import type { User } from "@/lib/types";
 
 export default function Login() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [forgotOpen, setForgotOpen] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [forgotHint, setForgotHint] = useState(false);
   const [error, setError] = useState<string | null>(() =>
@@ -113,7 +115,7 @@ export default function Login() {
               <button
                 type="button"
                 data-testid="login-forgot-password-link"
-                onClick={() => setForgotHint(true)}
+                onClick={() => { setForgotHint(false); setForgotOpen(true); }}
                 className="mt-1 text-sm font-medium text-[#1A6EF0] underline underline-offset-2 transition-colors duration-150 hover:text-blue-800"
               >
                 Forgot password?
@@ -139,6 +141,7 @@ export default function Login() {
             {login.isPending ? "Signing in…" : "Sign in"} <ArrowRight className="size-5" />
           </Button>
         </form>
+        <ForgotPasswordDialog open={forgotOpen} onOpenChange={setForgotOpen} initialUser={username} />
       </div>
   );
 

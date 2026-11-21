@@ -919,7 +919,23 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     who = await db.users.find_one({"id": q.agent_id or q.created_by_id}, {"_id": 0, "full_name": 1, "username": 1, "mobile": 1, "email": 1}) or {}
     contact = {"name": who.get("full_name") or q.agent_name or q.created_by_name, "code": (who.get("username") or "").upper() or None, "mobile": who.get("mobile"), "email": who.get("email")}
     gst = {"od": s.gst_od_percent, "tp": s.gst_tp_gcv_percent if q.vehicle.product_type == "GCV" else s.gst_tp_other_percent}
-    pdf = quotation_pdf(q, quotes, {x.insurer: await _logo_bytes(x.insurer) for x in quotes}, s.pdf_footer, contact, gst, single=sheet == "single")
+    from lib.calc_pdf import VEHICLE_IMG
+    from lib.vehicle_image import cached as vimg_cached, generate as vimg_generate
+    pic = await vimg_cached(q.vehicle.make, q.vehicle.model)
+    if not pic and q.vehicle.make and q.vehicle.model:  # first PDF for this make / model: picture is made in the background for the next one
+        asyncio.create_task(vimg_generate(q.vehicle.make, q.vehicle.model, q.vehicle.product_type))
+    tok = VEHICLE_IMG.set(pic)
+    try:
+        logos = {x.insurer: await _logo_bytes(x.insurer) for x in quotes}
+        try:
+            pdf = quotation_pdf(q, quotes, logos, s.pdf_footer, contact, gst, single=sheet == "single")
+        except Exception:  # noqa: BLE001 — never lose the PDF because of the picture: rebuild without it
+            if not pic:
+                raise
+            VEHICLE_IMG.set(None)
+            pdf = quotation_pdf(q, quotes, logos, s.pdf_footer, contact, gst, single=sheet == "single")
+    finally:
+        VEHICLE_IMG.reset(tok)
     await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes], "sheet": sheet,
                                       "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
     return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="Quotation_{q.number}.pdf"'})  # generated on demand from saved data — never stored

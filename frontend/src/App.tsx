@@ -29,6 +29,8 @@ const MyRates = lazy(() => import("@/pages/MyRates"));
 const OnSpot = lazy(() => import("@/pages/OnSpot"));
 const Calculator = lazy(() => import("@/pages/Calculator"));
 const QuoteRequests = lazy(() => import("@/pages/QuoteRequests"));
+const IssuanceDetail = lazy(() => import("@/pages/IssuanceDetail"));
+const InspectionRules = lazy(() => import("@/pages/InspectionRules"));
 const QuoteRequestDetail = lazy(() => import("@/pages/QuoteRequestDetail"));
 const CalcQuotes = lazy(() => import("@/pages/CalcQuotes"));
 const CalcMasters = lazy(() => import("@/pages/CalcMasters"));
@@ -82,6 +84,8 @@ export default function App() {
         <Route path="/commission/payables-update" element={<AdminOnly><Page><PayablesUpdate /></Page></AdminOnly>} />
         <Route path="/calculator" element={<Page><Calculator /></Page>} />
         <Route path="/quote-requests" element={<Page><QuoteRequests /></Page>} />
+        <Route path="/issuance/:id" element={<Page><IssuanceDetail /></Page>} />
+        <Route path="/inspection-rules" element={<AdminOnly><Page><InspectionRules /></Page></AdminOnly>} />
         <Route path="/quote-requests/:id" element={<Page><QuoteRequestDetail /></Page>} />
         <Route path="/calculator/quotes" element={<Page><CalcQuotes /></Page>} />
         <Route path="/calculator/analysis" element={<Page><QuoteAnalysis /></Page>} />

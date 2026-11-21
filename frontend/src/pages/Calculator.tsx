@@ -4,13 +4,14 @@ import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom
 import { Bike, Bus, Car, Check, ChevronDown, Eye, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X, Zap } from "lucide-react";
 import { QuoteDocsPanel } from "@/components/QuoteDocsPanel";
 import { QuoteRequestDialog } from "@/components/QuoteRequestDialog";
+import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SimpleSelect } from "@/components/SimpleSelect";
-import { ApiError, apiGet, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
+import { ApiError, apiGet, apiGetBlob, apiGetDownload, apiGetOpen, apiPost, apiPut } from "@/lib/api";
 import { downloadAndOpenWhatsApp, pdfState, preparePdf, quoteMessage, shareQuoteOnWhatsApp, shareToast, subscribePdf, getPdfVersion, waNumber } from "@/lib/whatsapp";
 import { useAgentOptions } from "@/lib/auth";
 import { errorMessage } from "@/lib/fields";
@@ -51,6 +52,19 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 const num = (s: string) => (s === "" ? null : Number(String(s).replace(/,/g, "")));
 const inr = (n: number | null | undefined) => (n == null ? "—" : Math.round(n).toLocaleString("en-IN"));
 const logoUrl = (n: string) => `/api/calculator/insurers/${encodeURIComponent(n)}/logo`;
+
+/** AI flat illustration of the make / model (cached; also printed on the quotation PDF). */
+function VehiclePic({ make, model, product }: { make: string; model: string; product: string }) {
+  const q = useQuery({ queryKey: ["vehicle-image", make, model], staleTime: Infinity, retry: false,
+    queryFn: () => apiGetBlob(`/vehicle-image?${new URLSearchParams({ make, model, product_type: product })}`, "vehicle.jpg").then(({ blob }) => URL.createObjectURL(blob)) });
+  if (q.isError) return null;
+  return (
+    <div className="col-span-full flex items-center gap-3 rounded-md border border-[#E2E8F0] bg-white p-1.5" data-testid="calc-vehicle-pic">
+      {q.data ? <img src={q.data} alt={`${make} ${model}`} className="h-16 w-28 object-contain" /> : <div className="h-16 w-28 animate-pulse rounded bg-slate-100" />}
+      <span className="text-[11px] text-[#64748B]">{q.data ? `${make} ${model} — illustration printed on the quotation PDF` : "Drawing the vehicle picture…"}</span>
+    </div>
+  );
+}
 
 function Card({ n, title, sub, right, children, className, testId }: { n?: number; title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string; testId: string }) {
   return (
@@ -188,6 +202,7 @@ export default function Calculator() {
   const setBundleId = (id: string | null) => { setBundleIdRaw(id); if (id) sessionStorage.setItem("calc-docs-bundle", id); else sessionStorage.removeItem("calc-docs-bundle"); };
   const [docsVerified, setDocsVerified] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [pickedQuote, setPickedQuote] = useState<string | null>(null);  // App Quote: insurer chosen in the comparison
   const skipLoad = useRef(false);  // Manufacturing Year is blank or still derived from the Registration Date
 
@@ -580,7 +595,7 @@ export default function Calculator() {
       {/* workflow steps (Phase 1 live: 1–3; Confirm / Inspection / Issued come in the next phases) */}
       <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-6" data-testid="calc-steps">
         {([["Upload Documents & AI OCR", docsVerified, true], ["Vehicle Details & Quote", !!v.product_code && quotes.some((q) => q.status === "ok"), true],
-          ["Compare Insurance Companies", !!pickedQuote, true], ["Confirm Quote & Policy Issuance", false, false], ["Inspection & Approval", false, false], ["Policy Issued", false, false]] as [string, boolean, boolean][]).map(([t, ok, live], i) => (
+          ["Compare Insurance Companies", !!pickedQuote, true], ["Confirm Quote & Policy Issuance", false, true], ["Inspection & Approval", false, false], ["Policy Issued", false, false]] as [string, boolean, boolean][]).map(([t, ok, live], i) => (
           <li key={t} data-testid={`calc-step-${i + 1}`} className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] transition-colors duration-150", ok ? "border-green-300 bg-green-50" : live ? "border-[#BFD3F2] bg-white" : "border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#94A3B8]")}>
             <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-bold", ok ? "bg-green-600 text-white" : live ? "bg-[#1D4ED8] text-white" : "bg-[#CBD5E1] text-white")}>{ok ? <Check className="size-3.5" /> : i + 1}</span>
             <span className="font-semibold leading-tight">{t}{!live && <span className="block text-[10px] font-normal">next phase</span>}</span>
@@ -702,6 +717,7 @@ export default function Calculator() {
             {(is3w || kitExt) && kitMismatch && <p data-testid="calc-kit-warning" className="col-span-full rounded-md border border-[#F59E0B] bg-[#FFFBEB] px-3 py-1.5 text-[11px] text-[#92400E]">{kitMismatch}</p>}
             <Field label="Policy Type" req>{coverFixed ? <Input data-testid="calc-policy-type-fixed" className="h-9 bg-[#F1F5F9]" readOnly value={{ Package: "Package (OD + TP)", SAOD: "Standalone OD", SATP: "Liability only (SATP)" }[v.policy_type]} title="Set by the Product Sub Category" /> : <SimpleSelect testId="calc-policy-type" className="w-full" value={v.policy_type} onChange={(x) => set("policy_type", x as VehicleDetails["policy_type"])} placeholder="Policy type"
               options={[{ value: "Package", label: "Package (OD + TP)" }, { value: "SAOD", label: "Standalone OD" }, { value: "SATP", label: "Liability only (SATP)" }]} />}</Field>
+            {v.make && v.model && <VehiclePic make={v.make} model={v.model} product={v.product_type} />}
             <Field label="Make (optional)">
               <SimpleSelect testId="calc-make" searchable className="w-full" value={makeOther ? OTHER : v.make ?? ""} placeholder="Search make"
                 onChange={(x) => { setOtherMake(x === OTHER); setOtherModel(x === OTHER); setV((p) => ({ ...p, make: x && x !== OTHER ? x : null, model: null })); }}
@@ -865,7 +881,10 @@ export default function Calculator() {
               <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2" data-testid="calc-selected-quote">
                 <span className="text-[12px] text-[#475569]">Selected quote</span><b>{q.insurer}</b>
                 <span className="font-mono text-[16px] font-bold text-[#0F2747]">₹{inr(q.breakdown.final_premium)}</span>
-                <span className="text-[11px] text-[#64748B]">{savedId ? "Use View PDF / Generate PDF for the customer." : "Save Draft to generate the PDF."} Confirm Quote & Initiate Policy comes in Phase 2.</span>
+                <span className="text-[11px] text-[#64748B]">{savedId ? "Save Changes first if you edited the form after saving." : "Save Draft (with the partner selected) to confirm and generate the PDF."}</span>
+                <Button size="sm" data-testid="calc-confirm-quote" disabled={!savedId} onClick={() => setConfirmOpen(true)} className="ml-auto bg-[#16A34A] text-white hover:bg-[#15803D]"><Check className="size-4" /> Confirm Quote & Initiate Policy</Button>
+                <ConfirmQuoteDialog open={confirmOpen} onOpenChange={setConfirmOpen} body={savedId ? { source: "app", calc_quote_id: savedId, insurer: q.insurer } : null}
+                  s={{ customer: v.customer_name, mobile: v.mobile, email: v.email, reg: v.reg_no || v.rto_code || "", insurer: q.insurer, policyType: v.policy_type, idv: v.idv, total: q.breakdown.final_premium, covers: q.inputs.selected_addons }} />
               </div>) : null; })()}
           </Card>
         )}

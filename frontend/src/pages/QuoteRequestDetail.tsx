@@ -11,6 +11,7 @@ import { apiGet, apiGetOpen, apiPost, apiDelete, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { QR_STATUS } from "@/pages/QuoteRequests";
+import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -29,6 +30,7 @@ export default function QuoteRequestDetail() {
   const [file, setFile] = useState<File | null>(null);
   const [reading, setReading] = useState(false);
   const [cancelWhy, setCancelWhy] = useState("");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const staff = me.role === "admin" || me.role === "backoffice";
   const post = useMutation({ mutationFn: (b: QRMessageIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/messages`, b), onSuccess: (r) => { done(r); setMsg(""); }, onError: (e) => toast.error(errorMessage(e)) });
   const complete = useMutation({ mutationFn: (b: QRStatusIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/complete`, b), onSuccess: (r) => { done(r); toast.success("Marked completed — partner notified"); }, onError: (e) => toast.error(errorMessage(e)) });
@@ -128,7 +130,13 @@ export default function QuoteRequestDetail() {
                 </table>
               </div>
             )}
-            {d.selected_quote_id && <p className="mt-2 text-[12px] text-green-700" data-testid="qr-selected-note">Selected by {d.selected_by_name} on {new Date(d.selected_at ?? "").toLocaleString("en-IN")}. Policy issuance is the next phase — nothing has been issued.</p>}
+            {d.selected_quote_id && (() => { const sq = d.quotes.find((x) => x.id === d.selected_quote_id); return (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <p className="text-[12px] text-green-700" data-testid="qr-selected-note">Selected by {d.selected_by_name} on {new Date(d.selected_at ?? "").toLocaleString("en-IN")}.</p>
+                {isRequester && sq && <Button size="sm" data-testid="qr-confirm-quote" className="ml-auto bg-[#16A34A] text-white hover:bg-[#15803D]" onClick={() => setConfirmOpen(true)}><CheckCircle2 className="size-4" /> Confirm Selected Quote & Initiate Policy Issuance</Button>}
+                {sq && <ConfirmQuoteDialog open={confirmOpen} onOpenChange={setConfirmOpen} body={{ source: "qr", quote_request_id: d.id, quote_id: sq.id }}
+                  s={{ customer: d.customer.name, mobile: d.customer.mobile, email: d.customer.email, reg: String(v.reg_no ?? v.rto_code ?? ""), insurer: sq.insurer, policyType: sq.policy_type ?? String(v.policy_type ?? ""), idv: sq.idv, total: sq.total_premium, covers: sq.covers, validUntil: sq.valid_until }} />}
+              </div>); })()}
 
             {staff && !closed && (
               <div className="mt-3 rounded-lg border border-dashed border-[#BFD3F2] bg-[#F8FAFF] p-3" data-testid="qr-add-quote">

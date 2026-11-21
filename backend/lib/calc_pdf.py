@@ -1,6 +1,7 @@
 """Quotation A4 PDF — insurer branding only (no Srishvision logo / name), no commission, internal rules or remarks.
 Always one page: single insurer → detailed quotation; several insurers → complete comparison quotation. Streamed, never stored."""
 import io
+from contextvars import ContextVar
 from datetime import date, timedelta
 from typing import Dict, List, Optional
 
@@ -293,6 +294,9 @@ def _terms(width: float) -> Table:
     return t
 
 
+VEHICLE_IMG: ContextVar[Optional[bytes]] = ContextVar("VEHICLE_IMG", default=None)  # AI vehicle picture (lib/vehicle_image) or None
+
+
 def _vehicle_boxes(q: Quotation, x: Optional[InsurerQuote], half: float) -> tuple:
     v = q.vehicle
     cust = _box("1.  Customer Details", _kv([("Customer Type", v.customer_type), ("Customer Name", v.customer_name), ("Mobile No.", v.mobile), ("Email ID", v.email),
@@ -335,7 +339,8 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     lg = _logo(logo, 14 * mm, 32 * mm) or Paragraph(f"<b>{x.insurer}</b>", P8B)
     title = [Paragraph(f"<b>{x.insurer}</b>", _s("t", fontName="Helvetica-Bold", fontSize=15, leading=18, textColor=colors.HexColor("#0F2D63"))),
              Paragraph("Motor Insurance Quotation", _s("t2", fontSize=10, leading=13)), Paragraph(f"{display_product(v.product_code) or v.product_type} – {POLICY[v.policy_type]}", _s("t3", fontSize=9, leading=12))]
-    head = Table([[lg, title, _meta(q, True)]], colWidths=[34 * mm, 83 * mm, 64 * mm])
+    vp = _logo(VEHICLE_IMG.get(), 16 * mm, 28 * mm)  # AI vehicle picture (none → layout unchanged)
+    head = Table([[lg, title, vp, _meta(q, True)]], colWidths=[34 * mm, 55 * mm, 28 * mm, 64 * mm]) if vp else Table([[lg, title, _meta(q, True)]], colWidths=[34 * mm, 83 * mm, 64 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
     half = (W - 4 * mm) / 2
     cust, veh, pol = _vehicle_boxes(q, x, half)
@@ -399,7 +404,9 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     v = q.vehicle
     title = [Paragraph("<b>Motor Insurance Quotation – Comparison</b>", _s("ct", fontName="Helvetica-Bold", fontSize=15, leading=19, textColor=colors.HexColor("#0F2D63"))),
              Paragraph(f"{display_product(v.product_code) or v.product_type} – {POLICY[v.policy_type]}", _s("c3", fontSize=9, leading=12))]
-    head = Table([[title, _meta(q, False)]], colWidths=[117 * mm, 64 * mm], style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])
+    vp = _logo(VEHICLE_IMG.get(), 16 * mm, 28 * mm)
+    head = Table([[title, vp, _meta(q, False)]] if vp else [[title, _meta(q, False)]], colWidths=[89 * mm, 28 * mm, 64 * mm] if vp else [117 * mm, 64 * mm],
+                 style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])
     half = (W - 4 * mm) / 2
     first_ok = next((x for x in quotes if x.applied.get("ncb_percent") is not None), quotes[0])
     cust, veh, pol = _vehicle_boxes(q, first_ok, half)

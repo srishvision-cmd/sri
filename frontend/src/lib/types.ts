@@ -2620,3 +2620,33 @@ export interface QuoteReadOut { insurer: string | null; idv: number | null; od_p
 export interface AppNotification { id: string; title: string; body: string | null; link: string | null; kind: string; read_at: string | null; created_at: string }
 export interface NotificationList { items: AppNotification[]; unread: number }
 export interface NotifReadIn { ids: string[] }
+
+// ---- Quotation workflow Phase 2 — mirrors backend/models/issuance.py ----
+export type InspMethod = "self" | "app";
+export type InspCondition = "always" | "break_in" | "never";
+export type InspStatus = "not_required" | "undecided" | "photos_pending" | "photos_submitted" | "link_requested" | "link_sent" | "completed";
+export interface InspectionRuleIn { insurer: string; product_type: string; condition: InspCondition; method: InspMethod; min_photos: number; max_photos: number; views: string[]; notes?: string | null }
+export interface InspectionRule extends InspectionRuleIn { id: string; updated_by_name: string | null; updated_at: string | null }
+export interface LockedQuote { insurer: string; policy_type: string | null; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number; covers: string[]; valid_until: string | null }
+export interface InspPhoto { id: string; view: string; file_name: string; uploaded_at: string }
+export interface InspLink { link_url: string | null; reference: string | null; sent_via: string | null; sent_to: string | null; delivery: string | null; by_name: string | null; at: string | null }
+export interface Inspection { method: InspMethod | null; status: InspStatus; reason: string; rule_id: string | null; min_photos: number; max_photos: number; views: string[]; photos: InspPhoto[]; link: InspLink | null; completed_by_name: string | null; completed_at: string | null; remarks: string | null }
+export interface Payment { mode: string | null; reference: string | null; amount: number | null }
+export interface ConfirmIn { source: "app" | "qr"; calc_quote_id?: string | null; insurer?: string | null; quote_request_id?: string | null; quote_id?: string | null }
+export interface IssuanceRequest {
+  id: string; number: string; source: "app" | "qr"; quote_ref: string; calc_quote_id: string | null; calc_revision: number | null; quote_request_id: string | null; agent_id: string; agent_name: string | null;
+  branch: string | null; bundle_id: string | null; customer: Record<string, string | null>; vehicle: Record<string, unknown>; quote: LockedQuote; confirmed_by_name: string; confirmed_at: string;
+  inspection: Inspection; payment: Payment; status: "confirmed" | "open"; submitted_at: string | null; submitted_by_name: string | null; assigned_to_id: string | null; assigned_to_name: string | null;
+  timeline: Record<string, string | null>[]; created_at: string; updated_at: string;
+}
+export interface IssuanceRow { id: string; number: string; quote_ref: string; customer_name: string | null; reg_no: string | null; insurer: string; total_premium: number; agent_name: string | null; inspection_status: InspStatus; status: string; updated_at: string }
+export interface CustomerIn { name?: string | null; mobile?: string | null; email?: string | null; address?: string | null }
+export interface LinkIn { link_url?: string | null; reference?: string | null; sent_via: "WhatsApp" | "SMS" | "Email" | "Phone call" | "Insurer sent directly"; sent_to?: string | null }
+export interface InspDecideIn { method: InspMethod | null; reason: string }
+export interface RemarksIn { remarks?: string | null }
+
+// ---- Forgot password OTP — mirrors backend/routers/password_otp.py ----
+export interface ForgotIn { username: string }
+export interface ForgotOut { sent: boolean; message: string; mobile_hint: string | null }
+export interface ResetIn { username: string; code: string; new_password: string }
+export interface MobileIn { mobile: string }
