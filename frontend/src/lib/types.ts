@@ -2590,3 +2590,33 @@ export interface RateChangeAlert {
   kind: "up" | "down" | "new" | "removed" | "changed"; old: RateValues | null; new: RateValues | null; effective_from: string; created_at: string; read_at: string | null;
 }
 export interface AlertReadIn { ids: string[] }
+
+// ---- Quotation workflow Phase 1 — mirrors backend/models/quote_flow.py ----
+export type DocSlot = "rc_front" | "rc_back" | "previous_policy" | "fitness" | "permit" | "puc" | "invoice" | "inspection" | "other";
+export type QRStatus = "open" | "working" | "info_needed" | "completed" | "cancelled";
+export interface DocFile { id: string; slot: DocSlot; file_name: string; size: number; mime: string; ocr_status: "pending" | "done" | "failed"; ocr_error: string | null; doc_type: string | null; uploaded_at: string; uploaded_by_name: string | null }
+export interface OcrField { key: string; label: string; group: "vehicle" | "previous" | "other"; value: string | null; original: string | null; confidence: number | null; source: string | null; corrected: boolean; missing: boolean; uncertain: boolean }
+export interface DocBundle { id: string; owner_id: string; agent_id: string | null; files: DocFile[]; fields: OcrField[]; processing: boolean; verified: boolean; verified_at: string | null; verified_by_name: string | null; created_at: string }
+export interface BundleIn { agent_id?: string | null }
+export interface FieldsIn { values: Record<string, string | null> }
+export interface TimelineEvent { at: string; by_name: string; role: string; event: string; from_status: string | null; to_status: string | null; remarks: string | null; ref: string | null }
+export interface QRMessage { id: string; at: string; by_id: string; by_name: string; role: string; kind: "query" | "reply" | "note"; text: string }
+export interface InsurerQuoteFile { id: string; insurer: string; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number; covers: string[]; policy_type: string | null; valid_until: string | null; file_name: string | null; has_file: boolean; uploaded_by_name: string; uploaded_at: string }
+export interface QRCustomer { name: string; mobile?: string | null; email?: string | null; customer_type: "Individual" | "Corporate" }
+export interface QuoteRequestIn { agent_id?: string | null; bundle_id?: string | null; customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks?: string | null; priority: "Normal" | "High" }
+export interface QRDetailsIn { customer?: QRCustomer; vehicle?: Record<string, unknown>; preferred_insurers?: string[]; addons?: string[]; remarks?: string | null; priority?: "Normal" | "High" }
+export interface QRMessageIn { kind: "query" | "reply" | "note"; text: string }
+export interface QRSelectIn { quote_id: string }
+export interface QRStatusIn { remarks?: string | null }
+export interface QuoteRequest {
+  id: string; number: string; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
+  customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks: string | null; priority: "Normal" | "High"; status: QRStatus;
+  assigned_to_id: string | null; assigned_to_name: string | null; assigned_at: string | null; quotes: InsurerQuoteFile[]; selected_quote_id: string | null; selected_at: string | null;
+  selected_by_name: string | null; messages: QRMessage[]; timeline: TimelineEvent[]; created_at: string; updated_at: string;
+}
+export interface QRRow { id: string; number: string; customer_name: string; reg_no: string | null; product: string | null; agent_name: string | null; assigned_to_name: string | null; priority: string; status: QRStatus; quotes: number; selected_insurer: string | null; created_at: string; updated_at: string }
+export interface QRPage { items: QRRow[]; total: number; counts: Record<string, number> }
+export interface QuoteReadOut { insurer: string | null; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number | null; covers: string[]; policy_type: string | null }
+export interface AppNotification { id: string; title: string; body: string | null; link: string | null; kind: string; read_at: string | null; created_at: string }
+export interface NotificationList { items: AppNotification[]; unread: number }
+export interface NotifReadIn { ids: string[] }

@@ -209,3 +209,35 @@ async def extract_addon_quote(file_path: str, mime: str, session_id: str) -> dic
         except (asyncio.TimeoutError, TimeoutError) as e:
             last = e
     raise RuntimeError(f"OCR timed out ({OCR_ATTEMPTS} attempts)") from last
+
+
+DOC_SYSTEM = QUOTE_SYSTEM
+DOC_PROMPT = """Read the attached Indian motor-vehicle document (RC front / back, previous insurance policy, fitness certificate, permit, PUC, invoice,
+inspection report or other) and return ONLY JSON:
+{"doc_type": "rc" | "previous_policy" | "fitness" | "permit" | "puc" | "invoice" | "inspection" | "other",
+ "fields": {"<key>": {"value": <value or null>, "confidence": <0..1>}}}
+Keys (include only those printed on THIS document; never guess):
+reg_no, owner_name, registration_date, mfg_year, make, model, variant, engine_no, chassis_no, cc, fuel, seating_capacity, gvw, vehicle_category,
+prev_insurer, prev_policy_number, prev_policy_type, prev_start_date, prev_expiry_date, prev_ncb, prev_claim, prev_idv, prev_addons,
+fitness_valid_upto, permit_no, permit_valid_upto, puc_valid_upto, invoice_value.
+Rules: dates YYYY-MM-DD as printed (never print / download timestamps). mfg_year 4 digits. reg_no upper case without spaces.
+fuel one of Petrol, Diesel, CNG, LPG, Electric, Hybrid. vehicle_category one of Private Car, Two Wheeler, PCV, GCV, Misc D.
+prev_policy_type one of Package, Standalone OD, Liability. prev_ncb number (20 for 20%). prev_claim "Yes" / "No" only when printed (NCB > 0 alone is NOT a claim status).
+prev_addons = comma-separated add-on cover names. Numbers plain (no commas / ₹). confidence = how clearly the value is printed (1 = certain)."""
+
+
+async def extract_vehicle_doc(file_path: str, mime: str, session_id: str) -> dict:
+    """Quotation workflow documents (RC / previous policy / other) → doc_type + per-field value & confidence."""
+    def run() -> dict:
+        async def go() -> dict:
+            chat = LlmChat(api_key=os.environ["EMERGENT_LLM_KEY"], session_id=session_id, system_message=DOC_SYSTEM).with_model(MODEL_PROVIDER, MODEL_NAME)
+            msg = UserMessage(text=DOC_PROMPT, file_contents=[FileContentWithMimeType(mime_type=mime, file_path=file_path)])
+            return _parse_json(await asyncio.wait_for(chat.send_message(msg), timeout=QUOTE_TIMEOUT_S))
+        return asyncio.run(go())
+    last: Exception = RuntimeError("OCR failed")
+    for _ in range(OCR_ATTEMPTS):
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(run), timeout=QUOTE_TIMEOUT_S + 10)
+        except (asyncio.TimeoutError, TimeoutError) as e:
+            last = e
+    raise RuntimeError(f"OCR timed out ({OCR_ATTEMPTS} attempts)") from last

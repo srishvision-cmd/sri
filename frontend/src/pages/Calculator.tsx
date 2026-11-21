@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { Bike, Bus, Car, Check, ChevronDown, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X } from "lucide-react";
+import { Bike, Bus, Car, Check, ChevronDown, Eye, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X, Zap } from "lucide-react";
+import { QuoteDocsPanel } from "@/components/QuoteDocsPanel";
+import { QuoteRequestDialog } from "@/components/QuoteRequestDialog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +17,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
 import { eligibleList } from "@/lib/types";
-import type { VehicleMasterRow, GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
+import type { OcrField, VehicleMasterRow, GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
 import { AddonPricingSection, ageBand } from "@/components/AddonPricing";
 import { depreciationFor, idvFrom, vehicleAgeMonths } from "@/lib/depreciation";
@@ -182,6 +184,11 @@ export default function Calculator() {
   const [portalEdit, setPortalEdit] = useState(false);
   const [addonEdit, setAddonEdit] = useState(false);
   const [yearAuto, setYearAuto] = useState(true);
+  const [bundleId, setBundleIdRaw] = useState<string | null>(() => (editId ? null : sessionStorage.getItem("calc-docs-bundle")));  // Step 1 documents (AI OCR) — survive a page refresh
+  const setBundleId = (id: string | null) => { setBundleIdRaw(id); if (id) sessionStorage.setItem("calc-docs-bundle", id); else sessionStorage.removeItem("calc-docs-bundle"); };
+  const [docsVerified, setDocsVerified] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [pickedQuote, setPickedQuote] = useState<string | null>(null);  // App Quote: insurer chosen in the comparison
   const skipLoad = useRef(false);  // Manufacturing Year is blank or still derived from the Registration Date
 
   useEffect(() => {
@@ -375,7 +382,7 @@ export default function Calculator() {
     setPdfPick([]); setPortalEdit(false); setAddonEdit(false); setOtherMake(false); setOtherModel(false); setIdvManual(false); setYearAuto(true);
     qc.removeQueries({ queryKey: ["calc-preview"] });
   };
-  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); nav("/calculator"); };
+  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setDocsVerified(false); setPickedQuote(null); nav("/calculator"); };
   /** Clear All: clean new quotation for the current product — the active form only; saved quotes, masters and insurer memory are untouched. */
   const clearAll = () => {
     const snap = { v, ins, savedId, agentId, pdfPick, yearAuto, idvManual, otherMake, otherModel, editId };
@@ -402,6 +409,31 @@ export default function Calculator() {
     const code = m ? `${m[1]}${m[2].padStart(2, "0")}` : null;
     const loc = code ? meta.data?.rto_locations?.[code] ?? meta.data?.rto_states?.[code.slice(0, 2)] ?? null : null;
     setV((p) => ({ ...p, reg_no: reg, rto_code: code, rto_location: loc }));
+  };
+  /** Verified OCR details → quotation form (only filled where the document has a value; product category switched when the RC says so). */
+  const applyOcr = (fields: OcrField[]) => {
+    const f = Object.fromEntries(fields.filter((x) => x.value).map((x) => [x.key, x.value as string]));
+    const n = (x?: string) => { const k = Number(String(x ?? "").replace(/[^0-9.]/g, "")); return x && Number.isFinite(k) && k > 0 ? k : null; };
+    const cat = f.vehicle_category as CalcProduct | undefined;
+    if (cat && cat !== v.product_type && (meta.data?.product_subcategories?.[cat] ?? []).length) switchProduct(cat);
+    if (f.reg_no) setReg(f.reg_no);
+    const slabs = settings?.ncb_slabs ?? [0];
+    const ncb = n(f.prev_ncb);
+    setV((p) => ({
+      ...p,
+      ...(f.reg_no ? { vehicle_status: "Registered" as const } : {}),
+      ...(f.registration_date ? { registration_date: f.registration_date.slice(0, 10) } : {}),
+      ...(n(f.mfg_year) ? { manufacture_year: n(f.mfg_year) } : {}),
+      ...(f.make ? { make: f.make } : {}), ...(f.model ? { model: f.model } : {}), ...(f.variant ? { variant: f.variant } : {}),
+      ...(f.fuel ? { fuel: f.fuel } : {}), ...(n(f.cc) ? { cc: n(f.cc) } : {}), ...(n(f.seating_capacity) ? { seating: n(f.seating_capacity) } : {}),
+      ...(n(f.gvw) ? { gvw: n(f.gvw), gvw_actual: n(f.gvw) } : {}),
+      ...(f.engine_no ? { engine_no: f.engine_no } : {}), ...(f.chassis_no ? { chassis_no: f.chassis_no } : {}),
+      ...(f.owner_name && !p.customer_name.trim() ? { customer_name: f.owner_name } : {}),
+      ...(f.prev_ncb != null && f.prev_ncb !== "" && slabs.includes(ncb ?? 0) ? { previous_ncb: ncb ?? 0 } : {}),
+      ...(f.prev_claim ? { claim_last_year: /^y/i.test(f.prev_claim) } : {}),
+      ...(f.prev_expiry_date ? { previous_policy_expiry: f.prev_expiry_date.slice(0, 10) } : {}),
+    }));
+    setDocsVerified(true);
   };
   const subcats = meta.data?.product_subcategories?.[v.product_type] ?? [];
   // rating inputs built from the TP master in force (1-year rows): CC / kW bands and GVW bands
@@ -527,6 +559,8 @@ export default function Calculator() {
 
   return (
     <div className="-m-2 space-y-3 bg-[#F4F7FC] p-2 animate-rise" data-testid="calculator-page">
+      <QuoteRequestDialog open={qrOpen} onOpenChange={setQrOpen} v={v} bundleId={bundleId} agentId={agentId} needAgent={me.role !== "agent"}
+        insurers={insurers.map((i) => i.name)} addonCovers={meta.data?.addon_covers ?? []} />
       {/* header */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <FileText className="size-9 text-[#1D4ED8]" strokeWidth={1.6} />
@@ -537,10 +571,30 @@ export default function Calculator() {
         <div className="flex max-w-full flex-wrap gap-2">
         <Button variant="outline" size="sm" data-testid="calc-save-draft-top" disabled={!ins.length || save.isPending} onClick={doSave}><Save className="size-4" /> Save Draft</Button>
         <Button variant="outline" size="sm" data-testid="calc-load-previous" onClick={() => nav("/calculator/quotes")}><FolderOpen className="size-4" /> Load from Previous</Button>
+        <Button size="sm" data-testid="calc-new-quote-request" onClick={() => setQrOpen(true)} className="bg-[#0F2747] text-white hover:bg-[#1E3A8A]"><Send className="size-4" /> New Quote Request</Button>
         {pdfUrl(false) ? <Button size="sm" data-testid="calc-pdf-top" disabled={pdfBusy} onClick={() => getPdf(false)} className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><FileDown className="size-4" /> {pdfBusy ? "Preparing…" : "Generate PDF (Selected)"}</Button>
           : <Button size="sm" disabled className="bg-[#1D4ED8] text-white" data-testid="calc-pdf-top-disabled" title="Save the quotation first"><FileDown className="size-4" /> Generate PDF (Selected)</Button>}
         </div>
       </div>
+
+      {/* workflow steps (Phase 1 live: 1–3; Confirm / Inspection / Issued come in the next phases) */}
+      <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-6" data-testid="calc-steps">
+        {([["Upload Documents & AI OCR", docsVerified, true], ["Vehicle Details & Quote", !!v.product_code && quotes.some((q) => q.status === "ok"), true],
+          ["Compare Insurance Companies", !!pickedQuote, true], ["Confirm Quote & Policy Issuance", false, false], ["Inspection & Approval", false, false], ["Policy Issued", false, false]] as [string, boolean, boolean][]).map(([t, ok, live], i) => (
+          <li key={t} data-testid={`calc-step-${i + 1}`} className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] transition-colors duration-150", ok ? "border-green-300 bg-green-50" : live ? "border-[#BFD3F2] bg-white" : "border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#94A3B8]")}>
+            <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-bold", ok ? "bg-green-600 text-white" : live ? "bg-[#1D4ED8] text-white" : "bg-[#CBD5E1] text-white")}>{ok ? <Check className="size-3.5" /> : i + 1}</span>
+            <span className="font-semibold leading-tight">{t}{!live && <span className="block text-[10px] font-normal">next phase</span>}</span>
+          </li>
+        ))}
+      </ol>
+
+      <Card title="Upload Documents (AI OCR)" sub="RC / Previous insurance / Other documents" testId="calc-docs-card"
+        right={<div className="flex rounded-md border border-[#BFD3F2] p-0.5" role="radiogroup" aria-label="Quotation mode">
+          <span role="radio" aria-checked="true" data-testid="calc-mode-app" className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[12px] font-semibold text-white"><Zap className="size-3.5" /> App Quote (Compare & Generate)</span>
+          <button type="button" role="radio" aria-checked="false" data-testid="calc-mode-request" onClick={() => setQrOpen(true)} className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] transition-colors duration-150 hover:bg-[#EFF6FF]"><Send className="size-3.5" /> Quote Request (Send to Backoffice)</button>
+        </div>}>
+        <QuoteDocsPanel bundleId={bundleId} setBundleId={(id) => { setBundleId(id); setDocsVerified(false); }} agentId={agentId} onApply={applyOcr} />
+      </Card>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
         {/* 1 — Vehicle & Customer */}
@@ -777,11 +831,44 @@ export default function Calculator() {
                 : <Button variant="outline" disabled className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-preview-pdf-disabled">Preview PDF</Button>}
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-save-draft" disabled={!ins.length || save.isPending} onClick={doSave}>{savedId ? "Save Changes (new revision)" : "Save Draft"}</Button>
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-reset" onClick={reset}>Reset Form</Button>
-              <Button variant="outline" className="w-full text-xs" disabled data-testid="calc-send-quote-request" title="Disabled until separately approved"><Send className="size-3.5" /> Send Quote Request (not enabled)</Button>
-              <Button variant="outline" className="w-full text-xs" disabled data-testid="calc-issuance-request" title="Disabled until separately approved"><ShieldCheck className="size-3.5" /> Policy Issuance Request (not enabled)</Button>
+              <Button variant="outline" className="w-full border-[#0F2747] text-[#0F2747]" data-testid="calc-send-quote-request" onClick={() => setQrOpen(true)}><Send className="size-3.5" /> Send Quote Request to Backoffice</Button>
+              <Button variant="outline" className="w-full text-xs" disabled data-testid="calc-issuance-request" title="Policy Issuance Request comes in Phase 2"><ShieldCheck className="size-3.5" /> Policy Issuance Request (Phase 2)</Button>
             </div>
           </Card>
         </div>
+
+        {/* App Quote: compact comparison + select one insurer */}
+        {quotes.some((q) => q.status === "ok") && (
+          <Card title="Quotation Comparison" sub={`(${quotes.filter((q) => q.status === "ok").length} Insurance Companies)`} testId="calc-quote-compare" className="lg:col-span-2">
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]" data-testid="calc-quote-compare-table">
+                <thead className="bg-[#F8FAFC] text-left text-[11px] text-[#64748B]"><tr>{["", "Insurance Company", "IDV (₹)", "OD Premium (net, ₹)", "TP Premium (₹)", "Add-on Premium (₹)", "GST (₹)", "Total Premium (₹)", "Important Covers", ""].map((h, i) => <th key={i} className="px-2 py-1.5 font-medium">{h}</th>)}</tr></thead>
+                <tbody>
+                  {[...quotes].filter((q) => q.status === "ok").sort((a, b) => a.breakdown.final_premium - b.breakdown.final_premium).map((q) => (
+                    <tr key={q.insurer} className={cn("cursor-pointer border-t border-[#E2E8F0] transition-colors duration-150 hover:bg-[#F8FAFF]", pickedQuote === q.insurer && "bg-[#EFF6FF]")} data-testid={`calc-compare-row-${slug(q.insurer)}`} onClick={() => setPickedQuote(q.insurer)}>
+                      <td className="px-2 py-1.5"><input type="radio" name="calc-pick" aria-label={`Select ${q.insurer}`} data-testid={`calc-compare-select-${slug(q.insurer)}`} checked={pickedQuote === q.insurer} onChange={() => setPickedQuote(q.insurer)} /></td>
+                      <td className="px-2 py-1.5 font-semibold">{q.insurer}{q.lowest_premium && <span className="ml-1 rounded bg-green-100 px-1 text-[10px] font-semibold text-green-700">Lowest</span>}</td>
+                      <td className="px-2 py-1.5 font-mono">{inr(v.idv ?? 0)}</td>
+                      <td className="px-2 py-1.5 font-mono">{inr(q.breakdown.net_od)}</td>
+                      <td className="px-2 py-1.5 font-mono">{inr(q.breakdown.tp)}</td>
+                      <td className="px-2 py-1.5 font-mono">{inr(q.breakdown.addons)}</td>
+                      <td className="px-2 py-1.5 font-mono">{inr(q.breakdown.gst)}</td>
+                      <td className="px-2 py-1.5 font-mono text-[14px] font-bold">{inr(q.breakdown.final_premium)}</td>
+                      <td className="px-2 py-1.5 text-[11px]">{q.inputs.selected_addons.join(", ") || "—"}</td>
+                      <td className="px-2 py-1.5">{savedId && <button type="button" aria-label="View PDF" data-testid={`calc-compare-pdf-${slug(q.insurer)}`} className="text-[#1D4ED8]" onClick={(e) => { e.stopPropagation(); apiGetOpen(`/calculator/quotes/${savedId}/pdf?insurers=${encodeURIComponent(q.insurer)}&inline=true`, "Quotation.pdf").catch((er) => toast.error(errorMessage(er))); }}><Eye className="size-4" /></button>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {pickedQuote && (() => { const q = qOf(pickedQuote); return q ? (
+              <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2" data-testid="calc-selected-quote">
+                <span className="text-[12px] text-[#475569]">Selected quote</span><b>{q.insurer}</b>
+                <span className="font-mono text-[16px] font-bold text-[#0F2747]">₹{inr(q.breakdown.final_premium)}</span>
+                <span className="text-[11px] text-[#64748B]">{savedId ? "Use View PDF / Generate PDF for the customer." : "Save Draft to generate the PDF."} Confirm Quote & Initiate Policy comes in Phase 2.</span>
+              </div>) : null; })()}
+          </Card>
+        )}
 
         {/* 3 — Premium comparison + add-on availability */}
         <Card n={3} title="Premium Comparison" sub="(Per Insurance Company)" testId="calc-comparison-card" className="lg:col-span-2"

@@ -1,0 +1,544 @@
+"""Quotation workflow — Phase 1.
+- Document bundles: RC front/back, previous policy, other documents → stored (object storage) + AI OCR → editable verification (AI value kept, correction stored separately).
+- Quote Requests: partner (or staff for a partner) → Backoffice queue → queries / replies → insurer quotation PDFs + premiums → completed → partner selects one.
+  Nothing here issues a policy, creates customer / policy masters or touches the calculator / commission logic.
+- In-app notifications (bell).
+Visibility: partner = own requests; backoffice = requests of their branch / assigned partners / assigned to them (all when they have neither branch nor
+assigned partners); admin = all; accounts = none. Unseen records → 404."""
+import logging
+import os
+import re
+import tempfile
+import uuid
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+
+from lib.auth import current_user, require_roles
+from lib.db import db
+from lib.notify import notify
+from lib.ocr import extract_motor_doc, extract_vehicle_doc
+from lib.storage import get_object, object_path, put_object
+from models.common import now_utc
+from models.quote_flow import (BundleIn, DocBundle, FieldsIn, InsurerQuoteFile, Notification, NotificationList, NotifReadIn, QRDetailsIn, QRMessageIn,
+                               QRPage, QRRow, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, QuoteRequestIn)
+from models.user import User
+
+router = APIRouter(tags=["quote-flow"])
+log = logging.getLogger(__name__)
+workers = require_roles("admin", "agent", "backoffice")
+staff = require_roles("admin", "backoffice")
+MIME = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+EXT = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+MAX = 15 * 1024 * 1024
+STATUS_WORD = {"open": "Open", "working": "Working on it", "info_needed": "Waiting for partner", "completed": "Quotes ready", "cancelled": "Cancelled"}
+
+FIELDS = [  # key, label, group
+    ("reg_no", "Registration No.", "vehicle"), ("owner_name", "Owner Name", "vehicle"), ("registration_date", "Registration Date", "vehicle"),
+    ("mfg_year", "Manufacturing Year", "vehicle"), ("make", "Make", "vehicle"), ("model", "Model", "vehicle"), ("variant", "Variant", "vehicle"),
+    ("engine_no", "Engine No.", "vehicle"), ("chassis_no", "Chassis No.", "vehicle"), ("cc", "Engine CC", "vehicle"), ("fuel", "Fuel Type", "vehicle"),
+    ("seating_capacity", "Seating Capacity", "vehicle"), ("gvw", "GVW (kg)", "vehicle"), ("vehicle_category", "Vehicle Category", "vehicle"),
+    ("prev_insurer", "Previous Insurer", "previous"), ("prev_policy_number", "Previous Policy No.", "previous"), ("prev_policy_type", "Previous Policy Type", "previous"),
+    ("prev_start_date", "Previous Policy Start", "previous"), ("prev_expiry_date", "Previous Policy Expiry", "previous"), ("prev_ncb", "Previous Year NCB %", "previous"),
+    ("prev_claim", "Claim in Previous Year", "previous"), ("prev_idv", "Previous IDV", "previous"), ("prev_addons", "Previous Add-on Covers", "previous"),
+    ("fitness_valid_upto", "Fitness Valid Upto", "other"), ("permit_no", "Permit No.", "other"), ("permit_valid_upto", "Permit Valid Upto", "other"),
+    ("puc_valid_upto", "PUC Valid Upto", "other"), ("invoice_value", "Invoice Value", "other"),
+]
+PRIORITY = {"vehicle": ["rc_front", "rc_back", "previous_policy", "invoice", "fitness", "permit", "puc", "inspection", "other"],
+            "previous": ["previous_policy", "other"], "other": ["fitness", "permit", "puc", "invoice", "inspection", "other", "rc_front", "rc_back"]}
+NEEDED = {"reg_no", "registration_date", "mfg_year", "make", "model", "fuel"}  # highlighted as missing when no document carries them
+
+
+def _now() -> str:
+    return now_utc().isoformat()
+
+
+def _ev(user: User, event: str, frm: Optional[str] = None, to: Optional[str] = None, remarks: Optional[str] = None, ref: Optional[str] = None) -> dict:
+    return {"at": _now(), "by_name": user.full_name, "role": user.role, "event": event, "from_status": frm, "to_status": to, "remarks": remarks, "ref": ref}
+
+
+async def _read_upload(f: UploadFile) -> tuple[bytes, str]:
+    mime = f.content_type if f.content_type in MIME else EXT.get(Path(f.filename or "").suffix.lower())
+    if mime not in MIME:
+        raise HTTPException(status_code=415, detail="Upload a PDF, JPG, JPEG, PNG or WEBP file")
+    data = await f.read()
+    if not data or len(data) > MAX:
+        raise HTTPException(status_code=400, detail="File is empty or larger than 15 MB")
+    return data, mime
+
+
+# ---------------- visibility ----------------
+def qr_scope(user: User) -> dict:
+    if user.role == "admin":
+        return {}
+    if user.role == "agent":
+        return {"agent_id": user.id}
+    if user.role == "backoffice":
+        ors: list = [{"assigned_to_id": user.id}]
+        if user.branch:
+            ors.append({"branch": user.branch})
+        if user.assigned_agent_ids:
+            ors.append({"agent_id": {"$in": user.assigned_agent_ids}})
+        return {} if not user.branch and not user.assigned_agent_ids else {"$or": ors}
+    return {"_id": None}  # accounts and anything else: nothing
+
+
+def _bo_sees(bo: dict, qr: dict) -> bool:
+    if not bo.get("branch") and not bo.get("assigned_agent_ids"):
+        return True
+    return qr.get("assigned_to_id") == bo["id"] or (bo.get("branch") and bo["branch"] == qr.get("branch")) or qr["agent_id"] in (bo.get("assigned_agent_ids") or [])
+
+
+async def _backoffice_for(qr: dict) -> List[str]:
+    bos = await db.users.find({"role": "backoffice", "active": {"$ne": False}}, {"_id": 0, "id": 1, "branch": 1, "assigned_agent_ids": 1}).to_list(2000)
+    ids = [b["id"] for b in bos if _bo_sees(b, qr)]
+    if not ids:  # nobody in backoffice covers this partner → admins
+        ids = [a["id"] for a in await db.users.find({"role": "admin", "active": {"$ne": False}}, {"_id": 0, "id": 1}).to_list(100)]
+    return ids
+
+
+async def _load_qr(id: str, user: User) -> dict:
+    d = await db.quote_requests.find_one({"$and": [{"id": id}, qr_scope(user)]}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="Quote request not found")
+    return d
+
+
+async def _load_bundle(id: str, user: User) -> dict:
+    b = await db.quote_docs.find_one({"id": id}, {"_id": 0})
+    if not b:
+        raise HTTPException(status_code=404, detail="Documents not found")
+    if user.role == "admin" or b["owner_id"] == user.id or (user.role == "agent" and b.get("agent_id") == user.id):
+        return b
+    if user.role == "backoffice" and await db.quote_requests.find_one({"$and": [{"bundle_id": id}, qr_scope(user)]}, {"_id": 1}):
+        return b
+    raise HTTPException(status_code=404, detail="Documents not found")
+
+
+# ---------------- documents + OCR ----------------
+def _merge(b: dict) -> list:
+    """Per field: correction wins; else the AI value from the highest-priority document that has it."""
+    reads = {f["id"]: f for f in b.get("files", []) if f.get("ocr_status") == "done"}
+    corr = b.get("corrections", {})
+    out = []
+    for key, label, group in FIELDS:
+        ai = None
+        for slot in PRIORITY[group]:
+            for f in b.get("files", []):
+                if f["slot"] != slot or f["id"] not in reads:
+                    continue
+                cell = (f.get("extracted") or {}).get(key)
+                if cell and cell.get("value") not in (None, ""):
+                    ai = {"value": str(cell["value"]), "confidence": cell.get("confidence"), "source": f["file_name"]}
+                    break
+            if ai:
+                break
+        val = corr.get(key) if key in corr else (ai or {}).get("value")
+        conf = (ai or {}).get("confidence")
+        out.append({"key": key, "label": label, "group": group, "value": val, "original": (ai or {}).get("value"), "confidence": conf,
+                    "source": (ai or {}).get("source"), "corrected": key in corr, "missing": key in NEEDED and not val,
+                    "uncertain": bool(ai) and key not in corr and conf is not None and conf < 0.7})
+    return out
+
+
+def _bundle_out(b: dict) -> DocBundle:
+    files = [{k: v for k, v in f.items() if k not in ("extracted", "storage_path")} for f in b.get("files", [])]
+    return DocBundle(**{**b, "files": files, "fields": _merge(b), "processing": any(f["ocr_status"] == "pending" for f in files)})
+
+
+async def _ocr_file(bundle_id: str, fid: str, data: bytes, mime: str) -> None:
+    fd, path = tempfile.mkstemp(suffix=MIME[mime])
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        raw = await extract_vehicle_doc(path, mime, f"qdoc-{fid[:8]}")
+        fields = raw.get("fields") or {}
+        clean = {}
+        for k, cell in fields.items():
+            if not isinstance(cell, dict):
+                cell = {"value": cell, "confidence": None}
+            v = cell.get("value")
+            if v in (None, "", "null"):
+                continue
+            if k == "reg_no":
+                v = re.sub(r"[^A-Z0-9]", "", str(v).upper())
+            try:
+                c = float(cell["confidence"]) if cell.get("confidence") is not None else None
+            except (TypeError, ValueError):
+                c = None
+            clean[k] = {"value": v, "confidence": c}
+        await db.quote_docs.update_one({"id": bundle_id, "files.id": fid}, {"$set": {"files.$.ocr_status": "done", "files.$.extracted": clean,
+                                                                                     "files.$.doc_type": raw.get("doc_type"), "verified": False}})
+    except Exception as e:  # noqa: BLE001 — a failed read is shown on the file row; the user can enter details by hand
+        log.warning(f"quote doc OCR failed {fid}: {e}")
+        await db.quote_docs.update_one({"id": bundle_id, "files.id": fid}, {"$set": {"files.$.ocr_status": "failed", "files.$.ocr_error": str(e)[:200]}})
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+@router.post("/quote-docs", response_model=DocBundle)
+async def create_bundle(body: BundleIn, user: User = Depends(workers)):
+    b = {"id": str(uuid.uuid4()), "owner_id": user.id, "agent_id": user.id if user.role == "agent" else body.agent_id, "files": [], "corrections": {},
+         "verified": False, "created_at": _now()}
+    await db.quote_docs.insert_one(dict(b))
+    return _bundle_out(b)
+
+
+@router.get("/quote-docs/{id}", response_model=DocBundle)
+async def get_bundle(id: str, user: User = Depends(current_user)):
+    return _bundle_out(await _load_bundle(id, user))
+
+
+@router.post("/quote-docs/{id}/files", response_model=DocBundle)
+async def add_file(id: str, background: BackgroundTasks, slot: str = Form(...), replace_id: str = Form(""), file: UploadFile = File(...),
+                   user: User = Depends(workers)):
+    b = await _load_bundle(id, user)
+    if slot not in ("rc_front", "rc_back", "previous_policy", "fitness", "permit", "puc", "invoice", "inspection", "other"):
+        raise HTTPException(status_code=400, detail="Unknown document type")
+    if len(b.get("files", [])) >= 20 and not replace_id:
+        raise HTTPException(status_code=400, detail="Up to 20 documents per quotation")
+    data, mime = await _read_upload(file)
+    fid = str(uuid.uuid4())
+    path = object_path(b["owner_id"], f"quote-docs/{fid}", MIME[mime])
+    await put_object(path, data, mime)
+    row = {"id": fid, "slot": slot, "file_name": (file.filename or "document")[:120], "size": len(data), "mime": mime, "ocr_status": "pending",
+           "storage_path": path, "uploaded_at": _now(), "uploaded_by_name": user.full_name}
+    if replace_id:
+        await db.quote_docs.update_one({"id": id}, {"$pull": {"files": {"id": replace_id}}})
+    await db.quote_docs.update_one({"id": id}, {"$push": {"files": row}, "$set": {"verified": False}})
+    background.add_task(_ocr_file, id, fid, data, mime)
+    return _bundle_out(await db.quote_docs.find_one({"id": id}, {"_id": 0}))
+
+
+@router.delete("/quote-docs/{id}/files/{fid}", response_model=DocBundle)
+async def delete_file(id: str, fid: str, user: User = Depends(workers)):
+    await _load_bundle(id, user)
+    await db.quote_docs.update_one({"id": id}, {"$pull": {"files": {"id": fid}}, "$set": {"verified": False}})  # stored object kept (soft)
+    return _bundle_out(await db.quote_docs.find_one({"id": id}, {"_id": 0}))
+
+
+@router.get("/quote-docs/{id}/files/{fid}/content")
+async def file_content(id: str, fid: str, user: User = Depends(current_user)):
+    b = await _load_bundle(id, user)
+    f = next((x for x in b.get("files", []) if x["id"] == fid), None)
+    if not f:
+        raise HTTPException(status_code=404, detail="Document not found")
+    data, _ = await get_object(f["storage_path"])
+    return Response(content=data, media_type=f["mime"], headers={"Content-Disposition": f'inline; filename="{f["file_name"]}"'})
+
+
+@router.put("/quote-docs/{id}/fields", response_model=DocBundle)
+async def correct_fields(id: str, body: FieldsIn, user: User = Depends(workers)):
+    b = await _load_bundle(id, user)
+    keys = {k for k, _, _ in FIELDS}
+    corr = dict(b.get("corrections", {}))
+    for k, v in body.values.items():
+        if k not in keys:
+            continue
+        v = (v or "").strip()
+        if k == "reg_no":
+            v = re.sub(r"[^A-Z0-9]", "", v.upper())
+        ai = next((f["original"] for f in _merge(b) if f["key"] == k), None)
+        if v == (ai or "") or (not v and not ai):
+            corr.pop(k, None)  # same as the AI value → no correction
+        else:
+            corr[k] = v or None
+    await db.quote_docs.update_one({"id": id}, {"$set": {"corrections": corr, "verified": False}})
+    return _bundle_out(await db.quote_docs.find_one({"id": id}, {"_id": 0}))
+
+
+@router.post("/quote-docs/{id}/verify", response_model=DocBundle)
+async def verify_bundle(id: str, user: User = Depends(workers)):
+    b = _bundle_out(await _load_bundle(id, user))
+    if b.processing:
+        raise HTTPException(status_code=409, detail="AI is still reading a document — wait for it to finish")
+    if not b.files:
+        raise HTTPException(status_code=400, detail="Upload at least one document first")
+    await db.quote_docs.update_one({"id": id}, {"$set": {"verified": True, "verified_at": _now(), "verified_by_name": user.full_name}})
+    return _bundle_out(await db.quote_docs.find_one({"id": id}, {"_id": 0}))
+
+
+# ---------------- quote requests ----------------
+async def _number() -> str:
+    c = await db.counters.find_one_and_update({"_id": "quote_request"}, {"$inc": {"seq": 1}}, upsert=True, return_document=True)
+    return f"QR-{now_utc().strftime('%y%m%d')}-{c['seq']:05d}"
+
+
+def _qr_out(d: dict) -> QuoteRequest:
+    return QuoteRequest(**d)
+
+
+@router.post("/quote-requests", response_model=QuoteRequest)
+async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
+    agent_id = user.id if user.role == "agent" else body.agent_id
+    if not agent_id:
+        raise HTTPException(status_code=400, detail="Select the partner this quote request is for")
+    agent = await db.users.find_one({"id": agent_id, "role": "agent"}, {"_id": 0, "id": 1, "full_name": 1, "branch": 1})
+    if not agent:
+        raise HTTPException(status_code=400, detail="Partner not found")
+    if user.role == "backoffice" and not _bo_sees(user.model_dump(), {"agent_id": agent_id, "branch": agent.get("branch"), "assigned_to_id": None}):
+        raise HTTPException(status_code=403, detail="This partner is not assigned to you")
+    v = body.vehicle or {}
+    if not v.get("product_type"):
+        raise HTTPException(status_code=400, detail="Select the Product Category")
+    if not (v.get("reg_no") or v.get("rto_code")):
+        raise HTTPException(status_code=400, detail="Enter the Registration No. or RTO Code")
+    if body.bundle_id:
+        await _load_bundle(body.bundle_id, user)
+    now = _now()
+    doc = {"id": str(uuid.uuid4()), "number": await _number(), "agent_id": agent_id, "agent_name": agent["full_name"], "branch": agent.get("branch"),
+           "created_by_id": user.id, "created_by_name": user.full_name, "bundle_id": body.bundle_id, "customer": body.customer.model_dump(), "vehicle": v,
+           "preferred_insurers": body.preferred_insurers, "addons": body.addons, "remarks": (body.remarks or "").strip() or None, "priority": body.priority,
+           "status": "open", "assigned_to_id": None, "assigned_to_name": None, "assigned_at": None, "quotes": [], "selected_quote_id": None,
+           "selected_at": None, "selected_by_name": None, "messages": [], "timeline": [_ev(user, "Quote request submitted", None, "open", body.remarks)],
+           "created_at": now, "updated_at": now}
+    await db.quote_requests.insert_one(dict(doc))
+    await notify(await _backoffice_for(doc), "qr_submitted", doc["id"], f"New quote request {doc['number']}",
+                 f"{agent['full_name']} · {body.customer.name} · {v.get('reg_no') or v.get('rto_code')}{' · HIGH priority' if body.priority == 'High' else ''}",
+                 f"/quote-requests/{doc['id']}", skip=user.id)
+    return _qr_out(doc)
+
+
+@router.get("/quote-requests", response_model=QRPage)
+async def list_qr(q: str = "", status: str = "", priority: str = "", page: int = 1, limit: int = 20, user: User = Depends(current_user)):
+    base = qr_scope(user)
+    conds: list = [base]
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        conds.append({"$or": [{"number": rx}, {"customer.name": rx}, {"vehicle.reg_no": rx}, {"agent_name": rx}]})
+    if priority in ("Normal", "High"):
+        conds.append({"priority": priority})
+    counts = {s: 0 for s in STATUS_WORD}
+    async for r in db.quote_requests.aggregate([{"$match": {"$and": conds}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
+        counts[r["_id"]] = r["n"]
+    if status in STATUS_WORD:
+        conds.append({"status": status})
+    flt = {"$and": conds}
+    limit = max(1, min(limit, 100))
+    total = await db.quote_requests.count_documents(flt)
+    docs = await db.quote_requests.find(flt, {"_id": 0, "messages": 0, "timeline": 0}).sort([("priority", 1), ("updated_at", -1)]) \
+        .skip((max(page, 1) - 1) * limit).limit(limit).to_list(limit)
+    items = []
+    for d in docs:
+        sel = next((x for x in d.get("quotes", []) if x["id"] == d.get("selected_quote_id")), None)
+        items.append(QRRow(id=d["id"], number=d["number"], customer_name=d["customer"]["name"], reg_no=d["vehicle"].get("reg_no") or d["vehicle"].get("rto_code"),
+                           product=d["vehicle"].get("product_code") or d["vehicle"].get("product_type"), agent_name=d.get("agent_name"),
+                           assigned_to_name=d.get("assigned_to_name"), priority=d["priority"], status=d["status"], quotes=len(d.get("quotes", [])),
+                           selected_insurer=sel["insurer"] if sel else None, created_at=d["created_at"], updated_at=d["updated_at"]))
+    return QRPage(items=items, total=total, counts=counts)
+
+
+@router.get("/quote-requests/{id}", response_model=QuoteRequest)
+async def get_qr(id: str, user: User = Depends(current_user)):
+    d = await _load_qr(id, user)
+    if user.role == "backoffice" and d["status"] == "open":  # Backoffice opening an Open request → Working on it, assigned to them
+        now = _now()
+        res = await db.quote_requests.update_one({"id": id, "status": "open"}, {"$set": {"status": "working", "assigned_to_id": user.id, "assigned_to_name": user.full_name,
+                                                                                       "assigned_at": now, "updated_at": now},
+                                                                              "$push": {"timeline": _ev(user, "Backoffice started working", "open", "working")}})
+        if res.modified_count:
+            await notify([d["agent_id"], d["created_by_id"]], "qr_working", id, f"{d['number']}: Backoffice is working on it", user.full_name, f"/quote-requests/{id}")
+            d = await _load_qr(id, user)
+    return _qr_out(d)
+
+
+@router.put("/quote-requests/{id}", response_model=QuoteRequest)
+async def edit_qr(id: str, body: QRDetailsIn, user: User = Depends(workers)):
+    d = await _load_qr(id, user)
+    if d["status"] in ("completed", "cancelled"):
+        raise HTTPException(status_code=409, detail="This request is closed — details can no longer be changed")
+    upd = {k: (v.model_dump() if hasattr(v, "model_dump") else v) for k, v in body.model_dump(exclude_none=True).items()}
+    if body.customer:
+        upd["customer"] = body.customer.model_dump()
+    if "vehicle" in upd:
+        upd["vehicle"] = {**d["vehicle"], **upd["vehicle"]}
+    if not upd:
+        return _qr_out(d)
+    changed = ", ".join(k.replace("_", " ") for k in upd)
+    await db.quote_requests.update_one({"id": id}, {"$set": {**upd, "updated_at": _now()}, "$push": {"timeline": _ev(user, "Details updated", remarks=changed)}})
+    return _qr_out(await _load_qr(id, user))
+
+
+@router.post("/quote-requests/{id}/messages", response_model=QuoteRequest)
+async def add_message(id: str, body: QRMessageIn, user: User = Depends(workers)):
+    d = await _load_qr(id, user)
+    if d["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="This request is cancelled")
+    if body.kind == "query" and user.role == "agent":
+        raise HTTPException(status_code=403, detail="Only Backoffice can ask the partner for information")
+    msg = {"id": str(uuid.uuid4()), "at": _now(), "by_id": user.id, "by_name": user.full_name, "role": user.role, "kind": body.kind, "text": body.text.strip()}
+    st = d["status"]
+    new = "info_needed" if body.kind == "query" and st in ("open", "working") else "working" if body.kind == "reply" and st == "info_needed" else st
+    sets = {"updated_at": msg["at"], "status": new}
+    if body.kind == "query" and not d.get("assigned_to_id"):
+        sets.update(assigned_to_id=user.id, assigned_to_name=user.full_name, assigned_at=msg["at"])
+    word = {"query": "Information requested from partner", "reply": "Partner replied", "note": "Note added"}[body.kind]
+    await db.quote_requests.update_one({"id": id}, {"$set": sets, "$push": {"messages": msg, "timeline": _ev(user, word, st if new != st else None,
+                                                                                                         new if new != st else None, body.text.strip()[:300])}})
+    if body.kind == "query":
+        await notify([d["agent_id"], d["created_by_id"]], "qr_query", id, f"{d['number']}: Backoffice needs information", body.text[:140], f"/quote-requests/{id}", skip=user.id)
+    else:
+        to = [d.get("assigned_to_id")] if d.get("assigned_to_id") else await _backoffice_for(d)
+        if user.role != "agent":
+            to = [d["agent_id"], d["created_by_id"]]
+        await notify(to, f"qr_{body.kind}", id, f"{d['number']}: new message from {user.full_name}", body.text[:140], f"/quote-requests/{id}", skip=user.id)
+    return _qr_out(await _load_qr(id, user))
+
+
+def _num(v) -> Optional[float]:
+    if v in (None, ""):
+        return None
+    try:
+        return float(str(v).replace(",", "").replace("₹", "").strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"'{v}' is not a number")
+
+
+@router.post("/quote-requests/{id}/quotes/read", response_model=QuoteReadOut)
+async def read_quote(id: str, file: UploadFile = File(...), user: User = Depends(staff)):
+    """AI reads an insurer quotation PDF to pre-fill the form — nothing is saved."""
+    await _load_qr(id, user)
+    data, mime = await _read_upload(file)
+    fd, path = tempfile.mkstemp(suffix=MIME[mime])
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        raw = await extract_motor_doc(path, mime, f"qrq-{uuid.uuid4().hex[:8]}")
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Could not read the quotation — enter the premiums by hand ({str(e)[:80]})")
+    finally:
+        Path(path).unlink(missing_ok=True)
+    q = raw.get("quote") or {}
+    addons = [a for a in raw.get("addons") or [] if a.get("name")]
+    add_total = sum(float(a["premium"]) for a in addons if isinstance(a.get("premium"), (int, float)))
+    return QuoteReadOut(insurer=q.get("insurer"), idv=_safe(q.get("idv")), od_premium=_safe(q.get("basic_od_premium")), tp_premium=_safe(q.get("basic_tp_premium")),
+                        addon_premium=add_total or None, total_premium=_safe(q.get("total_premium")), covers=[a["name"] for a in addons], policy_type=q.get("policy_type"))
+
+
+def _safe(v) -> Optional[float]:
+    try:
+        return float(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+@router.post("/quote-requests/{id}/quotes", response_model=QuoteRequest)
+async def add_quote(id: str, insurer: str = Form(...), total_premium: str = Form(...), idv: str = Form(""), od_premium: str = Form(""), tp_premium: str = Form(""),
+                    addon_premium: str = Form(""), gst: str = Form(""), covers: str = Form(""), policy_type: str = Form(""), valid_until: str = Form(""),
+                    file: Optional[UploadFile] = File(None), user: User = Depends(staff)):
+    d = await _load_qr(id, user)
+    if d["status"] in ("completed", "cancelled"):
+        raise HTTPException(status_code=409, detail="This request is closed — reopen is not available; raise a new request")
+    if not insurer.strip():
+        raise HTTPException(status_code=400, detail="Enter the insurance company")
+    total = _num(total_premium)
+    if not total or total <= 0:
+        raise HTTPException(status_code=400, detail="Enter the total premium")
+    qid = str(uuid.uuid4())
+    row = {"id": qid, "insurer": insurer.strip()[:80], "idv": _num(idv), "od_premium": _num(od_premium), "tp_premium": _num(tp_premium), "addon_premium": _num(addon_premium),
+           "gst": _num(gst), "total_premium": total, "covers": [c.strip() for c in covers.split(",") if c.strip()][:20], "policy_type": policy_type.strip() or None,
+           "valid_until": valid_until.strip() or None, "file_name": None, "has_file": False, "uploaded_by_name": user.full_name, "uploaded_at": _now()}
+    if file and file.filename:
+        data, mime = await _read_upload(file)
+        path = object_path(d["agent_id"], f"quote-requests/{qid}", MIME[mime])
+        await put_object(path, data, mime)
+        row.update(file_name=file.filename[:120], has_file=True, storage_path=path, mime=mime)
+    sets = {"updated_at": row["uploaded_at"]}
+    if not d.get("assigned_to_id"):
+        sets.update(assigned_to_id=user.id, assigned_to_name=user.full_name, assigned_at=row["uploaded_at"])
+    if d["status"] == "open":
+        sets["status"] = "working"
+    await db.quote_requests.update_one({"id": id}, {"$set": sets, "$push": {"quotes": row, "timeline": _ev(user, f"Insurer quotation added · {row['insurer']}",
+                                                                                                          remarks=f"Total ₹{total:,.0f}", ref=row["file_name"])}})
+    return _qr_out(await _load_qr(id, user))
+
+
+@router.delete("/quote-requests/{id}/quotes/{qid}", response_model=QuoteRequest)
+async def remove_quote(id: str, qid: str, user: User = Depends(staff)):
+    d = await _load_qr(id, user)
+    if d["status"] in ("completed", "cancelled"):
+        raise HTTPException(status_code=409, detail="This request is closed")
+    q = next((x for x in d.get("quotes", []) if x["id"] == qid), None)
+    if not q:
+        raise HTTPException(status_code=404, detail="Quotation not found")
+    await db.quote_requests.update_one({"id": id}, {"$pull": {"quotes": {"id": qid}}, "$set": {"updated_at": _now()},
+                                                    "$push": {"timeline": _ev(user, f"Insurer quotation removed · {q['insurer']}")}})
+    return _qr_out(await _load_qr(id, user))
+
+
+@router.get("/quote-requests/{id}/quotes/{qid}/file")
+async def quote_file(id: str, qid: str, user: User = Depends(current_user)):
+    d = await db.quote_requests.find_one({"$and": [{"id": id}, qr_scope(user)]}, {"_id": 0, "quotes": 1})
+    q = next((x for x in (d or {}).get("quotes", []) if x["id"] == qid and x.get("storage_path")), None)
+    if not q:
+        raise HTTPException(status_code=404, detail="Quotation file not found")
+    data, _ = await get_object(q["storage_path"])
+    return Response(content=data, media_type=q.get("mime") or "application/pdf", headers={"Content-Disposition": f'inline; filename="{q["file_name"]}"'})
+
+
+@router.post("/quote-requests/{id}/complete", response_model=QuoteRequest)
+async def complete_qr(id: str, body: QRStatusIn, user: User = Depends(staff)):
+    d = await _load_qr(id, user)
+    if d["status"] in ("completed", "cancelled"):
+        raise HTTPException(status_code=409, detail="This request is already closed")
+    if not d.get("quotes"):
+        raise HTTPException(status_code=400, detail="Add at least one insurer quotation before marking the request completed")
+    await db.quote_requests.update_one({"id": id}, {"$set": {"status": "completed", "updated_at": _now()},
+                                                    "$push": {"timeline": _ev(user, "Quotations ready — request completed", d["status"], "completed", body.remarks)}})
+    await notify([d["agent_id"], d["created_by_id"]], "qr_completed", id, f"{d['number']}: quotations are ready",
+                 f"{len(d['quotes'])} insurer quotation(s) for {d['customer']['name']} — open to compare and select", f"/quote-requests/{id}", skip=user.id)
+    return _qr_out(await _load_qr(id, user))
+
+
+@router.post("/quote-requests/{id}/cancel", response_model=QuoteRequest)
+async def cancel_qr(id: str, body: QRStatusIn, user: User = Depends(workers)):
+    d = await _load_qr(id, user)
+    if d["status"] == "cancelled":
+        return _qr_out(d)
+    if d.get("selected_quote_id"):
+        raise HTTPException(status_code=409, detail="A quotation is already selected — this request can no longer be cancelled")
+    if not (body.remarks or "").strip():
+        raise HTTPException(status_code=400, detail="Enter the reason for cancelling")
+    await db.quote_requests.update_one({"id": id}, {"$set": {"status": "cancelled", "updated_at": _now()},
+                                                    "$push": {"timeline": _ev(user, "Request cancelled", d["status"], "cancelled", body.remarks)}})
+    to = [d["agent_id"], d["created_by_id"], d.get("assigned_to_id")]
+    await notify(to, "qr_cancelled", id, f"{d['number']} cancelled", body.remarks or "", f"/quote-requests/{id}", skip=user.id)
+    return _qr_out(await _load_qr(id, user))
+
+
+@router.post("/quote-requests/{id}/select", response_model=QuoteRequest)
+async def select_quote(id: str, body: QRSelectIn, user: User = Depends(workers)):
+    """Partner picks the preferred insurer quotation (no policy is issued here)."""
+    d = await _load_qr(id, user)
+    if user.role != "agent" and user.id != d["created_by_id"] and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Only the requesting partner can select the quotation")
+    if d["status"] != "completed":
+        raise HTTPException(status_code=409, detail="Quotations can be selected once Backoffice marks the request completed")
+    q = next((x for x in d.get("quotes", []) if x["id"] == body.quote_id), None)
+    if not q:
+        raise HTTPException(status_code=404, detail="Quotation not found")
+    now = _now()
+    await db.quote_requests.update_one({"id": id}, {"$set": {"selected_quote_id": q["id"], "selected_at": now, "selected_by_name": user.full_name, "updated_at": now},
+                                                    "$push": {"timeline": _ev(user, f"Preferred quotation selected · {q['insurer']}", remarks=f"Total ₹{q['total_premium']:,.0f}")}})
+    to = [d.get("assigned_to_id")] if d.get("assigned_to_id") else await _backoffice_for(d)
+    await notify(to, "qr_selected", id, f"{d['number']}: partner selected {q['insurer']}", f"₹{q['total_premium']:,.0f}", f"/quote-requests/{id}", skip=user.id)
+    return _qr_out(await _load_qr(id, user))
+
+
+# ---------------- notifications ----------------
+@router.get("/notifications", response_model=NotificationList)
+async def my_notifications(user: User = Depends(current_user)):
+    docs = await db.notifications.find({"user_id": user.id}, {"_id": 0}).sort("created_at", -1).limit(30).to_list(30)
+    unread = await db.notifications.count_documents({"user_id": user.id, "read_at": None})
+    return NotificationList(items=[Notification(**d) for d in docs], unread=unread)
+
+
+@router.post("/notifications/read")
+async def read_notifications(body: NotifReadIn, user: User = Depends(current_user)):
+    q: dict = {"user_id": user.id, "read_at": None}
+    if body.ids:
+        q["id"] = {"$in": body.ids}
+    res = await db.notifications.update_many(q, {"$set": {"read_at": _now()}})
+    return {"ok": True, "updated": res.modified_count}
