@@ -584,7 +584,7 @@ export default function Calculator() {
           <span role="radio" aria-checked="true" data-testid="calc-mode-app" className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[12px] font-semibold text-white"><Zap className="size-3.5" /> App Quote (Compare & Generate)</span>
           <button type="button" role="radio" aria-checked="false" data-testid="calc-mode-request" onClick={() => setQrOpen(true)} className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] transition-colors duration-150 hover:bg-[#EFF6FF]"><Send className="size-3.5" /> Quote Request (Send to Backoffice)</button>
         </div>}>
-        <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} />
+        <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} product={v.product_type} vehicleStatus={v.vehicle_status} />
       </Card>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">

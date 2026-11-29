@@ -6,7 +6,45 @@ import { Button } from "@/components/ui/button";
 import { apiGetOpen, apiPost, apiUpload, apiDelete, apiGet } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { DocBundle, DocSlot } from "@/lib/types";
+import type { CalcProduct, DocBundle, DocSlot } from "@/lib/types";
+
+/** Documents generally needed per product (guidance only — never blocks an App Quote; a Quote Request needs at least one document). */
+type Need = { slots: DocSlot[]; label: string; when?: "new" | "registered" };
+const COMMON: Need[] = [
+  { slots: ["rc_front"], label: "RC Front", when: "registered" }, { slots: ["rc_back"], label: "RC Back", when: "registered" },
+  { slots: ["previous_policy"], label: "Previous Insurance Policy", when: "registered" }, { slots: ["invoice"], label: "Vehicle Invoice", when: "new" },
+];
+const CHECKLIST: Record<CalcProduct, Need[]> = {
+  "Two Wheeler": COMMON,
+  "Private Car": COMMON,
+  PCV: [...COMMON, { slots: ["permit"], label: "Permit" }, { slots: ["fitness"], label: "Fitness Certificate", when: "registered" }],
+  GCV: [...COMMON, { slots: ["permit"], label: "Permit" }, { slots: ["fitness"], label: "Fitness Certificate", when: "registered" }],
+  "Misc D": [...COMMON, { slots: ["fitness"], label: "Fitness Certificate (where applicable)", when: "registered" }],
+};
+
+export function DocChecklist({ product, vehicleStatus, files }: { product: CalcProduct | null | undefined; vehicleStatus: string | null | undefined; files: DocSlot[] }) {
+  if (!product || !CHECKLIST[product]) return null;
+  const isNew = vehicleStatus === "New";
+  const items = CHECKLIST[product].filter((n) => !n.when || (n.when === "new") === isNew);
+  const have = new Set(files);
+  return (
+    <div className="rounded-lg border border-[#E2E8F0] bg-white p-2" data-testid="docs-checklist">
+      <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Usually required · {product} · {isNew ? "new vehicle" : "registered vehicle"}</p>
+      <ul className="flex flex-wrap gap-1.5">
+        {items.map((n) => {
+          const ok = n.slots.some((x) => have.has(x));
+          return (
+            <li key={n.label} data-testid={`docs-checklist-${n.slots[0]}`} data-done={ok}
+              className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors duration-150", ok ? "border-green-300 bg-green-50 text-green-700" : "border-[#CBD5E1] bg-[#F8FAFC] text-[#475569]")}>
+              {ok ? <CheckCircle2 className="size-3" /> : <span className="size-2 rounded-full border border-[#94A3B8]" />}{n.label}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-1 text-[10px] text-[#64748B]">Guidance only — insurers may ask for more (e.g. PUC, inspection). At least one document is needed to send a Quote Request.</p>
+    </div>
+  );
+}
 
 const OTHER: { slot: DocSlot; label: string }[] = [
   { slot: "fitness", label: "Fitness Certificate" }, { slot: "permit", label: "Permit" }, { slot: "puc", label: "PUC" },
@@ -35,7 +73,9 @@ function Drop({ testId, title, hint, onFiles, children }: { testId: string; titl
 }
 
 /** Upload Documents – RC / Previous Insurance / Other Documents (normal upload: stored and attached to the Quote Request — no AI reading). */
-export function QuoteDocsPanel({ bundleId, setBundleId, agentId }: { bundleId: string | null; setBundleId: (id: string) => void; agentId: string }) {
+export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicleStatus }: {
+  bundleId: string | null; setBundleId: (id: string) => void; agentId: string; product?: CalcProduct | null; vehicleStatus?: string | null;
+}) {
   const qc = useQueryClient();
   const bundle = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId });
   const [otherSlot, setOtherSlot] = useState<DocSlot>("fitness");
@@ -86,11 +126,12 @@ export function QuoteDocsPanel({ bundleId, setBundleId, agentId }: { bundleId: s
               {OTHER.map((o) => <option key={o.slot} value={o.slot}>{o.label}</option>)}
             </select>
             <label className="cursor-pointer rounded border border-[#BFD3F2] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8]" data-testid="docs-other-browse">
-              Browse<input type="file" multiple accept={ACCEPT} hidden data-testid="docs-other-input" onChange={(e) => { upload(otherSlot, [...(e.target.files ?? [])]); e.target.value = ""; }} />
+              Browse<input type="file" multiple accept={ACCEPT} hidden data-testid="docs-other-browse-input" onChange={(e) => { upload(otherSlot, [...(e.target.files ?? [])]); e.target.value = ""; }} />
             </label>
           </div>
         </Drop>
       </div>
+      <DocChecklist product={product} vehicleStatus={vehicleStatus} files={(b?.files ?? []).map((f) => f.slot)} />
       <p className="text-[11px] text-[#64748B]">PDF, JPG, JPEG or PNG · up to 15 MB each. Drag files onto a box or browse — RC drops go to RC Front; use the buttons for the back.</p>
       {(b?.files.length || busy > 0) ? (
         <ul className="divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0] bg-white" data-testid="docs-file-list">
