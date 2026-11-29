@@ -271,8 +271,7 @@ class QueueRow(BaseModel):
     inspection_status: str
     stage: Optional[str] = None
     final_status: str = "none"
-    assigned_to_id: Optional[str] = None
-    assigned_to_name: Optional[str] = None
+    handled_by: List[str] = []  # Backoffice users this partner is assigned to (Users & Access)
     submitted_at: Optional[str] = None
     updated_at: str
     age_hours: Optional[float] = None  # since sent to Backoffice
@@ -287,8 +286,9 @@ class QueuePage(BaseModel):
     insurers: List[str] = []
 
 
-class AssignIn(BaseModel):
-    user_id: Optional[str] = None  # None = unassign
+class Handlers(BaseModel):
+    names: List[str] = []  # Backoffice users handling this request's partner ([] = any Backoffice user)
+    can_process: bool = False
 
 
 class BrokerDefault(BaseModel):

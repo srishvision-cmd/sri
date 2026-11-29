@@ -23,7 +23,7 @@ from lib.history import history
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
-from models.issuance import (AssignIn, BrokerDefault, FinalField, FinalFieldsIn, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, LinkExistingIn, MisMatch, PirDoc,
+from models.issuance import (BrokerDefault, Handlers, FinalField, FinalFieldsIn, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, LinkExistingIn, MisMatch, PirDoc,
                              QueuePage, QueueRow, StageIn)
 from models.user import User
 from routers.issuance import _load, pir_scope
@@ -132,14 +132,20 @@ async def _get(id: str, user: User) -> dict:
     return d
 
 
-def _can_process(d: dict, user: User) -> None:
-    """Backoffice and Admin; once the request is assigned, only the assigned Backoffice user (and Admin)."""
+async def _handlers(agent_id: str) -> List[dict]:
+    """Backoffice users who have this partner in their assigned partners (Users & Access)."""
+    return await db.users.find({"role": "backoffice", "active": {"$ne": False}, "assigned_agent_ids": agent_id}, {"_id": 0, "id": 1, "full_name": 1}).to_list(50)
+
+
+async def _can_process(d: dict, user: User) -> None:
+    """Admin; or the Backoffice user(s) the partner is assigned to in Users & Access. Partner handled by nobody → any Backoffice user."""
     if user.role == "admin":
         return
     if user.role != "backoffice":
         raise HTTPException(status_code=403, detail="Only Backoffice or Admin can process the final policy")
-    if d.get("assigned_to_id") and d["assigned_to_id"] != user.id:
-        raise HTTPException(status_code=403, detail=f"Assigned to {d.get('assigned_to_name')} — only they or Admin can process it")
+    hs = await _handlers(d["agent_id"])
+    if hs and user.id not in {h["id"] for h in hs}:
+        raise HTTPException(status_code=403, detail=f"Partner {d.get('agent_name')} is handled by {', '.join(h['full_name'] for h in hs)} — only they or Admin can process it")
 
 
 async def _save(id: str, user: Optional[User], sets: dict, *events: tuple) -> None:
@@ -224,12 +230,10 @@ async def set_stage(id: str, body: StageIn, user: User = Depends(staff)):
     d = await _get(id, user)
     if d["status"] != "open":
         raise HTTPException(status_code=409, detail="The partner has not sent this request to Backoffice yet")
-    _can_process(d, user)
+    await _can_process(d, user)
     if d.get("stage") == body.stage:
         return IssuanceRequest(**d)
     sets: dict = {"stage": body.stage}
-    if not d.get("assigned_to_id") and user.role == "backoffice":
-        sets.update(assigned_to_id=user.id, assigned_to_name=user.full_name)  # first Backoffice user to work on it owns it
     await _save(id, user, sets, (STAGE_EVENT[body.stage], d.get("stage"), body.stage, body.remarks))
     await notify([d["agent_id"]], f"pir_stage_{body.stage}", id, f"{d['number']}: {STAGE_EVENT[body.stage].lower()}", body.remarks or d["quote"]["insurer"], f"/issuance/{id}", skip=user.id)
     return await _out(id, user)
@@ -289,7 +293,7 @@ def _locked(d: dict) -> None:
 @router.post("/issuance/{id}/final/files", response_model=IssuanceRequest)
 async def upload_final(id: str, kind: str = Form("policy"), auto_ocr: bool = Form(True), file: UploadFile = File(...), user: User = Depends(staff)):
     d = await _get(id, user)
-    _can_process(d, user)
+    await _can_process(d, user)
     if d["status"] != "open":
         raise HTTPException(status_code=409, detail="The partner has not sent this request to Backoffice yet")
     if kind not in ("policy", "other"):
@@ -310,8 +314,6 @@ async def upload_final(id: str, kind: str = Form("policy"), auto_ocr: bool = For
     files = [{**f, "superseded": True} if kind == "policy" and f["kind"] == "policy" else f for f in d["final"].get("files", [])] + [row]  # old copies kept for audit
     sets: dict = {"final.files": files}
     events = [("Final policy PDF uploaded" if kind == "policy" else "Insurer document uploaded", None, None, row["file_name"])]
-    if not d.get("assigned_to_id") and user.role == "backoffice":
-        sets.update(assigned_to_id=user.id, assigned_to_name=user.full_name)
     if kind == "policy":
         sets.update({"final.status": "uploaded", "final.policy_file_id": fid, "final.ocr_status": "none", "final.fields": [], "final.ocr_error": None})
         if auto_ocr:
@@ -327,7 +329,7 @@ async def upload_final(id: str, kind: str = Form("policy"), auto_ocr: bool = For
 async def run_ocr(id: str, user: User = Depends(staff)):
     """Process with AI OCR — first run when auto-OCR was off, or retry after a failure."""
     d = await _get(id, user)
-    _can_process(d, user)
+    await _can_process(d, user)
     _locked(d)
     fid = d["final"].get("policy_file_id")
     if not fid:
@@ -343,7 +345,7 @@ async def run_ocr(id: str, user: User = Depends(staff)):
 async def manual_entry(id: str, user: User = Depends(staff)):
     """OCR failed / not usable → open an empty verification screen for authorised manual entry (request values pre-filled where it has them)."""
     d = await _get(id, user)
-    _can_process(d, user)
+    await _can_process(d, user)
     _locked(d)
     if not d["final"].get("policy_file_id"):
         raise HTTPException(status_code=400, detail="Upload the final policy first")
@@ -357,7 +359,7 @@ async def manual_entry(id: str, user: User = Depends(staff)):
 @router.put("/issuance/{id}/final/fields", response_model=IssuanceRequest)
 async def correct(id: str, body: FinalFieldsIn, user: User = Depends(staff)):
     d = await _get(id, user)
-    _can_process(d, user)
+    await _can_process(d, user)
     _locked(d)
     fin = d["final"]
     if not fin.get("fields"):
@@ -428,8 +430,7 @@ async def _find_match(fields: dict) -> Optional[MisMatch]:
 
 async def _notify_done(d: dict, user: User, fields: dict, ref: str, status: str) -> None:
     to = {d["agent_id"], *(await _backoffice_for(d))}
-    if d.get("assigned_to_id"):
-        to.add(d["assigned_to_id"])
+    to |= {h["id"] for h in await _handlers(d["agent_id"])}
     mgr = await db.users.find({"id": {"$in": list(to)}, "reports_to_id": {"$nin": [None, ""]}}, {"_id": 0, "reports_to_id": 1}).to_list(500)
     to |= {m["reports_to_id"] for m in mgr}
     prem = fields.get("gross_premium")
@@ -446,7 +447,7 @@ async def submit_to_mis(id: str, body: FinalSubmitIn, user: User = Depends(staff
     from lib.snapshot import snapshot_new
     from lib.dates import today_iso
     d = await _get(id, user)
-    _can_process(d, user)
+    await _can_process(d, user)
     fin = d["final"]
     if fin.get("mis_policy_id") and fin.get("status") in ("mis_updated", "linked"):  # retry / double click → same record, never a second one
         return FinalSubmitOut(result="already", pir=IssuanceRequest(**d))
@@ -523,7 +524,7 @@ async def submit_to_mis(id: str, body: FinalSubmitIn, user: User = Depends(staff
 async def link_existing(id: str, body: LinkExistingIn, user: User = Depends(staff)):
     """A matching Policy MIS record exists → attach the final policy file to it (no new record). Corrections go through Policy MIS itself."""
     d = await _get(id, user)
-    _can_process(d, user)
+    await _can_process(d, user)
     fin = d["final"]
     if fin.get("status") in ("mis_updated", "linked"):
         return FinalSubmitOut(result="already", pir=IssuanceRequest(**d))
@@ -619,12 +620,13 @@ async def queue(bucket: str = "all", q: str = "", insurer: str = "", assigned: s
                              {"final.fields": {"$elemMatch": {"key": "policy_number", "value": rx}}}]})
     if insurer:
         base.append({"quote.insurer": insurer})
-    if assigned == "me":
-        base.append({"assigned_to_id": user.id})
-    elif assigned == "unassigned":
-        base.append({"assigned_to_id": None})
-    elif assigned:
-        base.append({"assigned_to_id": assigned})
+    bos = await db.users.find({"role": "backoffice", "active": {"$ne": False}}, {"_id": 0, "id": 1, "full_name": 1, "assigned_agent_ids": 1}).to_list(2000)
+    if assigned:
+        if assigned == "unassigned":  # partners no Backoffice user handles
+            base.append({"agent_id": {"$nin": sorted({a for b in bos for a in b.get("assigned_agent_ids") or []})}})
+        else:
+            who = next((b for b in bos if b["id"] == (user.id if assigned == "me" else assigned)), None)
+            base.append({"agent_id": {"$in": (who or {}).get("assigned_agent_ids") or []}})
     if inspection:
         base.append({"inspection.status": inspection})
     counts = {"all": await db.issuance_requests.count_documents({"$and": base})}
@@ -649,41 +651,19 @@ async def queue(bucket: str = "all", q: str = "", insurer: str = "", assigned: s
         items.append(QueueRow(id=d["id"], number=d["number"], quote_ref=d["quote_ref"], bucket=_bucket(d), customer_name=(d.get("customer") or {}).get("name"),
                               reg_no=v.get("reg_no") or v.get("rto_code"), insurer=d["quote"]["insurer"], product=v.get("product_code") or v.get("product_type"),
                               total_premium=d["quote"]["total_premium"], agent_id=d.get("agent_id"), agent_name=d.get("agent_name"), branch=d.get("branch"), inspection_status=d["inspection"]["status"],
-                              stage=d.get("stage"), final_status=(d.get("final") or {}).get("status") or "none", assigned_to_id=d.get("assigned_to_id"),
-                              assigned_to_name=d.get("assigned_to_name"), submitted_at=d.get("submitted_at"), updated_at=d["updated_at"],
+                              stage=d.get("stage"), final_status=(d.get("final") or {}).get("status") or "none", handled_by=[b["full_name"] for b in bos if d.get("agent_id") in (b.get("assigned_agent_ids") or [])], submitted_at=d.get("submitted_at"), updated_at=d["updated_at"],
                               age_hours=age if _bucket(d) not in ("completed", "with_partner") else None))
     ins = sorted({x for x in await db.issuance_requests.distinct("quote.insurer", pir_scope(user)) if x})
     return QueuePage(items=items, total=total, page=page, pages=pages, counts=counts, insurers=ins)
 
 
-@router.post("/issuance/{id}/take", response_model=IssuanceRequest)
-async def take(id: str, user: User = Depends(require_roles("backoffice"))):
+@router.get("/issuance/{id}/handlers", response_model=Handlers)
+async def handlers(id: str, user: User = Depends(current_user)):
     d = await _get(id, user)
-    if d["status"] != "open":
-        raise HTTPException(status_code=409, detail="The partner has not sent this request to Backoffice yet")
-    res = await db.issuance_requests.update_one({"id": id, "assigned_to_id": None}, {"$set": {"assigned_to_id": user.id, "assigned_to_name": user.full_name, "updated_at": _now()},
-                                                                                     "$push": {"timeline": _ev(user, "Taken by Backoffice", None, None, user.full_name)}})
-    if not res.modified_count:
-        raise HTTPException(status_code=409, detail=f"Already taken by {d.get('assigned_to_name')}")
-    return await _out(id, user)
-
-
-@router.post("/issuance/{id}/assign", response_model=IssuanceRequest)
-async def assign(id: str, body: AssignIn, user: User = Depends(require_roles("admin"))):
-    d = await _get(id, user)
-    if d["final"].get("status") in DONE:
-        raise HTTPException(status_code=409, detail="Already completed in Policy MIS")
-    to = None
-    if body.user_id:
-        to = await db.users.find_one({"id": body.user_id, "role": "backoffice", "active": {"$ne": False}}, {"_id": 0, "id": 1, "full_name": 1, "assigned_agent_ids": 1})
-        if not to:
-            raise HTTPException(status_code=400, detail="Choose an active Backoffice user")
-        if to.get("assigned_agent_ids") and d["agent_id"] not in to["assigned_agent_ids"]:
-            raise HTTPException(status_code=400, detail=f"{to['full_name']} does not handle partner {d.get('agent_name')} — add the partner to them in Users & Access first")
-    if (to or {}).get("id") == d.get("assigned_to_id"):
-        return IssuanceRequest(**d)
-    ev = f"Reassigned {d.get('assigned_to_name')} → {to['full_name']}" if to and d.get("assigned_to_id") else f"Assigned to {to['full_name']}" if to else f"Unassigned (was {d.get('assigned_to_name')})"
-    await _save(id, user, {"assigned_to_id": to["id"] if to else None, "assigned_to_name": to["full_name"] if to else None}, (ev,))
-    if to:
-        await notify([to["id"]], "pir_assigned", id, f"{d['number']} assigned to you", f"{d.get('agent_name')} · {d['customer'].get('name')} · {d['quote']['insurer']}", f"/issuance/{id}", skip=user.id)
-    return await _out(id, user)
+    hs = await _handlers(d["agent_id"])
+    try:
+        await _can_process(d, user)
+        ok = True
+    except HTTPException:
+        ok = False
+    return Handlers(names=[h["full_name"] for h in hs], can_process=ok)

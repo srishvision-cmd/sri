@@ -1,14 +1,12 @@
 import { useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { ListChecks, Search, UserCheck } from "lucide-react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { ListChecks, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { apiGet, apiPost } from "@/lib/api";
-import { errorMessage } from "@/lib/fields";
+import { apiGet } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { AssignIn, IssuanceRequest, QueueBucket, QueuePage, User } from "@/lib/types";
+import type { QueueBucket, QueuePage, User } from "@/lib/types";
 
 const TABS: [QueueBucket, string][] = [["all", "All"], ["new", "New"], ["working", "Working"], ["waiting_approval", "Waiting insurer approval"], ["issued", "Issued by insurer"],
   ["mis_pending", "Policy MIS pending"], ["completed", "Completed"], ["with_partner", "With partner"]];
@@ -22,21 +20,17 @@ const age = (h: number | null) => (h == null ? "—" : h < 24 ? `${Math.round(h)
 
 export default function PolicyQueue() {
   const me = useOutletContext<User>();
-  const qc = useQueryClient();
   const [bucket, setBucket] = useState<QueueBucket>("all");
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [insurer, setInsurer] = useState("");
-  const [assigned, setAssigned] = useState(me.role === "backoffice" ? "" : "");
+  const [assigned, setAssigned] = useState("");
   const [inspection, setInspection] = useState("");
   const [page, setPage] = useState(1);
   const params = new URLSearchParams({ bucket, q: search, insurer, assigned, inspection, page: String(page), limit: "20" });
   const data = useQuery({ queryKey: ["policy-queue", params.toString()], queryFn: () => apiGet<QueuePage>(`/policy-queue?${params}`), placeholderData: keepPreviousData, refetchInterval: 30000 });
   const users = useQuery({ queryKey: ["users"], queryFn: () => apiGet<User[]>("/users"), enabled: me.role === "admin" });
   const backoffice = (users.data ?? []).filter((u) => u.role === "backoffice" && u.active);
-  const refresh = () => qc.invalidateQueries({ queryKey: ["policy-queue"] });
-  const take = useMutation({ mutationFn: (id: string) => apiPost<IssuanceRequest>(`/issuance/${id}/take`), onSuccess: (r) => { refresh(); toast.success(`${r.number} is yours now`); }, onError: (e) => toast.error(errorMessage(e)) });
-  const assign = useMutation({ mutationFn: ({ id, b }: { id: string; b: AssignIn }) => apiPost<IssuanceRequest>(`/issuance/${id}/assign`, b), onSuccess: (r) => { refresh(); toast.success(r.assigned_to_name ? `Assigned to ${r.assigned_to_name}` : "Unassigned"); }, onError: (e) => toast.error(errorMessage(e)) });
   const d = data.data;
   const set = (fn: () => void) => { fn(); setPage(1); };
 
@@ -45,7 +39,7 @@ export default function PolicyQueue() {
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <h2 className="flex items-center gap-2 font-heading text-2xl font-bold text-[#0F2747]"><ListChecks className="size-6 text-[#1D4ED8]" /> Policy Queue</h2>
-          <p className="text-[13px] text-muted-foreground">Every Policy Issuance Request from confirmation to Policy MIS — insurer approval tracked per request.</p>
+          <p className="text-[13px] text-muted-foreground">Every Policy Issuance Request from confirmation to Policy MIS. Who handles a request follows the partner's Backoffice set in Users &amp; Access.</p>
         </div>
         <form className="ml-auto flex gap-2" onSubmit={(e) => { e.preventDefault(); set(() => setSearch(q)); }}>
           <div className="relative"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
@@ -68,7 +62,7 @@ export default function PolicyQueue() {
         </select>
         {me.role !== "agent" && (
           <select data-testid="queue-filter-assigned" value={assigned} onChange={(e) => set(() => setAssigned(e.target.value))} className="h-9 rounded-md border border-input bg-white px-2">
-            <option value="">Anyone</option>{me.role === "backoffice" && <option value="me">Assigned to me</option>}<option value="unassigned">Unassigned</option>
+            <option value="">Any Backoffice</option>{me.role === "backoffice" && <option value="me">My partners</option>}<option value="unassigned">Partners with no Backoffice</option>
             {backoffice.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}
           </select>)}
         <select data-testid="queue-filter-inspection" value={inspection} onChange={(e) => set(() => setInspection(e.target.value))} className="h-9 rounded-md border border-input bg-white px-2">
@@ -80,10 +74,10 @@ export default function PolicyQueue() {
       <div className="overflow-x-auto rounded-xl border border-border bg-white">
         <table className="w-full min-w-[1000px] text-[13px]">
           <thead><tr className="border-b bg-[#F8FAFC] text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-            <th className="px-3 py-2">Request</th><th>Customer / Reg.</th><th>Insurer</th><th className="text-right">Premium</th><th className="pl-3">Partner</th><th>Status</th><th>Age</th><th>Assigned</th><th className="pr-3 text-right">Action</th></tr></thead>
+            <th className="px-3 py-2">Request</th><th>Customer / Reg.</th><th>Insurer</th><th className="text-right">Premium</th><th className="pl-3">Partner</th><th>Status</th><th>Age</th><th className="pr-3">Handled by</th></tr></thead>
           <tbody>
-            {data.isLoading ? <tr><td colSpan={9} className="p-6 text-center text-muted-foreground">Loading…</td></tr> : !d?.items.length ? (
-              <tr><td colSpan={9} className="p-6 text-center text-muted-foreground" data-testid="queue-empty">No requests here.</td></tr>
+            {data.isLoading ? <tr><td colSpan={8} className="p-6 text-center text-muted-foreground">Loading…</td></tr> : !d?.items.length ? (
+              <tr><td colSpan={8} className="p-6 text-center text-muted-foreground" data-testid="queue-empty">No requests here.</td></tr>
             ) : d.items.map((r) => (
               <tr key={r.id} className="border-b last:border-0 hover:bg-[#F8FAFF]" data-testid={`queue-row-${r.id}`}>
                 <td className="px-3 py-2"><Link to={`/issuance/${r.id}`} className="font-semibold text-[#1D4ED8] hover:underline" data-testid={`queue-open-${r.id}`}>{r.number}</Link><div className="text-[11px] text-muted-foreground">{r.quote_ref}</div></td>
@@ -93,18 +87,7 @@ export default function PolicyQueue() {
                 <td className="pl-3">{r.agent_name ?? "—"}<div className="text-[11px] text-muted-foreground">{r.branch ?? ""}</div></td>
                 <td><span className={cn("rounded px-2 py-0.5 text-[11px] font-semibold", BUCKET_CLS[r.bucket])} data-testid={`queue-status-${r.id}`}>{LABEL[r.bucket] ?? r.bucket}</span></td>
                 <td className={cn("font-mono text-[12px]", (r.age_hours ?? 0) > 48 && "font-bold text-red-600")}>{age(r.age_hours)}</td>
-                <td data-testid={`queue-assigned-${r.id}`}>
-                  {me.role === "admin" && r.bucket !== "completed" ? (
-                    <select data-testid={`queue-assign-${r.id}`} value={r.assigned_to_id ?? ""} disabled={assign.isPending} onChange={(e) => assign.mutate({ id: r.id, b: { user_id: e.target.value || null } })} className="h-8 max-w-40 rounded border border-input bg-white px-1 text-[12px]">
-                      <option value="">Unassigned</option>
-                      {backoffice.filter((u) => !u.assigned_agent_ids?.length || u.assigned_agent_ids.includes(r.agent_id ?? "") || u.id === r.assigned_to_id).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}
-                    </select>
-                  ) : r.assigned_to_name ?? <span className="text-muted-foreground">Unassigned</span>}
-                </td>
-                <td className="pr-3 text-right">
-                  {me.role === "backoffice" && !r.assigned_to_id && r.bucket !== "with_partner" && r.bucket !== "completed" &&
-                    <Button size="sm" variant="outline" className="h-7" data-testid={`queue-take-${r.id}`} disabled={take.isPending} onClick={() => take.mutate(r.id)}><UserCheck className="size-3.5" /> Take</Button>}
-                </td>
+                <td className="pr-3" data-testid={`queue-handled-${r.id}`}>{r.handled_by.length ? r.handled_by.join(", ") : <span className="text-muted-foreground">Any Backoffice</span>}</td>
               </tr>
             ))}
           </tbody>

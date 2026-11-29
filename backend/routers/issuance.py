@@ -96,13 +96,13 @@ async def _number() -> str:
 
 
 def pir_scope(user: User) -> dict:
-    """Admin: all · Partner: own · Backoffice: all requests, or — when Admin assigned partners to them — only those partners' (plus any assigned to them)."""
+    """Admin: all · Partner: own · Backoffice: all requests, or — when Admin assigned partners to them in Users & Access — only those partners'."""
     if user.role == "admin":
         return {}
     if user.role == "agent":
         return {"agent_id": user.id}
     if user.role == "backoffice":
-        return {"$or": [{"agent_id": {"$in": user.assigned_agent_ids}}, {"assigned_to_id": user.id}]} if user.assigned_agent_ids else {}
+        return {"agent_id": {"$in": user.assigned_agent_ids}} if user.assigned_agent_ids else {}
     return {"_id": None}
 
 

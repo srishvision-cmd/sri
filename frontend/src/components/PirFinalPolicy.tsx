@@ -10,7 +10,7 @@ import { apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { useBrokers } from "@/lib/auth";
-import type { BrokerDefault, FinalField, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, MisMatch, PirDoc, PirStage, User } from "@/lib/types";
+import type { Handlers, BrokerDefault, FinalField, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, MisMatch, PirDoc, PirStage, User } from "@/lib/types";
 
 const when = (s: string | null) => (s ? new Date(s).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—");
 const docUrl = (pir: string, id: string, dl = false) => `/api/issuance/${pir}/documents/${encodeURIComponent(id)}${dl ? "?download=true" : ""}`;
@@ -81,7 +81,9 @@ const GROUPS: [FinalField["group"], string][] = [["policy", "Policy details"], [
 export function PirFinalPolicy({ pir, me, onChange }: { pir: IssuanceRequest; me: User; onChange: (r: IssuanceRequest) => void }) {
   const qc = useQueryClient();
   const f = pir.final;
-  const canAct = me.role === "admin" || (me.role === "backoffice" && (!pir.assigned_to_id || pir.assigned_to_id === me.id));
+  const hq = useQuery({ queryKey: ["pir-handlers", pir.id], queryFn: () => apiGet<Handlers>(`/issuance/${pir.id}/handlers`), enabled: me.role !== "agent" });
+  const canAct = me.role !== "agent" && !!hq.data?.can_process;
+  const handledBy = hq.data?.names.join(", ") || "";
   const policyRef = useRef<HTMLInputElement>(null);
   const otherRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<number | null>(null);
@@ -138,9 +140,9 @@ export function PirFinalPolicy({ pir, me, onChange }: { pir: IssuanceRequest; me
           <span className="text-xs text-muted-foreground">Progress:</span>
           {STAGES.map(([s, l]) => (
             <Button key={s} size="sm" variant={pir.stage === s ? "default" : "outline"} className="h-7 text-xs" data-testid={`pir-stage-${s}`} disabled={!canAct || stage.isPending || pir.stage === s} onClick={() => stage.mutate(s)}>{l}</Button>))}
-          {pir.assigned_to_name && <span className="text-xs text-muted-foreground" data-testid="pir-assigned">· handled by {pir.assigned_to_name}</span>}
+          <span className="text-xs text-muted-foreground" data-testid="pir-handled-by">· handled by {handledBy || "any Backoffice user"}</span>
         </div>
-        {!canAct && <p className="mb-2 rounded-lg bg-amber-50 p-2 text-[12px] text-amber-800" data-testid="pir-final-readonly">{me.role === "agent" ? "Backoffice uploads the insurer's final policy here." : `Assigned to ${pir.assigned_to_name} — only they or Admin can process the final policy.`}</p>}
+        {!canAct && !hq.isLoading && <p className="mb-2 rounded-lg bg-amber-50 p-2 text-[12px] text-amber-800" data-testid="pir-final-readonly">{me.role === "agent" ? "Backoffice uploads the insurer's final policy here." : `Partner ${pir.agent_name ?? ""} is handled by ${handledBy} (Users & Access) — only they or Admin can process the final policy.`}</p>}
 
         {canAct && !locked && (
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-[#BFD3F2] bg-[#F8FAFF] p-3" data-testid="pir-final-upload">
