@@ -218,6 +218,7 @@ class FinalFieldsIn(BaseModel):
 class FinalSubmitIn(BaseModel):
     payment_mode: Literal["Cash", "Online", "Cheque"] = "Online"
     cheque_number: Optional[str] = None
+    broker_id: Optional[str] = None  # required when the partner has no default broker (and brokers exist)
     confirm_mismatch: bool = False  # Backoffice confirms the highlighted mismatches / missing values are correct
     note: Optional[str] = None
 
@@ -248,6 +249,52 @@ class LinkExistingIn(BaseModel):
 class StageIn(BaseModel):
     stage: PirStage
     remarks: Optional[str] = None
+
+
+
+QueueBucket = Literal["all", "with_partner", "new", "working", "waiting_approval", "issued", "mis_pending", "completed"]
+
+
+class QueueRow(BaseModel):
+    id: str
+    number: str
+    quote_ref: str
+    bucket: str
+    customer_name: Optional[str] = None
+    reg_no: Optional[str] = None
+    insurer: str
+    product: Optional[str] = None
+    total_premium: float
+    agent_id: Optional[str] = None
+    agent_name: Optional[str] = None
+    branch: Optional[str] = None
+    inspection_status: str
+    stage: Optional[str] = None
+    final_status: str = "none"
+    assigned_to_id: Optional[str] = None
+    assigned_to_name: Optional[str] = None
+    submitted_at: Optional[str] = None
+    updated_at: str
+    age_hours: Optional[float] = None  # since sent to Backoffice
+
+
+class QueuePage(BaseModel):
+    items: List[QueueRow]
+    total: int
+    page: int
+    pages: int
+    counts: Dict[str, int]
+    insurers: List[str] = []
+
+
+class AssignIn(BaseModel):
+    user_id: Optional[str] = None  # None = unassign
+
+
+class BrokerDefault(BaseModel):
+    broker_id: Optional[str] = None
+    broker_name: Optional[str] = None
+    required: bool = False  # brokers exist → one must be chosen when the partner has no default
 
 
 IssuanceRequest.model_rebuild()

@@ -23,9 +23,10 @@ from lib.history import history
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
-from models.issuance import (FinalField, FinalFieldsIn, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, LinkExistingIn, MisMatch, PirDoc, StageIn)
+from models.issuance import (AssignIn, BrokerDefault, FinalField, FinalFieldsIn, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, LinkExistingIn, MisMatch, PirDoc,
+                             QueuePage, QueueRow, StageIn)
 from models.user import User
-from routers.issuance import _load
+from routers.issuance import _load, pir_scope
 from routers.quote_flow import _backoffice_for, _ev, _now
 
 logger = logging.getLogger(__name__)
@@ -440,7 +441,7 @@ async def _notify_done(d: dict, user: User, fields: dict, ref: str, status: str)
 @router.post("/issuance/{id}/final/submit", response_model=FinalSubmitOut)
 async def submit_to_mis(id: str, body: FinalSubmitIn, user: User = Depends(staff)):
     from models.policy import ChequeEvent, ChequeInfo, HistoryEntry, Policy, VerifyIn, derive_fields
-    from routers.policies import _resolve_broker, verify_policy
+    from routers.policies import verify_policy
     from lib.broker_match import match_policy_broker
     from lib.snapshot import snapshot_new
     from lib.dates import today_iso
@@ -460,6 +461,7 @@ async def submit_to_mis(id: str, body: FinalSubmitIn, user: User = Depends(staff
         raise HTTPException(status_code=400, detail="Check and confirm the mismatches first: " + ", ".join(crit))
     if body.payment_mode == "Cheque" and not (body.cheque_number or "").strip():
         raise HTTPException(status_code=400, detail="Enter the cheque number for a Cheque payment")
+    await _pick_broker(body.broker_id, d["agent_id"], user)  # fail before anything is written
     fields = derive_fields(_to_mis_fields(rows))
     match = await _find_match(fields)
     if match:
@@ -472,7 +474,7 @@ async def submit_to_mis(id: str, body: FinalSubmitIn, user: User = Depends(staff
     try:
         pf = next(f for f in fin["files"] if f["id"] == fin.get("policy_file_id"))
         agent = await db.users.find_one({"id": d["agent_id"]}, {"_id": 0, "id": 1, "full_name": 1, "username": 1, "branch": 1}) or {}
-        broker = await _resolve_broker(None, d["agent_id"])
+        broker = await _pick_broker(body.broker_id, d["agent_id"], user)
         bt, bti = classify(fields) if not fields.get("business_type") else (fields["business_type"], None)
         fields["business_type"] = bt
         corrected = [r["label"] for r in rows if r["corrected"]]
@@ -550,3 +552,138 @@ async def link_existing(id: str, body: LinkExistingIn, user: User = Depends(staf
 def derive_fields_safe(f: dict) -> dict:
     from models.policy import derive_fields
     return derive_fields(f)
+
+
+# ---------------- broker for the Policy MIS record ----------------
+async def _partner_broker(agent_id: str) -> Optional[dict]:
+    a = await db.users.find_one({"id": agent_id}, {"_id": 0, "broker_id": 1}) or {}
+    return await db.brokers.find_one({"id": a["broker_id"]}, {"_id": 0, "id": 1, "name": 1}) if a.get("broker_id") else None
+
+
+async def _pick_broker(broker_id: Optional[str], agent_id: str, user: User) -> Optional[dict]:
+    """Partner's default broker is used automatically; without one, Backoffice must choose (when brokers exist)."""
+    from routers.policies import check_broker_allowed
+    if broker_id:
+        check_broker_allowed(user, broker_id)
+        b = await db.brokers.find_one({"id": broker_id, "active": {"$ne": False}}, {"_id": 0, "id": 1, "name": 1})
+        if not b:
+            raise HTTPException(status_code=400, detail="Broker not found")
+        return b
+    b = await _partner_broker(agent_id)
+    if not b and await db.brokers.count_documents({"active": {"$ne": False}}):
+        raise HTTPException(status_code=400, detail="This partner has no default broker — select the broker before submitting")
+    return b
+
+
+@router.get("/issuance/{id}/broker-default", response_model=BrokerDefault)
+async def broker_default(id: str, user: User = Depends(staff)):
+    d = await _get(id, user)
+    b = await _partner_broker(d["agent_id"])
+    return BrokerDefault(broker_id=b["id"] if b else None, broker_name=b["name"] if b else None,
+                         required=not b and bool(await db.brokers.count_documents({"active": {"$ne": False}})))
+
+
+# ---------------- central Policy Queue ----------------
+DONE = ["mis_updated", "linked"]
+BUCKETS = {
+    "with_partner": {"status": "confirmed"},
+    "new": {"status": "open", "stage": None, "final.status": {"$nin": DONE}},
+    "working": {"status": "open", "stage": "working", "final.status": {"$nin": DONE}},
+    "waiting_approval": {"status": "open", "stage": "waiting_approval", "final.status": {"$nin": DONE}},
+    "issued": {"status": "open", "stage": "issued", "final.status": {"$nin": [*DONE, "verification_pending", "ocr_processing", "ocr_failed", "uploaded", "submitted"]}},
+    "mis_pending": {"status": "open", "final.status": {"$in": ["uploaded", "ocr_processing", "ocr_failed", "verification_pending", "submitted"]}},
+    "completed": {"final.status": {"$in": DONE}},
+}
+
+
+def _bucket(d: dict) -> str:
+    fs = (d.get("final") or {}).get("status") or "none"
+    if fs in DONE:
+        return "completed"
+    if d["status"] == "confirmed":
+        return "with_partner"
+    if fs in ("uploaded", "ocr_processing", "ocr_failed", "verification_pending", "submitted"):
+        return "mis_pending"
+    return d.get("stage") or "new"
+
+
+@router.get("/policy-queue", response_model=QueuePage)
+async def queue(bucket: str = "all", q: str = "", insurer: str = "", assigned: str = "", inspection: str = "", page: int = 1, limit: int = 20,
+                user: User = Depends(require_roles("admin", "backoffice", "agent"))):
+    """Server-side paged queue. assigned: me / unassigned / <user id>. Partners see only their own requests."""
+    limit = min(max(limit, 5), 100)
+    base: list = [pir_scope(user)]
+    if q.strip():
+        rx = {"$regex": re.escape(q.strip()), "$options": "i"}
+        base.append({"$or": [{"number": rx}, {"quote_ref": rx}, {"customer.name": rx}, {"customer.mobile": rx}, {"vehicle.reg_no": rx}, {"agent_name": rx},
+                             {"final.fields": {"$elemMatch": {"key": "policy_number", "value": rx}}}]})
+    if insurer:
+        base.append({"quote.insurer": insurer})
+    if assigned == "me":
+        base.append({"assigned_to_id": user.id})
+    elif assigned == "unassigned":
+        base.append({"assigned_to_id": None})
+    elif assigned:
+        base.append({"assigned_to_id": assigned})
+    if inspection:
+        base.append({"inspection.status": inspection})
+    counts = {"all": await db.issuance_requests.count_documents({"$and": base})}
+    for k, f in BUCKETS.items():
+        counts[k] = await db.issuance_requests.count_documents({"$and": [*base, f]})
+    flt = {"$and": [*base, BUCKETS[bucket]]} if bucket in BUCKETS else {"$and": base}
+    total = counts.get(bucket, counts["all"]) if bucket in BUCKETS else counts["all"]
+    pages = max(1, -(-total // limit))
+    page = min(max(page, 1), pages)
+    docs = await db.issuance_requests.find(flt, {"_id": 0, "timeline": 0, "final.fields": 0}).sort([("submitted_at", 1), ("updated_at", -1)]).skip((page - 1) * limit).limit(limit).to_list(limit)
+    now = now_utc()
+    items = []
+    for d in docs:
+        age = None
+        if d.get("submitted_at"):
+            try:
+                from datetime import datetime
+                age = round((now - datetime.fromisoformat(d["submitted_at"])).total_seconds() / 3600, 1)
+            except ValueError:
+                age = None
+        v = d.get("vehicle") or {}
+        items.append(QueueRow(id=d["id"], number=d["number"], quote_ref=d["quote_ref"], bucket=_bucket(d), customer_name=(d.get("customer") or {}).get("name"),
+                              reg_no=v.get("reg_no") or v.get("rto_code"), insurer=d["quote"]["insurer"], product=v.get("product_code") or v.get("product_type"),
+                              total_premium=d["quote"]["total_premium"], agent_id=d.get("agent_id"), agent_name=d.get("agent_name"), branch=d.get("branch"), inspection_status=d["inspection"]["status"],
+                              stage=d.get("stage"), final_status=(d.get("final") or {}).get("status") or "none", assigned_to_id=d.get("assigned_to_id"),
+                              assigned_to_name=d.get("assigned_to_name"), submitted_at=d.get("submitted_at"), updated_at=d["updated_at"],
+                              age_hours=age if _bucket(d) not in ("completed", "with_partner") else None))
+    ins = sorted({x for x in await db.issuance_requests.distinct("quote.insurer", pir_scope(user)) if x})
+    return QueuePage(items=items, total=total, page=page, pages=pages, counts=counts, insurers=ins)
+
+
+@router.post("/issuance/{id}/take", response_model=IssuanceRequest)
+async def take(id: str, user: User = Depends(require_roles("backoffice"))):
+    d = await _get(id, user)
+    if d["status"] != "open":
+        raise HTTPException(status_code=409, detail="The partner has not sent this request to Backoffice yet")
+    res = await db.issuance_requests.update_one({"id": id, "assigned_to_id": None}, {"$set": {"assigned_to_id": user.id, "assigned_to_name": user.full_name, "updated_at": _now()},
+                                                                                     "$push": {"timeline": _ev(user, "Taken by Backoffice", None, None, user.full_name)}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail=f"Already taken by {d.get('assigned_to_name')}")
+    return await _out(id, user)
+
+
+@router.post("/issuance/{id}/assign", response_model=IssuanceRequest)
+async def assign(id: str, body: AssignIn, user: User = Depends(require_roles("admin"))):
+    d = await _get(id, user)
+    if d["final"].get("status") in DONE:
+        raise HTTPException(status_code=409, detail="Already completed in Policy MIS")
+    to = None
+    if body.user_id:
+        to = await db.users.find_one({"id": body.user_id, "role": "backoffice", "active": {"$ne": False}}, {"_id": 0, "id": 1, "full_name": 1, "assigned_agent_ids": 1})
+        if not to:
+            raise HTTPException(status_code=400, detail="Choose an active Backoffice user")
+        if to.get("assigned_agent_ids") and d["agent_id"] not in to["assigned_agent_ids"]:
+            raise HTTPException(status_code=400, detail=f"{to['full_name']} does not handle partner {d.get('agent_name')} — add the partner to them in Users & Access first")
+    if (to or {}).get("id") == d.get("assigned_to_id"):
+        return IssuanceRequest(**d)
+    ev = f"Reassigned {d.get('assigned_to_name')} → {to['full_name']}" if to and d.get("assigned_to_id") else f"Assigned to {to['full_name']}" if to else f"Unassigned (was {d.get('assigned_to_name')})"
+    await _save(id, user, {"assigned_to_id": to["id"] if to else None, "assigned_to_name": to["full_name"] if to else None}, (ev,))
+    if to:
+        await notify([to["id"]], "pir_assigned", id, f"{d['number']} assigned to you", f"{d.get('agent_name')} · {d['customer'].get('name')} · {d['quote']['insurer']}", f"/issuance/{id}", skip=user.id)
+    return await _out(id, user)

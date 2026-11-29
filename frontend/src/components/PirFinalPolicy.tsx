@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { apiGet, apiPost, apiPut, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { FinalField, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, MisMatch, PirDoc, PirStage, User } from "@/lib/types";
+import { useBrokers } from "@/lib/auth";
+import type { BrokerDefault, FinalField, FinalSubmitIn, FinalSubmitOut, IssuanceRequest, MisMatch, PirDoc, PirStage, User } from "@/lib/types";
 
 const when = (s: string | null) => (s ? new Date(s).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—");
 const docUrl = (pir: string, id: string, dl = false) => `/api/issuance/${pir}/documents/${encodeURIComponent(id)}${dl ? "?download=true" : ""}`;
@@ -90,6 +91,10 @@ export function PirFinalPolicy({ pir, me, onChange }: { pir: IssuanceRequest; me
   const [cheque, setCheque] = useState("");
   const [note, setNote] = useState("");
   const [match, setMatch] = useState<MisMatch | null>(null);
+  const [broker, setBroker] = useState("");
+  const verifying = f.status === "verification_pending" && canAct;
+  const bdef = useQuery({ queryKey: ["pir-broker-default", pir.id], queryFn: () => apiGet<BrokerDefault>(`/issuance/${pir.id}/broker-default`), enabled: verifying });
+  const brokers = useBrokers(verifying && !!bdef.data?.required);
   const err = (e: unknown) => toast.error(errorMessage(e));
   const done = (r: IssuanceRequest) => { onChange(r); qc.invalidateQueries({ queryKey: ["issuance-docs", pir.id] }); };
 
@@ -103,7 +108,7 @@ export function PirFinalPolicy({ pir, me, onChange }: { pir: IssuanceRequest; me
   const manual = useMutation({ mutationFn: () => apiPost<IssuanceRequest>(`/issuance/${pir.id}/final/manual`), onSuccess: done, onError: err });
   const save = useMutation({ mutationFn: () => apiPut<IssuanceRequest>(`/issuance/${pir.id}/final/fields`, { values: edits }), onSuccess: (r) => { done(r); toast.success("Corrections saved"); }, onError: err });
   const submit = useMutation({
-    mutationFn: () => apiPost<FinalSubmitOut>(`/issuance/${pir.id}/final/submit`, { payment_mode: pay, cheque_number: cheque || null, confirm_mismatch: confirm, note: note || null }),
+    mutationFn: () => apiPost<FinalSubmitOut>(`/issuance/${pir.id}/final/submit`, { payment_mode: pay, cheque_number: cheque || null, broker_id: broker || null, confirm_mismatch: confirm, note: note || null }),
     onSuccess: (r) => { done(r.pir); if (r.result === "duplicate") { setMatch(r.match); toast.warning("This policy is already in Policy MIS — no duplicate was created"); } else toast.success("Policy MIS updated"); },
     onError: err,
   });
@@ -204,6 +209,13 @@ export function PirFinalPolicy({ pir, me, onChange }: { pir: IssuanceRequest; me
                       {["Online", "Cash", "Cheque"].map((x) => <option key={x}>{x}</option>)}
                     </select></div>
                   {pay === "Cheque" && <div className="space-y-1"><Label className="text-xs">Cheque no.</Label><Input data-testid="pir-final-cheque" className="h-9 w-36" value={cheque} onChange={(e) => setCheque(e.target.value)} /></div>}
+                  <div className="space-y-1" data-testid="pir-final-broker-box"><Label className="text-xs">Broker</Label>
+                    {bdef.data?.broker_id ? <p className="flex h-9 items-center rounded-md bg-[#F1F5F9] px-2 text-sm" data-testid="pir-final-broker-default">{bdef.data.broker_name} <span className="ml-1 text-[11px] text-muted-foreground">(partner default)</span></p>
+                      : bdef.data?.required ? (
+                        <select data-testid="pir-final-broker" value={broker} onChange={(e) => setBroker(e.target.value)} className="h-9 rounded-md border border-red-300 bg-white px-2 text-sm">
+                          <option value="">Select broker *</option>{(brokers.data ?? []).filter((b) => b.active !== false).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>) : <p className="flex h-9 items-center text-sm text-muted-foreground">Not needed</p>}
+                  </div>
                   <div className="min-w-48 flex-1 space-y-1"><Label className="text-xs">Note (optional)</Label><Input data-testid="pir-final-note" className="h-9" value={note} onChange={(e) => setNote(e.target.value)} /></div>
                 </div>
                 {crit.length > 0 && (
@@ -212,7 +224,7 @@ export function PirFinalPolicy({ pir, me, onChange }: { pir: IssuanceRequest; me
                     I checked {crit.map((x) => x.label).join(", ")} against the insurer's policy and the values above are correct.
                   </label>
                 )}
-                <Button data-testid="pir-final-submit" disabled={dirty || submit.isPending || (crit.length > 0 && !confirm)} onClick={() => submit.mutate()} className="bg-[#16A34A] text-white hover:bg-[#15803D]">
+                <Button data-testid="pir-final-submit" disabled={dirty || submit.isPending || (crit.length > 0 && !confirm) || (!!bdef.data?.required && !broker)} onClick={() => submit.mutate()} className="bg-[#16A34A] text-white hover:bg-[#15803D]">
                   <CheckCircle2 className="size-4" /> {submit.isPending ? "Saving to Policy MIS…" : "Verify & Submit to Policy MIS"}
                 </Button>
                 {dirty && <span className="ml-2 text-[11px] text-amber-700">Save corrections first</span>}

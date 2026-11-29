@@ -2667,8 +2667,17 @@ export interface FinalPolicy {
   mis_policy_id: string | null; mis_status: string | null; mis_note: string | null; submitted_by_name: string | null; submitted_at: string | null;
 }
 export interface FinalFieldsIn { values: Record<string, string | null> }
-export interface FinalSubmitIn { payment_mode: "Cash" | "Online" | "Cheque"; cheque_number?: string | null; confirm_mismatch: boolean; note?: string | null }
+export interface FinalSubmitIn { payment_mode: "Cash" | "Online" | "Cheque"; cheque_number?: string | null; broker_id?: string | null; confirm_mismatch: boolean; note?: string | null }
 export interface MisMatch { policy_id: string; policy_number: string | null; insurer: string | null; reg_no: string | null; insured_name: string | null; agent_name: string | null; status: string; has_file: boolean; reason: string }
 export interface FinalSubmitOut { result: "created" | "duplicate" | "already"; pir: IssuanceRequest; match: MisMatch | null }
 export interface LinkExistingIn { policy_id: string; note?: string | null }
 export interface StageIn { stage: PirStage; remarks?: string | null }
+export type QueueBucket = "all" | "with_partner" | "new" | "working" | "waiting_approval" | "issued" | "mis_pending" | "completed";
+export interface QueueRow {
+  id: string; number: string; quote_ref: string; bucket: string; customer_name: string | null; reg_no: string | null; insurer: string; product: string | null; total_premium: number;
+  agent_id: string | null; agent_name: string | null; branch: string | null; inspection_status: string; stage: string | null; final_status: string; assigned_to_id: string | null; assigned_to_name: string | null;
+  submitted_at: string | null; updated_at: string; age_hours: number | null;
+}
+export interface QueuePage { items: QueueRow[]; total: number; page: number; pages: number; counts: Record<string, number>; insurers: string[] }
+export interface AssignIn { user_id: string | null }
+export interface BrokerDefault { broker_id: string | null; broker_name: string | null; required: boolean }

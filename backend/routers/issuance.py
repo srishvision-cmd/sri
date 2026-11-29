@@ -95,8 +95,19 @@ async def _number() -> str:
     return f"PIR-{now_utc().strftime('%y%m%d')}-{c['seq']:05d}"
 
 
+def pir_scope(user: User) -> dict:
+    """Admin: all · Partner: own · Backoffice: all requests, or — when Admin assigned partners to them — only those partners' (plus any assigned to them)."""
+    if user.role == "admin":
+        return {}
+    if user.role == "agent":
+        return {"agent_id": user.id}
+    if user.role == "backoffice":
+        return {"$or": [{"agent_id": {"$in": user.assigned_agent_ids}}, {"assigned_to_id": user.id}]} if user.assigned_agent_ids else {}
+    return {"_id": None}
+
+
 async def _load(id: str, user: User) -> dict:
-    d = await db.issuance_requests.find_one({"$and": [{"id": id}, qr_scope(user)]}, {"_id": 0})
+    d = await db.issuance_requests.find_one({"$and": [{"id": id}, pir_scope(user)]}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="Policy issuance request not found")
     return d
@@ -157,7 +168,7 @@ async def confirm_quote(body: ConfirmIn, user: User = Depends(workers)):
 
 @router.get("/issuance", response_model=List[IssuanceRow])
 async def list_pir(user: User = Depends(current_user)):
-    docs = await db.issuance_requests.find(qr_scope(user), {"_id": 0, "timeline": 0}).sort("updated_at", -1).limit(100).to_list(100)
+    docs = await db.issuance_requests.find(pir_scope(user), {"_id": 0, "timeline": 0}).sort("updated_at", -1).limit(100).to_list(100)
     return [IssuanceRow(id=d["id"], number=d["number"], quote_ref=d["quote_ref"], customer_name=d["customer"].get("name"), reg_no=d["vehicle"].get("reg_no") or d["vehicle"].get("rto_code"),
                         insurer=d["quote"]["insurer"], total_premium=d["quote"]["total_premium"], agent_name=d.get("agent_name"), inspection_status=d["inspection"]["status"],
                         status=d["status"], updated_at=d["updated_at"]) for d in docs]
