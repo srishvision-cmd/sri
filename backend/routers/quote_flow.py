@@ -22,7 +22,7 @@ from lib.notify import notify
 from lib.ocr import extract_motor_doc, extract_vehicle_doc
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
-from models.quote_flow import (BundleIn, DocBundle, FieldsIn, InsurerQuoteFile, Notification, NotificationList, NotifReadIn, QRDetailsIn, QRMessageIn,
+from models.quote_flow import (DocsRequestIn, BundleIn, DocBundle, FieldsIn, InsurerQuoteFile, Notification, NotificationList, NotifReadIn, QRDetailsIn, QRMessageIn,
                                QRPage, QRRow, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, QuoteRequestIn)
 from models.user import User
 
@@ -210,6 +210,7 @@ async def add_file(id: str, slot: str = Form(...), replace_id: str = Form(""), f
     if replace_id:
         await db.quote_docs.update_one({"id": id}, {"$pull": {"files": {"id": replace_id}}})
     await db.quote_docs.update_one({"id": id}, {"$push": {"files": row}, "$set": {"verified": False}})
+    await _requested_doc_arrived(id, slot, row["file_name"], user)
     return _bundle_out(await db.quote_docs.find_one({"id": id}, {"_id": 0}))
 
 
@@ -362,6 +363,49 @@ async def edit_qr(id: str, body: QRDetailsIn, user: User = Depends(workers)):
     changed = ", ".join(k.replace("_", " ") for k in upd)
     await db.quote_requests.update_one({"id": id}, {"$set": {**upd, "updated_at": _now()}, "$push": {"timeline": _ev(user, "Details updated", remarks=changed)}})
     return _qr_out(await _load_qr(id, user))
+
+
+DOC_LABEL = {"rc_front": "RC Front", "rc_back": "RC Back", "previous_policy": "Previous Insurance Policy", "invoice": "Vehicle Invoice", "fitness": "Fitness Certificate",
+             "permit": "Permit", "puc": "PUC", "inspection": "Inspection document", "other": "Other Supporting Document"}
+
+
+@router.post("/quote-requests/{id}/request-docs", response_model=QuoteRequest)
+async def request_docs(id: str, body: DocsRequestIn, user: User = Depends(staff)):
+    """Backoffice asks the partner for missing documents — a query message + bell; each one clears when the partner uploads that type."""
+    d = await _load_qr(id, user)
+    if d["status"] in ("cancelled", "completed"):
+        raise HTTPException(status_code=409, detail="This request is already closed")
+    slots = list(dict.fromkeys(body.slots))
+    if not slots:
+        raise HTTPException(status_code=400, detail="Choose at least one document")
+    if not d.get("bundle_id"):
+        b = {"id": str(uuid.uuid4()), "owner_id": d["created_by_id"], "agent_id": d["agent_id"], "files": [], "corrections": {}, "verified": False, "created_at": _now()}
+        await db.quote_docs.insert_one(dict(b))
+        await db.quote_requests.update_one({"id": id}, {"$set": {"bundle_id": b["id"]}})
+    names = ", ".join(DOC_LABEL[x] for x in slots)
+    text = f"Please upload: {names}." + (f" {body.note.strip()}" if (body.note or "").strip() else "")
+    msg = {"id": str(uuid.uuid4()), "at": _now(), "by_id": user.id, "by_name": user.full_name, "role": user.role, "kind": "query", "text": text}
+    st = d["status"]
+    new = "info_needed" if st in ("open", "working") else st
+    await db.quote_requests.update_one({"id": id}, {"$set": {"status": new, "updated_at": msg["at"], "requested_docs": list(dict.fromkeys([*(d.get("requested_docs") or []), *slots]))},
+                                                   "$push": {"messages": msg, "timeline": _ev(user, "Documents requested from partner", st if new != st else None, new if new != st else None, names)}})
+    await notify([d["agent_id"], d["created_by_id"]], "qr_docs_requested", id, f"{d['number']}: Backoffice needs documents", names, f"/quote-requests/{id}", skip=user.id)
+    return _qr_out(await _load_qr(id, user))
+
+
+async def _requested_doc_arrived(bundle_id: str, slot: str, file_name: str, user: User) -> None:
+    qr = await db.quote_requests.find_one({"bundle_id": bundle_id, "requested_docs": slot}, {"_id": 0})
+    if not qr:
+        return
+    left = [x for x in qr["requested_docs"] if x != slot]
+    sets: dict = {"requested_docs": left, "updated_at": _now()}
+    if not left and qr["status"] == "info_needed":
+        sets["status"] = "working"
+    await db.quote_requests.update_one({"id": qr["id"]}, {"$set": sets, "$push": {"timeline": _ev(user, f"Requested document uploaded · {DOC_LABEL.get(slot, slot)}",
+                                                                                                    "info_needed" if "status" in sets else None, sets.get("status"), file_name)}})
+    to = [qr["assigned_to_id"]] if qr.get("assigned_to_id") else await _backoffice_for(qr)
+    await notify(to, "qr_doc_uploaded", qr["id"], f"{qr['number']}: {DOC_LABEL.get(slot, slot)} uploaded" + ("" if left else " — all requested documents received"),
+                 file_name, f"/quote-requests/{qr['id']}", skip=user.id)
 
 
 @router.post("/quote-requests/{id}/messages", response_model=QuoteRequest)

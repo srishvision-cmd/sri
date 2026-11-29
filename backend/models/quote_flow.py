@@ -133,9 +133,15 @@ class QRStatusIn(BaseModel):
     remarks: Optional[str] = None
 
 
+class DocsRequestIn(BaseModel):
+    slots: List[DocSlot]
+    note: Optional[str] = None
+
+
 class QuoteRequest(BaseModel):
     id: str
     number: str
+    requested_docs: List[DocSlot] = []  # documents Backoffice asked the partner for (cleared as each is uploaded)
     agent_id: str
     agent_name: Optional[str] = None
     branch: Optional[str] = None

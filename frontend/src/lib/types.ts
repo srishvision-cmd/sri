@@ -2612,8 +2612,9 @@ export interface QRDetailsIn { customer?: QRCustomer; vehicle?: Record<string, u
 export interface QRMessageIn { kind: "query" | "reply" | "note"; text: string }
 export interface QRSelectIn { quote_id: string }
 export interface QRStatusIn { remarks?: string | null }
+export interface DocsRequestIn { slots: DocSlot[]; note?: string | null }
 export interface QuoteRequest {
-  id: string; number: string; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
+  id: string; number: string; requested_docs: DocSlot[]; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
   customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks: string | null; priority: "Normal" | "High"; status: QRStatus;
   assigned_to_id: string | null; assigned_to_name: string | null; assigned_at: string | null; quotes: InsurerQuoteFile[]; selected_quote_id: string | null; selected_at: string | null;
   selected_by_name: string | null; messages: QRMessage[]; timeline: TimelineEvent[]; created_at: string; updated_at: string;

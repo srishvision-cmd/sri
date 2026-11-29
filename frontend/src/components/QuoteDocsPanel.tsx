@@ -22,6 +22,13 @@ const CHECKLIST: Record<CalcProduct, Need[]> = {
   "Misc D": [...COMMON, { slots: ["fitness"], label: "Fitness Certificate (where applicable)", when: "registered" }],
 };
 
+export function checklistFor(product: string | null | undefined, vehicleStatus: string | null | undefined): Need[] {
+  const list = CHECKLIST[product as CalcProduct];
+  if (!list) return [];
+  const isNew = vehicleStatus === "New";
+  return list.filter((n) => !n.when || (n.when === "new") === isNew);
+}
+
 export function DocChecklist({ product, vehicleStatus, files }: { product: CalcProduct | null | undefined; vehicleStatus: string | null | undefined; files: DocSlot[] }) {
   if (!product || !CHECKLIST[product]) return null;
   const isNew = vehicleStatus === "New";

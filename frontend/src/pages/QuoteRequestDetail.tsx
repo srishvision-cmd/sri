@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { QR_STATUS } from "@/pages/QuoteRequests";
 import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import { SLOT_LABEL } from "@/components/QuoteDocsPanel";
+import { QRDocsRequest } from "@/components/QRDocsRequest";
 import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -103,6 +104,8 @@ export default function QuoteRequestDetail() {
               </ul>
             </section>
           )}
+
+          <QRDocsRequest qr={d} bundle={docs.data ?? null} staff={staff} closed={closed} onChange={done} />
 
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-quotes">
             <h3 className="mb-2 font-semibold">Insurer quotations ({d.quotes.length})</h3>
