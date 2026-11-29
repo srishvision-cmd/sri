@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { apiGetBlob, apiPost, apiPut, apiDelete, apiUpload, apiGet } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
+import { PirDocuments, PirFinalPolicy } from "@/components/PirFinalPolicy";
 import type { CustomerIn, InspDecideIn, InspPhoto, InspStatus, IssuanceRequest, LinkIn, Payment, RemarksIn, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -205,12 +206,15 @@ export default function IssuanceDetail() {
             </div>
           </section>
 
+          <PirDocuments pir={d} />
+          {d.status === "open" && <PirFinalPolicy pir={d} me={me} onChange={done} />}
+
           {editable && (
             <div className="flex justify-end">
               <Button size="lg" data-testid="pir-submit" disabled={submit.isPending} onClick={() => submit.mutate()} className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><Send className="size-4" /> {submit.isPending ? "Sending…" : "Send Policy Issuance Request"}</Button>
             </div>
           )}
-          {d.status === "open" && <p className="rounded-lg bg-blue-50 p-3 text-[13px] text-blue-800" data-testid="pir-open-note">Sent to Backoffice by {d.submitted_by_name} on {new Date(d.submitted_at ?? "").toLocaleString("en-IN")}. Backoffice processing, insurer approval and policy upload come in Phase 3 — the policy is not issued yet.</p>}
+          {d.status === "open" && <p className="rounded-lg bg-blue-50 p-3 text-[13px] text-blue-800" data-testid="pir-open-note">Sent to Backoffice by {d.submitted_by_name} on {new Date(d.submitted_at ?? "").toLocaleString("en-IN")}. Backoffice tracks the insurer approval and uploads the final issued policy below.</p>}
         </div>
 
         <section className="h-fit rounded-xl border border-border bg-white p-4" data-testid="pir-timeline">

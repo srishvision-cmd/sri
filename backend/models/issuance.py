@@ -110,6 +110,8 @@ class IssuanceRequest(BaseModel):
     assigned_to_id: Optional[str] = None
     assigned_to_name: Optional[str] = None
     timeline: List[Dict[str, Optional[str]]] = []
+    stage: Optional[Literal["working", "waiting_approval", "issued"]] = None  # Backoffice progress after submission (insurer approval, never internal)
+    final: "FinalPolicy" = Field(default_factory=lambda: FinalPolicy())
     created_at: str
     updated_at: str
 
@@ -149,3 +151,103 @@ class InspDecideIn(BaseModel):
 
 class RemarksIn(BaseModel):
     remarks: Optional[str] = None
+
+
+# ---------------- Phase 3: requester documents · final issued policy → Policy MIS ----------------
+PirStage = Literal["working", "waiting_approval", "issued"]
+
+
+class PirDoc(BaseModel):
+    """One document attached to the request (partner documents, inspection photos, final policy files)."""
+    id: str
+    source: Literal["partner", "inspection", "final"]
+    doc_type: str  # RC Front / Previous Insurance Policy / Inspection photo – Front / Final issued policy …
+    file_name: str
+    mime: str
+    uploaded_at: Optional[str] = None
+    uploaded_by_name: Optional[str] = None
+    ocr_status: Optional[str] = None  # pending / done / failed / not applicable (None)
+    verified: Optional[bool] = None
+    previewable: bool = True
+
+
+class FinalFile(BaseModel):
+    id: str
+    kind: Literal["policy", "other"]
+    file_name: str
+    mime: str
+    size: int
+    uploaded_at: str
+    uploaded_by_name: str
+    superseded: bool = False  # an earlier final policy file replaced by a re-upload (kept for audit)
+
+
+class FinalField(BaseModel):
+    key: str
+    label: str
+    group: Literal["policy", "customer", "vehicle", "premium"]
+    value: Optional[str] = None  # current (correction wins)
+    original: Optional[str] = None  # read by AI OCR
+    confidence: Optional[float] = None
+    source: Optional[str] = None  # file name
+    request_value: Optional[str] = None  # value on the Policy Issuance Request (where it has one)
+    mismatch: bool = False
+    critical: bool = False  # mismatch / missing on a critical field → needs explicit confirmation
+    required: bool = False
+    corrected: bool = False
+
+
+class FinalPolicy(BaseModel):
+    files: List[FinalFile] = []
+    ocr_status: Literal["none", "processing", "done", "failed"] = "none"
+    ocr_error: Optional[str] = None
+    ocr_at: Optional[str] = None
+    fields: List[FinalField] = []
+    status: Literal["none", "uploaded", "ocr_processing", "ocr_failed", "verification_pending", "submitted", "mis_updated", "linked"] = "none"
+    mis_policy_id: Optional[str] = None
+    mis_status: Optional[str] = None  # Policy MIS record status after the save (verified / extracted = pending MIS review)
+    mis_note: Optional[str] = None
+    submitted_by_name: Optional[str] = None
+    submitted_at: Optional[str] = None
+
+
+class FinalFieldsIn(BaseModel):
+    values: Dict[str, Optional[str]]
+
+
+class FinalSubmitIn(BaseModel):
+    payment_mode: Literal["Cash", "Online", "Cheque"] = "Online"
+    cheque_number: Optional[str] = None
+    confirm_mismatch: bool = False  # Backoffice confirms the highlighted mismatches / missing values are correct
+    note: Optional[str] = None
+
+
+class MisMatch(BaseModel):
+    policy_id: str
+    policy_number: Optional[str] = None
+    insurer: Optional[str] = None
+    reg_no: Optional[str] = None
+    insured_name: Optional[str] = None
+    agent_name: Optional[str] = None
+    status: str
+    has_file: bool = False
+    reason: str
+
+
+class FinalSubmitOut(BaseModel):
+    result: Literal["created", "duplicate", "already"]
+    pir: IssuanceRequest
+    match: Optional[MisMatch] = None
+
+
+class LinkExistingIn(BaseModel):
+    policy_id: str
+    note: Optional[str] = None
+
+
+class StageIn(BaseModel):
+    stage: PirStage
+    remarks: Optional[str] = None
+
+
+IssuanceRequest.model_rebuild()

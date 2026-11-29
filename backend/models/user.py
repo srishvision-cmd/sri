@@ -24,6 +24,8 @@ class User(BaseModel):
     # accounts: rights given by Admin (accounts users see nothing else)
     can_partner_statements: bool = False
     can_premium_recon: bool = False
+    team_title: Optional[str] = None  # staff: e.g. "Motor Team Lead" (label only — no extra permissions)
+    reports_to_id: Optional[str] = None  # staff: who this person reports to (gets team notifications)
     active: bool = True
     must_change_password: bool = False  # set for temp passwords; cleared after the user picks their own
     created_at: UtcDatetime = Field(default_factory=now_utc)
@@ -56,6 +58,8 @@ class UserUpdate(BaseModel):
     portal_access: Optional[bool] = None
     can_partner_statements: Optional[bool] = None  # accounts only
     can_premium_recon: Optional[bool] = None  # accounts only
+    team_title: Optional[str] = None  # "" clears
+    reports_to_id: Optional[str] = None  # "" clears
     active: Optional[bool] = None
 
 

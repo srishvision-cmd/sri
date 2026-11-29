@@ -6,6 +6,8 @@ export interface User {
   id: string;
   username: string;
   full_name: string;
+  team_title?: string | null;
+  reports_to_id?: string | null;
   role: Role;
   branch: string | null;
   email: string | null;
@@ -43,6 +45,8 @@ export interface UserCreate {
 }
 
 export interface UserUpdate {
+  team_title?: string | null;
+  reports_to_id?: string | null;
   full_name?: string;
   branch?: string;
   email?: string | null;
@@ -2637,6 +2641,7 @@ export interface IssuanceRequest {
   id: string; number: string; source: "app" | "qr"; quote_ref: string; calc_quote_id: string | null; calc_revision: number | null; quote_request_id: string | null; agent_id: string; agent_name: string | null;
   branch: string | null; bundle_id: string | null; customer: Record<string, string | null>; vehicle: Record<string, unknown>; quote: LockedQuote; confirmed_by_name: string; confirmed_at: string;
   inspection: Inspection; payment: Payment; status: "confirmed" | "open"; submitted_at: string | null; submitted_by_name: string | null; assigned_to_id: string | null; assigned_to_name: string | null;
+  stage: PirStage | null; final: FinalPolicy;
   timeline: Record<string, string | null>[]; created_at: string; updated_at: string;
 }
 export interface IssuanceRow { id: string; number: string; quote_ref: string; customer_name: string | null; reg_no: string | null; insurer: string; total_premium: number; agent_name: string | null; inspection_status: InspStatus; status: string; updated_at: string }
@@ -2650,3 +2655,20 @@ export interface ForgotIn { username: string }
 export interface ForgotOut { sent: boolean; message: string; mobile_hint: string | null }
 export interface ResetIn { username: string; code: string; new_password: string }
 export interface MobileIn { mobile: string }
+
+// ---- Policy Issuance Request: documents + final issued policy → Policy MIS (models/issuance.py) ----
+export type PirStage = "working" | "waiting_approval" | "issued";
+export interface PirDoc { id: string; source: "partner" | "inspection" | "final"; doc_type: string; file_name: string; mime: string; uploaded_at: string | null; uploaded_by_name: string | null; ocr_status: string | null; verified: boolean | null; previewable: boolean }
+export interface FinalFile { id: string; kind: "policy" | "other"; file_name: string; mime: string; size: number; uploaded_at: string; uploaded_by_name: string; superseded: boolean }
+export interface FinalField { key: string; label: string; group: "policy" | "customer" | "vehicle" | "premium"; value: string | null; original: string | null; confidence: number | null; source: string | null; request_value: string | null; mismatch: boolean; critical: boolean; required: boolean; corrected: boolean }
+export interface FinalPolicy {
+  files: FinalFile[]; ocr_status: "none" | "processing" | "done" | "failed"; ocr_error: string | null; ocr_at: string | null; fields: FinalField[];
+  status: "none" | "uploaded" | "ocr_processing" | "ocr_failed" | "verification_pending" | "submitted" | "mis_updated" | "linked";
+  mis_policy_id: string | null; mis_status: string | null; mis_note: string | null; submitted_by_name: string | null; submitted_at: string | null;
+}
+export interface FinalFieldsIn { values: Record<string, string | null> }
+export interface FinalSubmitIn { payment_mode: "Cash" | "Online" | "Cheque"; cheque_number?: string | null; confirm_mismatch: boolean; note?: string | null }
+export interface MisMatch { policy_id: string; policy_number: string | null; insurer: string | null; reg_no: string | null; insured_name: string | null; agent_name: string | null; status: string; has_file: boolean; reason: string }
+export interface FinalSubmitOut { result: "created" | "duplicate" | "already"; pir: IssuanceRequest; match: MisMatch | null }
+export interface LinkExistingIn { policy_id: string; note?: string | null }
+export interface StageIn { stage: PirStage; remarks?: string | null }

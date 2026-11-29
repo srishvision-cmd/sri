@@ -39,9 +39,11 @@ interface FormState {
   can_partner_statements: boolean;
   can_premium_recon: boolean;
   active: boolean;
+  team_title: string;
+  reports_to_id: string;
 }
 
-const BLANK: FormState = { full_name: "", role: "agent", branch: "", email: "", mobile: "", assigned_agent_ids: [], agent_group: "", broker_id: "", allowed_broker_ids: [], portal_access: true, can_partner_statements: true, can_premium_recon: false, active: true };
+const BLANK: FormState = { full_name: "", role: "agent", branch: "", email: "", mobile: "", assigned_agent_ids: [], agent_group: "", broker_id: "", allowed_broker_ids: [], portal_access: true, can_partner_statements: true, can_premium_recon: false, active: true, team_title: "", reports_to_id: "" };
 
 function UserFormDialog({
   open,
@@ -76,10 +78,14 @@ function UserFormDialog({
           can_partner_statements: editing.can_partner_statements ?? false,
           can_premium_recon: editing.can_premium_recon ?? false,
           active: editing.active,
+          team_title: editing.team_title ?? "",
+          reports_to_id: editing.reports_to_id ?? "",
         }
       : BLANK,
   );
   const outsideAgents = useMemo(() => agents.filter((a) => a.branch !== form.branch), [agents, form.branch]);
+  const staffList = useQuery({ queryKey: ["users"], queryFn: () => apiGet<User[]>("/users") });
+  const managers = (staffList.data ?? []).filter((u) => u.role !== "agent" && u.active && u.id !== editing?.id);
   const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const save = useMutation({
@@ -95,6 +101,8 @@ function UserFormDialog({
           ...(editing.role === "backoffice" ? { allowed_broker_ids: form.allowed_broker_ids, portal_access: form.portal_access } : {}),
           ...(editing.role === "accounts" ? { can_partner_statements: form.can_partner_statements, can_premium_recon: form.can_premium_recon } : {}),
           active: form.active,
+          team_title: form.team_title,
+          reports_to_id: form.reports_to_id,
         });
         return null;
       }
@@ -178,6 +186,15 @@ function UserFormDialog({
           <div className="space-y-1.5">
             <Label>Mobile</Label>
             <Input data-testid="user-form-mobile" value={form.mobile} onChange={(e) => set("mobile", e.target.value)} />
+            {editing && (
+              <div className="mt-2 grid gap-2 sm:grid-cols-2" data-testid="user-form-team">
+                <div className="space-y-1"><Label className="text-xs">Team title</Label><Input data-testid="user-form-team-title" placeholder="e.g. Motor Team Lead" value={form.team_title} onChange={(e) => set("team_title", e.target.value)} /></div>
+                <div className="space-y-1"><Label className="text-xs">Reports to</Label>
+                  <select data-testid="user-form-reports-to" value={form.reports_to_id} onChange={(e) => set("reports_to_id", e.target.value)} className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
+                    <option value="">— nobody —</option>{managers.map((u) => <option key={u.id} value={u.id}>{u.full_name}{u.team_title ? ` · ${u.team_title}` : ""} ({u.role})</option>)}
+                  </select></div>
+              </div>
+            )}
           </div>
           {isAccounts && (
             <div className="space-y-2 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] p-3 sm:col-span-2" data-testid="user-form-accounts-rights">

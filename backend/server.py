@@ -196,6 +196,8 @@ api_router.include_router(rate_cards_router.cron_router)
 api_router.include_router(grid_extras_router.router)
 api_router.include_router(quote_flow_router.router)
 api_router.include_router(issuance_router.router)
+from routers import issuance_final as issuance_final_router  # noqa: E402
+api_router.include_router(issuance_final_router.router)
 api_router.include_router(password_otp_router.router)
 
 # Include the router in the main app
