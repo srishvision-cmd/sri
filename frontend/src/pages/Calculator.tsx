@@ -18,7 +18,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { mismatchHints } from "@/lib/mismatch";
 import { eligibleList } from "@/lib/types";
-import type { OcrField, VehicleMasterRow, GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
+import type { DocBundle, VehicleMasterRow, GcvRuleInfo, Availability, CalcMeta, CalcProduct, InsurerInputs, InsurerQuote, MasterRow, NcbProof, PreviewOut, Quotation, QuoteIn, User, VehicleDetails } from "@/lib/types";
 import { activeProducts, productLabel, pcvKindLabel } from "@/lib/productNames";
 import { AddonPricingSection, ageBand } from "@/components/AddonPricing";
 import { depreciationFor, idvFrom, vehicleAgeMonths } from "@/lib/depreciation";
@@ -200,7 +200,8 @@ export default function Calculator() {
   const [yearAuto, setYearAuto] = useState(true);
   const [bundleId, setBundleIdRaw] = useState<string | null>(() => (editId ? null : sessionStorage.getItem("calc-docs-bundle")));  // Step 1 documents (AI OCR) — survive a page refresh
   const setBundleId = (id: string | null) => { setBundleIdRaw(id); if (id) sessionStorage.setItem("calc-docs-bundle", id); else sessionStorage.removeItem("calc-docs-bundle"); };
-  const [docsVerified, setDocsVerified] = useState(false);
+  const docsQ = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId });
+  const docsCount = docsQ.data?.files.length ?? 0;
   const [qrOpen, setQrOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pickedQuote, setPickedQuote] = useState<string | null>(null);  // App Quote: insurer chosen in the comparison
@@ -397,7 +398,7 @@ export default function Calculator() {
     setPdfPick([]); setPortalEdit(false); setAddonEdit(false); setOtherMake(false); setOtherModel(false); setIdvManual(false); setYearAuto(true);
     qc.removeQueries({ queryKey: ["calc-preview"] });
   };
-  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setDocsVerified(false); setPickedQuote(null); nav("/calculator"); };
+  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setPickedQuote(null); nav("/calculator"); };
   /** Clear All: clean new quotation for the current product — the active form only; saved quotes, masters and insurer memory are untouched. */
   const clearAll = () => {
     const snap = { v, ins, savedId, agentId, pdfPick, yearAuto, idvManual, otherMake, otherModel, editId };
@@ -424,31 +425,6 @@ export default function Calculator() {
     const code = m ? `${m[1]}${m[2].padStart(2, "0")}` : null;
     const loc = code ? meta.data?.rto_locations?.[code] ?? meta.data?.rto_states?.[code.slice(0, 2)] ?? null : null;
     setV((p) => ({ ...p, reg_no: reg, rto_code: code, rto_location: loc }));
-  };
-  /** Verified OCR details → quotation form (only filled where the document has a value; product category switched when the RC says so). */
-  const applyOcr = (fields: OcrField[]) => {
-    const f = Object.fromEntries(fields.filter((x) => x.value).map((x) => [x.key, x.value as string]));
-    const n = (x?: string) => { const k = Number(String(x ?? "").replace(/[^0-9.]/g, "")); return x && Number.isFinite(k) && k > 0 ? k : null; };
-    const cat = f.vehicle_category as CalcProduct | undefined;
-    if (cat && cat !== v.product_type && (meta.data?.product_subcategories?.[cat] ?? []).length) switchProduct(cat);
-    if (f.reg_no) setReg(f.reg_no);
-    const slabs = settings?.ncb_slabs ?? [0];
-    const ncb = n(f.prev_ncb);
-    setV((p) => ({
-      ...p,
-      ...(f.reg_no ? { vehicle_status: "Registered" as const } : {}),
-      ...(f.registration_date ? { registration_date: f.registration_date.slice(0, 10) } : {}),
-      ...(n(f.mfg_year) ? { manufacture_year: n(f.mfg_year) } : {}),
-      ...(f.make ? { make: f.make } : {}), ...(f.model ? { model: f.model } : {}), ...(f.variant ? { variant: f.variant } : {}),
-      ...(f.fuel ? { fuel: f.fuel } : {}), ...(n(f.cc) ? { cc: n(f.cc) } : {}), ...(n(f.seating_capacity) ? { seating: n(f.seating_capacity) } : {}),
-      ...(n(f.gvw) ? { gvw: n(f.gvw), gvw_actual: n(f.gvw) } : {}),
-      ...(f.engine_no ? { engine_no: f.engine_no } : {}), ...(f.chassis_no ? { chassis_no: f.chassis_no } : {}),
-      ...(f.owner_name && !p.customer_name.trim() ? { customer_name: f.owner_name } : {}),
-      ...(f.prev_ncb != null && f.prev_ncb !== "" && slabs.includes(ncb ?? 0) ? { previous_ncb: ncb ?? 0 } : {}),
-      ...(f.prev_claim ? { claim_last_year: /^y/i.test(f.prev_claim) } : {}),
-      ...(f.prev_expiry_date ? { previous_policy_expiry: f.prev_expiry_date.slice(0, 10) } : {}),
-    }));
-    setDocsVerified(true);
   };
   const subcats = meta.data?.product_subcategories?.[v.product_type] ?? [];
   // rating inputs built from the TP master in force (1-year rows): CC / kW bands and GVW bands
@@ -594,7 +570,7 @@ export default function Calculator() {
 
       {/* workflow steps (Phase 1 live: 1–3; Confirm / Inspection / Issued come in the next phases) */}
       <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 xl:grid-cols-6" data-testid="calc-steps">
-        {([["Upload Documents & AI OCR", docsVerified, true], ["Vehicle Details & Quote", !!v.product_code && quotes.some((q) => q.status === "ok"), true],
+        {([["Upload Documents", docsCount > 0, true], ["Vehicle Details & Quote", !!v.product_code && quotes.some((q) => q.status === "ok"), true],
           ["Compare Insurance Companies", !!pickedQuote, true], ["Confirm Quote & Policy Issuance", false, true], ["Inspection & Approval", false, false], ["Policy Issued", false, false]] as [string, boolean, boolean][]).map(([t, ok, live], i) => (
           <li key={t} data-testid={`calc-step-${i + 1}`} className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-2 text-[12px] transition-colors duration-150", ok ? "border-green-300 bg-green-50" : live ? "border-[#BFD3F2] bg-white" : "border-dashed border-[#CBD5E1] bg-[#F8FAFC] text-[#94A3B8]")}>
             <span className={cn("grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-bold", ok ? "bg-green-600 text-white" : live ? "bg-[#1D4ED8] text-white" : "bg-[#CBD5E1] text-white")}>{ok ? <Check className="size-3.5" /> : i + 1}</span>
@@ -603,12 +579,12 @@ export default function Calculator() {
         ))}
       </ol>
 
-      <Card title="Upload Documents (AI OCR)" sub="RC / Previous insurance / Other documents" testId="calc-docs-card"
+      <Card title="Upload Documents – RC / Previous Insurance / Other Documents" sub="Required for a Quote Request · optional for an App Quote" testId="calc-docs-card"
         right={<div className="flex rounded-md border border-[#BFD3F2] p-0.5" role="radiogroup" aria-label="Quotation mode">
           <span role="radio" aria-checked="true" data-testid="calc-mode-app" className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[12px] font-semibold text-white"><Zap className="size-3.5" /> App Quote (Compare & Generate)</span>
           <button type="button" role="radio" aria-checked="false" data-testid="calc-mode-request" onClick={() => setQrOpen(true)} className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] transition-colors duration-150 hover:bg-[#EFF6FF]"><Send className="size-3.5" /> Quote Request (Send to Backoffice)</button>
         </div>}>
-        <QuoteDocsPanel bundleId={bundleId} setBundleId={(id) => { setBundleId(id); setDocsVerified(false); }} agentId={agentId} onApply={applyOcr} />
+        <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} />
       </Card>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">

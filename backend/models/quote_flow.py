@@ -13,7 +13,7 @@ class DocFile(BaseModel):
     file_name: str
     size: int
     mime: str
-    ocr_status: Literal["pending", "done", "failed"] = "pending"
+    ocr_status: Literal["none", "pending", "done", "failed"] = "pending"  # "none" = normal upload, no AI reading (Quotation page)
     ocr_error: Optional[str] = None
     doc_type: Optional[str] = None  # what the AI says the document is
     uploaded_at: str

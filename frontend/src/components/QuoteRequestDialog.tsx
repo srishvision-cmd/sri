@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,10 +9,10 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MultiSelect } from "@/components/MultiSelect";
-import { apiPost } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { QuoteRequest, QuoteRequestIn, VehicleDetails } from "@/lib/types";
+import type { DocBundle, QuoteRequest, QuoteRequestIn, VehicleDetails } from "@/lib/types";
 
 /** Quote Request — send to Backoffice (separate from the App Quote). Vehicle details come from the quotation form; documents from Step 1. */
 export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, needAgent, insurers, addonCovers }: {
@@ -32,8 +32,11 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
     onSuccess: (r) => { toast.success(`Quote Request ${r.number} sent to Backoffice`); onOpenChange(false); nav(`/quote-requests/${r.id}`); },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  const docs = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId && open });
+  const nDocs = docs.data?.files.length ?? 0;  // only files the server confirmed as stored count
   const reg = (v.reg_no ?? "").trim() || (v.rto_code ?? "").trim();
-  const err = needAgent && !agentId ? "Select the partner (Quote Issued for Partner) first" : !reg ? "Enter the Registration No. or RTO Code in the form" : name.trim().length < 2 ? "Enter the customer name" : null;
+  const docErr = "Please upload at least one supporting document (RC / Previous Insurance / Other Documents) before submitting the Quote Request.";
+  const err = !nDocs ? docErr : needAgent && !agentId ? "Select the partner (Quote Issued for Partner) first" : !reg ? "Enter the Registration No. or RTO Code in the form" : name.trim().length < 2 ? "Enter the customer name" : null;
   const vehicle = { product_type: v.product_type, product_code: v.product_code, vehicle_status: v.vehicle_status, reg_no: v.reg_no, rto_code: v.rto_code, rto_location: v.rto_location,
     registration_date: v.registration_date, manufacture_year: v.manufacture_year, make: v.make, model: v.model, variant: v.variant, fuel: v.fuel, cc: v.cc, seating: v.seating, gvw: v.gvw,
     policy_type: v.policy_type, idv: v.idv, previous_ncb: v.previous_ncb, claim_last_year: v.claim_last_year, name_transfer: v.name_transfer, previous_policy_expiry: v.previous_policy_expiry,
@@ -53,7 +56,7 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
         </div>
         <div className="rounded-md bg-[#F8FAFC] p-2 text-[12px] text-[#334155]" data-testid="qr-vehicle-summary">
           <b>Vehicle:</b> {v.product_code ?? v.product_type} · {reg || "no Reg. No."} · {v.vehicle_status ?? "—"} · {v.policy_type}{v.make ? ` · ${v.make} ${v.model ?? ""}` : ""}{v.manufacture_year ? ` · ${v.manufacture_year}` : ""} · previous NCB {v.previous_ncb}%
-          <span className="block text-[11px] text-[#64748B]">{bundleId ? "Uploaded documents and AI-read details are attached." : "No documents uploaded — Backoffice may ask for the RC / previous policy."}</span>
+          <span className="block text-[11px] text-[#64748B]">{nDocs ? `${nDocs} uploaded document(s) will be attached for Backoffice.` : "No document uploaded yet."}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1"><Label>Preferred insurance companies</Label><MultiSelect testId="qr-insurers" options={insurers} value={pref} onChange={setPref} placeholder="Any company" /></div>
@@ -69,7 +72,7 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
         </div>
         {err && <p className="text-xs text-red-600" data-testid="qr-error">{err}</p>}
         <DialogFooter>
-          <Button data-testid="qr-submit" disabled={!!err || send.isPending} onClick={() => send.mutate({ agent_id: agentId || null, bundle_id: bundleId, customer: { name: name.trim(), mobile: mobile || null, email: email || null, customer_type: v.customer_type },
+          <Button data-testid="qr-submit" disabled={!!err || send.isPending || docs.isFetching} onClick={() => send.mutate({ agent_id: agentId || null, bundle_id: bundleId, customer: { name: name.trim(), mobile: mobile || null, email: email || null, customer_type: v.customer_type },
             vehicle, preferred_insurers: pref, addons, remarks: remarks || null, priority })}><Send className="size-4" /> {send.isPending ? "Sending…" : "Send to Backoffice"}</Button>
         </DialogFooter>
       </DialogContent>

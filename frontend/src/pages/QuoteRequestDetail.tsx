@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowLeft, CheckCircle2, Eye, FileUp, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, Eye, FileUp, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { QR_STATUS } from "@/pages/QuoteRequests";
 import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
+import { SLOT_LABEL } from "@/components/QuoteDocsPanel";
 import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -89,18 +90,17 @@ export default function QuoteRequestDetail() {
 
           {d.bundle_id && (
             <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-documents">
-              <h3 className="mb-2 flex items-center gap-2 font-semibold"><ScanText className="size-4 text-[#1D4ED8]" /> Documents & AI-read details {docs.data?.verified && <span className="rounded bg-green-100 px-1.5 text-[10px] font-semibold text-green-700">Verified by {docs.data.verified_by_name}</span>}</h3>
+              <h3 className="mb-2 flex items-center gap-2 font-semibold"><ScanText className="size-4 text-[#1D4ED8]" /> Uploaded documents ({docs.data?.files.length ?? 0})</h3>
               <ul className="mb-2 space-y-1 text-[13px]">
                 {docs.data?.files.map((f) => (
                   <li key={f.id} className="flex items-center gap-2">
-                    <span className="rounded bg-[#EFF6FF] px-1.5 text-[10px] font-semibold text-[#1D4ED8]">{f.slot.replace("_", " ")}</span>{f.file_name}
+                    <span className="rounded bg-[#EFF6FF] px-1.5 text-[10px] font-semibold text-[#1D4ED8]">{SLOT_LABEL[f.slot]}</span><span data-testid={`qr-doc-name-${f.id}`}>{f.file_name}</span>
+                    <span className="text-[11px] text-muted-foreground">{new Date(f.uploaded_at).toLocaleString("en-IN")} · {f.uploaded_by_name ?? "—"}</span>
                     <button type="button" className="text-[#1D4ED8]" data-testid={`qr-doc-view-${f.id}`} onClick={() => apiGetOpen(`/quote-docs/${docs.data?.id}/files/${f.id}/content`, f.file_name).catch((e) => toast.error(errorMessage(e)))}><Eye className="size-4" /></button>
+                    <a className="text-[#1D4ED8]" aria-label="Download" data-testid={`qr-doc-download-${f.id}`} href={`/api/quote-docs/${docs.data?.id}/files/${f.id}/content?download=true`}><Download className="size-4" /></a>
                   </li>
                 ))}
               </ul>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[12px] sm:grid-cols-3">
-                {docs.data?.fields.filter((f) => f.value).map((f) => <div key={f.key}><dt className="text-[11px] text-muted-foreground">{f.label}</dt><dd className={cn("font-medium", f.corrected && "text-[#1D4ED8]")}>{f.value}{f.corrected && f.original ? <span className="ml-1 text-[10px] text-muted-foreground">(AI: {f.original})</span> : null}</dd></div>)}
-              </dl>
             </section>
           )}
 

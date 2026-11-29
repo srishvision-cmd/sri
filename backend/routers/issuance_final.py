@@ -178,7 +178,8 @@ async def documents(id: str, user: User = Depends(current_user)):
         b = await db.quote_docs.find_one({"id": bid}, {"_id": 0}) or {}
         for f in b.get("files", []):
             out.append(PirDoc(id=f"b:{bid}:{f['id']}", source="partner", doc_type=SLOT.get(f["slot"], f["slot"]), file_name=f["file_name"], mime=f["mime"],
-                              uploaded_at=f.get("uploaded_at"), uploaded_by_name=f.get("uploaded_by_name"), ocr_status=f.get("ocr_status"), verified=bool(b.get("verified"))))
+                              uploaded_at=f.get("uploaded_at"), uploaded_by_name=f.get("uploaded_by_name"), ocr_status=None if f.get("ocr_status") in (None, "none") else f.get("ocr_status"),
+                              verified=bool(b.get("verified")) if f.get("ocr_status") not in (None, "none") else None))
     for p in d["inspection"].get("photos", []):
         out.append(PirDoc(id=f"p:{p['id']}", source="inspection", doc_type=f"Inspection photo – {p['view']}", file_name=p["file_name"], mime=p.get("mime") or "image/jpeg",
                           uploaded_at=p["uploaded_at"], uploaded_by_name=d.get("agent_name"), ocr_status=None,

@@ -2598,7 +2598,7 @@ export interface AlertReadIn { ids: string[] }
 // ---- Quotation workflow Phase 1 — mirrors backend/models/quote_flow.py ----
 export type DocSlot = "rc_front" | "rc_back" | "previous_policy" | "fitness" | "permit" | "puc" | "invoice" | "inspection" | "other";
 export type QRStatus = "open" | "working" | "info_needed" | "completed" | "cancelled";
-export interface DocFile { id: string; slot: DocSlot; file_name: string; size: number; mime: string; ocr_status: "pending" | "done" | "failed"; ocr_error: string | null; doc_type: string | null; uploaded_at: string; uploaded_by_name: string | null }
+export interface DocFile { id: string; slot: DocSlot; file_name: string; size: number; mime: string; ocr_status: "none" | "pending" | "done" | "failed"; ocr_error: string | null; doc_type: string | null; uploaded_at: string; uploaded_by_name: string | null }
 export interface OcrField { key: string; label: string; group: "vehicle" | "previous" | "other"; value: string | null; original: string | null; confidence: number | null; source: string | null; corrected: boolean; missing: boolean; uncertain: boolean }
 export interface DocBundle { id: string; owner_id: string; agent_id: string | null; files: DocFile[]; fields: OcrField[]; processing: boolean; verified: boolean; verified_at: string | null; verified_by_name: string | null; created_at: string }
 export interface BundleIn { agent_id?: string | null }

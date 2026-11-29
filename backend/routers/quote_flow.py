@@ -192,7 +192,7 @@ async def get_bundle(id: str, user: User = Depends(current_user)):
 
 
 @router.post("/quote-docs/{id}/files", response_model=DocBundle)
-async def add_file(id: str, background: BackgroundTasks, slot: str = Form(...), replace_id: str = Form(""), file: UploadFile = File(...),
+async def add_file(id: str, slot: str = Form(...), replace_id: str = Form(""), file: UploadFile = File(...),
                    user: User = Depends(workers)):
     b = await _load_bundle(id, user)
     if slot not in ("rc_front", "rc_back", "previous_policy", "fitness", "permit", "puc", "invoice", "inspection", "other"):
@@ -200,15 +200,16 @@ async def add_file(id: str, background: BackgroundTasks, slot: str = Form(...), 
     if len(b.get("files", [])) >= 20 and not replace_id:
         raise HTTPException(status_code=400, detail="Up to 20 documents per quotation")
     data, mime = await _read_upload(file)
+    if mime not in ("application/pdf", "image/jpeg", "image/png"):
+        raise HTTPException(status_code=415, detail="Upload a PDF, JPG, JPEG or PNG file")
     fid = str(uuid.uuid4())
     path = object_path(b["owner_id"], f"quote-docs/{fid}", MIME[mime])
     await put_object(path, data, mime)
-    row = {"id": fid, "slot": slot, "file_name": (file.filename or "document")[:120], "size": len(data), "mime": mime, "ocr_status": "pending",
+    row = {"id": fid, "slot": slot, "file_name": (file.filename or "document")[:120], "size": len(data), "mime": mime, "ocr_status": "none",
            "storage_path": path, "uploaded_at": _now(), "uploaded_by_name": user.full_name}
     if replace_id:
         await db.quote_docs.update_one({"id": id}, {"$pull": {"files": {"id": replace_id}}})
     await db.quote_docs.update_one({"id": id}, {"$push": {"files": row}, "$set": {"verified": False}})
-    background.add_task(_ocr_file, id, fid, data, mime)
     return _bundle_out(await db.quote_docs.find_one({"id": id}, {"_id": 0}))
 
 
@@ -220,13 +221,14 @@ async def delete_file(id: str, fid: str, user: User = Depends(workers)):
 
 
 @router.get("/quote-docs/{id}/files/{fid}/content")
-async def file_content(id: str, fid: str, user: User = Depends(current_user)):
+async def file_content(id: str, fid: str, download: bool = False, user: User = Depends(current_user)):
     b = await _load_bundle(id, user)
     f = next((x for x in b.get("files", []) if x["id"] == fid), None)
     if not f:
         raise HTTPException(status_code=404, detail="Document not found")
     data, _ = await get_object(f["storage_path"])
-    return Response(content=data, media_type=f["mime"], headers={"Content-Disposition": f'inline; filename="{f["file_name"]}"'})
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", f["file_name"])[:120] or "document"
+    return Response(content=data, media_type=f["mime"], headers={"Content-Disposition": f'{"attachment" if download else "inline"}; filename="{safe}"'})
 
 
 @router.put("/quote-docs/{id}/fields", response_model=DocBundle)
@@ -285,8 +287,9 @@ async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
         raise HTTPException(status_code=400, detail="Select the Product Category")
     if not (v.get("reg_no") or v.get("rto_code")):
         raise HTTPException(status_code=400, detail="Enter the Registration No. or RTO Code")
-    if body.bundle_id:
-        await _load_bundle(body.bundle_id, user)
+    nb = len((await _load_bundle(body.bundle_id, user)).get("files") or []) if body.bundle_id else 0
+    if not nb:
+        raise HTTPException(status_code=400, detail="Please upload at least one supporting document (RC / Previous Insurance / Other Documents) before submitting the Quote Request.")
     now = _now()
     doc = {"id": str(uuid.uuid4()), "number": await _number(), "agent_id": agent_id, "agent_name": agent["full_name"], "branch": agent.get("branch"),
            "created_by_id": user.id, "created_by_name": user.full_name, "bundle_id": body.bundle_id, "customer": body.customer.model_dump(), "vehicle": v,
