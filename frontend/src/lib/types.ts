@@ -2682,3 +2682,4 @@ export interface QueueRow {
 export interface QueuePage { items: QueueRow[]; total: number; page: number; pages: number; counts: Record<string, number>; insurers: string[] }
 export interface Handlers { names: string[]; can_process: boolean }
 export interface BrokerDefault { broker_id: string | null; broker_name: string | null; required: boolean }
+export interface ManualMoveIn { policy_numbers: string[]; month: string; reason: string }

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { MonthExtActionIn, MonthExtActionOut, MonthExtConfig, MonthExtConfigIn, MonthExtOverview, MonthExtRow, MonthExtStatus } from "@/lib/types";
+import type { ManualMoveIn, MonthExtActionIn, MonthExtActionOut, MonthExtConfig, MonthExtConfigIn, MonthExtOverview, MonthExtRow, MonthExtStatus } from "@/lib/types";
 
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
 const dmy = (d: string | null) => (d ? new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "—");
@@ -20,6 +20,38 @@ const STATUS: Record<MonthExtStatus, { label: string; tone: string }> = {
   approved: { label: "Approved", tone: "bg-[#DCFCE7] text-[#166534]" },
   rejected: { label: "Rejected", tone: "bg-[#F1F5F9] text-[#475569]" },
 };
+
+function ManualMove({ onDone }: { onDone: () => void }) {
+  const [nums, setNums] = useState("");
+  const [month, setMonth] = useState("");
+  const [reason, setReason] = useState("");
+  const [res, setRes] = useState<MonthExtActionOut | null>(null);
+  const list = nums.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+  const move = useMutation({
+    mutationFn: (b: ManualMoveIn) => apiPost<MonthExtActionOut>("/month-extension/move-manual", b),
+    onSuccess: (r) => { setRes(r); onDone(); toast.success(`${r.done} policy(ies) moved to ${month}`); if (r.done) setNums(""); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  return (
+    <section className="rounded-xl border border-[#E2E8F0] bg-white p-4" data-testid="month-ext-manual">
+      <h3 className="font-semibold text-[#0F172A]">Move policies to an accounting month (Admin)</h3>
+      <p className="mb-3 text-[12px] text-[#64748B]">For approved exceptions outside the extension window or issue-date rule. Paste policy numbers (one per line). Policies already in a commission statement are never moved. Undo with Revoke.</p>
+      <div className="grid gap-3 md:grid-cols-[1fr_180px]">
+        <textarea data-testid="month-ext-manual-numbers" value={nums} onChange={(e) => setNums(e.target.value)} rows={5} placeholder={"3001/461428628/00/000\n5158662502"} className="rounded-md border border-input p-2 font-mono text-[12px]" />
+        <div className="space-y-2">
+          <Input data-testid="month-ext-manual-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+          <Input data-testid="month-ext-manual-reason" placeholder="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <Button data-testid="month-ext-manual-submit" className="w-full" disabled={!list.length || !month || reason.trim().length < 3 || move.isPending} onClick={() => move.mutate({ policy_numbers: list, month, reason })}>
+            Move {list.length || ""} to {month || "month"}
+          </Button>
+        </div>
+      </div>
+      {res && res.skipped.length > 0 && (
+        <ul className="mt-2 list-disc pl-5 text-[12px] text-amber-800" data-testid="month-ext-manual-skipped">{res.skipped.map((x) => <li key={x}>{x}</li>)}</ul>
+      )}
+    </section>
+  );
+}
 
 export default function MonthExtension() {
   const qc = useQueryClient();
@@ -68,6 +100,7 @@ export default function MonthExtension() {
 
   return (
     <div className="space-y-5" data-testid="month-ext-page">
+      <ManualMove onDone={() => qc.invalidateQueries({ queryKey: ["month-ext"] })} />
       <div className="flex items-start gap-3">
         <CalendarClock className="mt-1 size-8 text-[#1D4ED8]" />
         <div>

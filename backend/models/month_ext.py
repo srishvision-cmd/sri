@@ -89,3 +89,10 @@ class MonthExtActionIn(BaseModel):
 class MonthExtActionOut(BaseModel):
     done: int
     skipped: List[str] = []
+
+
+class ManualMoveIn(BaseModel):
+    """Admin override: put specific policies (by policy number) in an accounting month, outside the extension window / issue-date rule."""
+    policy_numbers: List[str] = Field(min_length=1, max_length=200)
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    reason: str = Field(min_length=3, max_length=300)

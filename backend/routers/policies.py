@@ -43,6 +43,7 @@ from models.policy import (ChequeEvent, ChequeInfo,
     BrokerPayModeIn,
     broker_totals,
     new_vehicle_code,
+    is_placeholder_reg,
     is_partial,
     partial_label,
     effective_broker_mode,
@@ -262,26 +263,64 @@ def _dup_label(d: dict) -> str:
     return f"{d.get('agent_name')} ({d.get('agent_code')}) on {when}".strip()
 
 
+def _vid(v) -> str:
+    return re.sub(r"[^A-Z0-9]", "", str(v or "").upper())
+
+
+def _ins(v) -> str:
+    return re.sub(r"\b(THE|GENERAL|INSURANCE|COMPANY|CO|LIMITED|LTD|INDIA)\b|[^A-Z0-9 ]", " ", str(v or "").upper()).replace(" ", "")
+
+
+def _real_reg(v) -> str:
+    """Verified-looking registration only — generated NEW… codes and placeholders never identify a vehicle."""
+    r = _vid(v)
+    return "" if not r or r.startswith("NEW") or is_placeholder_reg(r) else r
+
+
+def _dup_detail(d: dict) -> str:
+    f = d.get("fields") or {}
+    st = {"verified": "Verified in Policy MIS", "extracted": "Pending review in Policy MIS", "failed": "OCR failed — needs manual entry"}.get(d.get("status"), d.get("status") or "")
+    return (f"policy {f.get('policy_number') or '—'} · {f.get('insurer') or '—'} · chassis {f.get('chassis_no') or '—'} · "
+            f"{f.get('start_date') or '?'} → {f.get('end_date') or '?'} · {st} · uploaded by {d.get('uploaded_by_name') or '—'} for {_dup_label(d)} · ref {d['id'][:8]}")
+
+
 async def find_duplicate(fields: dict, exclude_id: str) -> Optional[tuple[str, str]]:
-    """(existing_id, reason) if another live policy has the same policy no, or the same vehicle within the renewal gap."""
+    """(existing_id, reason) for a genuine duplicate among live records (verified, pending review or failed):
+    1. same policy no. (+ same insurer when both are known);
+    2. same vehicle — full chassis no. (primary, always for unregistered vehicles) or a real registration no. — when the engine no. does not
+       contradict it, the insurer matches and the start dates are within the renewal gap (overlapping cover).
+    Generated NEW… codes are never used to match a vehicle."""
     pn = (fields.get("policy_number") or "").strip()
-    reg = (fields.get("vehicle_reg_no") or "").strip().upper()
+    ch, en, reg, ins = _vid(fields.get("chassis_no")), _vid(fields.get("engine_no")), _real_reg(fields.get("vehicle_reg_no")), _ins(fields.get("insurer"))
+    ch = ch if len(ch) >= 6 else ""
     ors = ([{"fields.policy_number": pn}] if pn else []) + ([{"fields.vehicle_reg_no": reg}] if reg else [])
+    if ch:
+        ors.append({"fields.chassis_no": {"$regex": f"{re.escape(ch[-6:])}$", "$options": "i"}})
     if not ors:
         return None
     base = {"id": {"$ne": exclude_id}, "is_deleted": {"$ne": True}, "status": {"$nin": ["duplicate", *PENDING_OCR]}, "$or": ors}
-    proj = {"_id": 0, "id": 1, "fields.policy_number": 1, "fields.vehicle_reg_no": 1, "fields.start_date": 1, "agent_name": 1, "agent_code": 1, "created_at": 1}
-    for d in await db.policies.find(base, proj).to_list(50):
+    proj = {"_id": 0, "id": 1, "status": 1, "fields.policy_number": 1, "fields.insurer": 1, "fields.vehicle_reg_no": 1, "fields.chassis_no": 1, "fields.engine_no": 1,
+            "fields.start_date": 1, "fields.end_date": 1, "agent_name": 1, "agent_code": 1, "uploaded_by_name": 1, "created_at": 1}
+    docs = await db.policies.find(base, proj).to_list(100)
+    for d in docs:
         f = d.get("fields") or {}
-        if pn and f.get("policy_number") == pn:
-            return d["id"], f"Policy no. {pn} already uploaded by {_dup_label(d)}"
-    for d in await db.policies.find(base, proj).to_list(50):
+        if pn and f.get("policy_number") == pn and (not ins or not _ins(f.get("insurer")) or _ins(f.get("insurer")) == ins):
+            return d["id"], f"Policy no. {pn} is already in Policy MIS — {_dup_detail(d)}"
+    for d in docs:
         f = d.get("fields") or {}
-        if reg and f.get("vehicle_reg_no") == reg and not _is_renewal(f.get("start_date"), fields.get("start_date")):
-            return d["id"], (
-                f"Vehicle {reg} already has a policy starting {f.get('start_date') or 'unknown'} (uploaded by {_dup_label(d)}); "
-                f"a new policy is accepted only if its start date is {RENEWAL_GAP_MONTHS}+ months apart"
-            )
+        och, oen, oreg = _vid(f.get("chassis_no")), _vid(f.get("engine_no")), _real_reg(f.get("vehicle_reg_no"))
+        if ch and len(och) >= 6:
+            same = och == ch  # both chassis known → they decide
+        else:
+            same = bool(reg) and oreg == reg  # no chassis on one side → only a real registration can match
+        if not same or (en and oen and en != oen):  # engine no. as supporting check
+            continue
+        if ins and _ins(f.get("insurer")) and _ins(f.get("insurer")) != ins:
+            continue  # different insurer → not a duplicate upload (the cover overlap is the insurer's concern)
+        if not _is_renewal(f.get("start_date"), fields.get("start_date")):
+            vid = f"chassis {f.get('chassis_no')}" if ch and och == ch else f"vehicle {reg}"
+            return d["id"], (f"Same {vid} already has a policy with overlapping cover — {_dup_detail(d)}; "
+                             f"a new policy for this vehicle is accepted only if its start date is {RENEWAL_GAP_MONTHS}+ months apart")
     return None
 
 

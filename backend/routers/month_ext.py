@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from lib.auth import current_user, require_roles
 from lib.db import db
 from models.common import now_utc
-from models.month_ext import (MonthExtActionIn, MonthExtActionOut, MonthExtAudit, MonthExtBanner, MonthExtConfig, MonthExtConfigIn, MonthExtInfo,
+from models.month_ext import (ManualMoveIn, MonthExtActionIn, MonthExtActionOut, MonthExtAudit, MonthExtBanner, MonthExtConfig, MonthExtConfigIn, MonthExtInfo,
                               MonthExtOverview, MonthExtRow, MonthExtStats)
 from models.user import User
 
@@ -196,3 +196,34 @@ async def revoke(body: MonthExtActionIn, user: User = Depends(admin_only)):
                                         {"$set": {"mis_at": None, "mis_month": None, "month_ext.status": "pending", "month_ext.approved_month": None},
                                          "$push": {"month_ext.history": _audit(user, "Approval revoked — back to upload month", body.reason)}})
     return MonthExtActionOut(done=res.modified_count, skipped=[] if res.modified_count == len(body.policy_ids) else ["Some policies were not approved or are already in a commission statement"])
+
+
+@router.post("/move-manual", response_model=MonthExtActionOut)
+async def move_manual(body: ManualMoveIn, user: User = Depends(admin_only)):
+    """Admin: move named policies into an accounting month (audited). Never touches a policy already in a commission statement."""
+    m, done, skipped = body.month, 0, []
+    for raw in dict.fromkeys(x.strip() for x in body.policy_numbers if x.strip()):
+        docs = await db.policies.find({**LIVE, "fields.policy_number": raw}, {"_id": 0, "id": 1, "mis_month": 1, "created_at": 1, "commission_statement_id": 1, "month_ext": 1}).to_list(5)
+        if not docs:
+            skipped.append(f"{raw}: not found in Policy MIS")
+            continue
+        if len(docs) > 1:
+            skipped.append(f"{raw}: {len(docs)} records share this policy number — fix the duplicate first")
+            continue
+        d = docs[0]
+        upload_m = _aware(d["created_at"]).astimezone(IST).strftime("%Y-%m") if isinstance(d.get("created_at"), datetime) else None
+        if (d.get("mis_month") or upload_m) == m:
+            skipped.append(f"{raw}: already in {m}")
+            continue
+        if d.get("commission_statement_id"):
+            skipped.append(f"{raw}: already included in a commission statement — not moved")
+            continue
+        ext = d.get("month_ext") or {}
+        res = await db.policies.update_one(
+            {"id": d["id"], "commission_statement_id": {"$in": [None]}},
+            {"$set": {"mis_at": mis_instant(m), "mis_month": m, "month_ext.status": "approved", "month_ext.accounting_month": m, "month_ext.approved_month": m,
+                      "month_ext.original_month": ext.get("original_month") or upload_m, "month_ext.manual": True, "month_ext.approved_by_name": user.full_name,
+                      "month_ext.approved_at": now_utc(), "month_ext.reason": body.reason.strip()},
+             "$push": {"month_ext.history": _audit(user, f"Manually moved to {m} MIS (was {d.get('mis_month') or upload_m})", body.reason)}})
+        done += res.modified_count
+    return MonthExtActionOut(done=done, skipped=skipped)
