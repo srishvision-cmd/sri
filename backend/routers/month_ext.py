@@ -6,7 +6,11 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException
+import hmac
+import logging
+import os
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
 from lib.auth import current_user, require_roles
 from lib.db import db
@@ -227,3 +231,64 @@ async def move_manual(body: ManualMoveIn, user: User = Depends(admin_only)):
              "$push": {"month_ext.history": _audit(user, f"Manually moved to {m} MIS (was {d.get('mis_month') or upload_m})", body.reason)}})
         done += res.modified_count
     return MonthExtActionOut(done=done, skipped=skipped)
+
+
+# ---------------- month-end reminder (platform cron, daily 09:00 IST) ----------------
+cron_router = APIRouter(tags=["cron"])
+REMIND_DAYS = 2
+
+
+async def remind_due() -> dict:
+    """Bell to every active Admin once per accounting month, from 2 days before the deadline, when uploads still await approval."""
+    from lib.notify import notify
+    cfg = await get_config()
+    if not cfg or not cfg.active:
+        return {"sent": False, "why": "inactive"}
+    start, end = window(cfg)
+    now = now_utc()
+    days_left = (end.astimezone(IST).date() - now.astimezone(IST).date()).days
+    if now > end or days_left > REMIND_DAYS:
+        return {"sent": False, "why": f"{days_left} days left"}
+    key = f"{cfg.accounting_month}|{cfg.deadline}"
+    if await db.app_settings.find_one({"key": "month_extension_reminder", "value.sent_for": key}, {"_id": 1}):
+        return {"sent": False, "why": "already sent"}
+    async for d in db.policies.find({**LIVE, "created_at": {"$gte": start, "$lte": end}, "month_ext": None}, {"_id": 0, "id": 1}):
+        await evaluate(d["id"])  # uploads never classified (e.g. made before the extension was switched on)
+    n = await db.policies.count_documents({**LIVE, "month_ext.accounting_month": cfg.accounting_month, "month_ext.status": {"$in": ["pending", "needs_verification"]}})
+    if not n:
+        return {"sent": False, "why": "nothing pending"}
+    admins = [u["id"] async for u in db.users.find({"role": "admin", "active": {"$ne": False}}, {"_id": 0, "id": 1})]
+    dl = datetime.fromisoformat(cfg.deadline).strftime("%d %b %Y %H:%M")
+    await notify(admins, "month_ext_deadline", cfg.accounting_month, f"Month Extension {cfg.accounting_month}: {n} upload(s) awaiting approval",
+                 f"Approve or reject before the deadline {dl} IST ({'today' if days_left == 0 else f'{days_left} day(s) left'})", "/month-extension")
+    await db.app_settings.update_one({"key": "month_extension_reminder"}, {"$set": {"value": {"sent_for": key, "sent_at": now.isoformat(), "pending": n}}}, upsert=True)
+    return {"sent": True, "pending": n, "admins": len(admins)}
+
+
+async def _remind_safe() -> None:
+    try:
+        logging.getLogger(__name__).info("month-ext reminder: %s", await remind_due())
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("month-ext reminder failed")
+
+
+@cron_router.post("/cron/month-ext-reminder")
+async def cron_month_ext_reminder(request: Request, background: BackgroundTasks):
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    secret = os.environ.get("WEBHOOK_CRON_SECRET", "")
+    auth = request.headers.get("authorization", "")
+    if not secret or not auth.startswith("Bearer ") or not hmac.compare_digest(auth[7:], secret):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        env = await request.json()
+    except Exception:
+        env = {}
+    if env is not None and not isinstance(env, dict):
+        raise HTTPException(status_code=400, detail="Invalid body")
+    run_id = request.headers.get("x-webhook-id") or (env or {}).get("run_id") or now_utc().isoformat()
+    key = f"month-ext-reminder:{run_id}"
+    if await db.cron_runs.find_one({"id": key}, {"_id": 1}):
+        return {"ok": True, "duplicate": True}
+    await db.cron_runs.insert_one({"id": key, "at": now_utc().isoformat()})
+    background.add_task(_remind_safe)
+    return {"ok": True}
