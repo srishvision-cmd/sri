@@ -904,8 +904,24 @@ async def verify(id: str, user: User = Depends(require_roles("admin", "backoffic
     return _out(await _load(id, user), user)
 
 
+def _pdf_to_png(pdf: bytes, dpi: int = 150) -> bytes:
+    import pymupdf
+    from PIL import Image
+    doc = pymupdf.open(stream=pdf, filetype="pdf")
+    pages = [Image.frombytes("RGB", (p.width, p.height), p.samples) for p in (pg.get_pixmap(dpi=dpi, alpha=False) for pg in doc)]
+    out = Image.new("RGB", (max(i.width for i in pages), sum(i.height for i in pages)), "white")
+    y = 0
+    for i in pages:
+        out.paste(i, (0, y))
+        y += i.height
+    buf = io.BytesIO()
+    out.save(buf, "PNG", optimize=True)
+    return buf.getvalue()
+
+
 @router.get("/quotes/{id}/pdf")
-async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = False, sheet: Literal["full", "single"] = "full", user: User = Depends(staff)):
+async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = False, sheet: Literal["full", "single"] = "full", format: Literal["pdf", "png"] = "pdf",
+                    user: User = Depends(staff)):
     """Built on demand from the saved quotation and streamed — never stored (only a download log line)."""
     q = Quotation(**await _load(id, user))
     wanted = [n for n in (insurers or "").split("|") if n]
@@ -937,7 +953,10 @@ async def quote_pdf(id: str, insurers: Optional[str] = None, inline: bool = Fals
     finally:
         VEHICLE_IMG.reset(tok)
     await db.calc_pdf_log.insert_one({"quotation_id": q.id, "number": q.number, "revision": q.revision, "insurers": [x.insurer for x in quotes], "sheet": sheet,
-                                      "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
+                                      "format": format, "by_id": user.id, "by_name": user.full_name, "at": now_utc()})
+    if format == "png":  # WhatsApp image: the same PDF rendered as one picture (pages stacked) — customers see it without opening a PDF
+        png = await asyncio.to_thread(_pdf_to_png, pdf)
+        return Response(png, media_type="image/png", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="Quotation_{q.number}.png"'})
     return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'{"inline" if inline else "attachment"}; filename="Quotation_{q.number}.pdf"'})  # generated on demand from saved data — never stored
 
 

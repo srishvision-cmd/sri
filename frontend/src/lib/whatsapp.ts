@@ -13,10 +13,16 @@ const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 /** Closing line of the message. "attached" is only true when the PDF itself went to the share sheet. */
 const ATTACHED_LINE = "Please find the quotation PDF attached. Premiums are indicative and subject to insurer approval.";
 const SEPARATE_LINE = "The quotation PDF is being shared separately. Premiums are indicative and subject to insurer approval.";
+const IMG_ATTACHED = "Please find the quotation image attached. Premiums are indicative and subject to insurer approval.";
+const IMG_SEPARATE = "The quotation image is being shared separately. Premiums are indicative and subject to insurer approval.";
 /** Text-only paths (wa.me) cannot carry a file, so they must never claim an attachment. */
-const textOnly = (text: string) => text.replace(ATTACHED_LINE, SEPARATE_LINE);
+const textOnly = (text: string) => text.replace(ATTACHED_LINE, SEPARATE_LINE).replace(IMG_ATTACHED, IMG_SEPARATE);
+/** The same share flow carries the PDF or the quotation image (path with format=png). */
+const isImage = (path: string) => /[?&]format=png\b/.test(path);
+const fileName = (path: string, number: string) => `Quotation_${number}.${isImage(path) ? "png" : "pdf"}`;
+const fileType = (path: string) => (isImage(path) ? "image/png" : "application/pdf");
 
-export function quoteMessage(number: string, v: VehicleDetails, quotes: InsurerQuote[]): string {
+export function quoteMessage(number: string, v: VehicleDetails, quotes: InsurerQuote[], asImage = false): string {
   const lines = quotes.filter((q) => q.status === "ok").map((q) => `• ${q.insurer}: ${inr(q.breakdown.final_premium)}`);
   return [
     `Dear ${v.customer_name || "Customer"},`,
@@ -26,7 +32,7 @@ export function quoteMessage(number: string, v: VehicleDetails, quotes: InsurerQ
     `Quotation No.: ${number}`,
     ...(lines.length ? ["", "Final premium (incl. GST):", ...lines] : []),
     "",
-    ATTACHED_LINE,
+    asImage ? IMG_ATTACHED : ATTACHED_LINE,
   ].join("\n");
 }
 
@@ -65,8 +71,8 @@ export function preparePdf(pdfPath: string, number: string): void {
   if (!canShareFiles() || ready.has(pdfPath)) return;
   failed.delete(pdfPath);
   const entry: { file?: File; p: Promise<File> } = {
-    p: apiGetBlob(pdfPath, `Quotation_${number}.pdf`).then(({ blob }) => {
-      entry.file = new File([blob], `Quotation_${number}.pdf`, { type: "application/pdf" });
+    p: apiGetBlob(pdfPath, fileName(pdfPath, number)).then(({ blob }) => {
+      entry.file = new File([blob], fileName(pdfPath, number), { type: fileType(pdfPath) });
       notify();
       return entry.file;
     }),
@@ -110,9 +116,9 @@ export async function downloadAndOpenWhatsApp(pdfPath: string, number: string, m
   const phone = waNumber(mobile);
   const w = window.open("", "_blank"); // opened before the download so pop-up blockers allow it
   try {
-    const { blob } = await apiGetBlob(pdfPath, `Quotation_${number}.pdf`);
+    const { blob } = await apiGetBlob(pdfPath, fileName(pdfPath, number));
     const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement("a"), { href: url, download: `Quotation_${number}.pdf` });
+    const a = Object.assign(document.createElement("a"), { href: url, download: fileName(pdfPath, number) });
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -147,7 +153,8 @@ export async function shareQuoteOnWhatsApp(pdfPath: string, number: string, mobi
 type Toast = { success: (m: string, o?: object) => void; info: (m: string, o?: object) => void; warning: (m: string, o?: object) => void };
 
 /** One place for the toasts so the Calculator and Quote List say exactly the same (never "attached" unless the file reached the share sheet). */
-export function shareToast(how: ShareResult, toast: Toast, fallback: () => void): void {
+export function shareToast(how: ShareResult, toast: Toast, fallback: () => void, what: "PDF" | "image" = "PDF"): void {
+  if (what === "image") return imageToast(how, toast, fallback);
   const downloadAction = { label: "Download PDF & open WhatsApp", onClick: fallback };
   if (how === "shared") toast.success("Quotation PDF sent to the share sheet. The message is copied — if WhatsApp shows only the PDF, paste the message as the caption.", { duration: 10000 });
   else if (how === "preparing") {
@@ -157,4 +164,16 @@ export function shareToast(how: ShareResult, toast: Toast, fallback: () => void)
   else if (how === "needs_tap") toast.info("Quotation PDF is ready", { duration: 20000, action: { label: "Share PDF", onClick: () => { sharePendingPdf().then((h) => shareToast(h, toast, fallback)).catch(() => toast.warning("Sharing failed — nothing was sent to WhatsApp.", { duration: 15000, action: downloadAction })); } } });
   else if (how === "cancelled") toast.info("Sharing cancelled — the PDF was not sent. No WhatsApp in the share list?", { duration: 12000, action: downloadAction });
   else toast.warning("This browser cannot attach files to WhatsApp directly. The PDF (Quotation_….pdf) has been downloaded — in the WhatsApp chat that opened, tap the attach (paperclip) icon → Document, choose the downloaded PDF and send.", { duration: 15000 });
+}
+
+function imageToast(how: ShareResult, toast: Toast, fallback: () => void): void {
+  const downloadAction = { label: "Download image & open WhatsApp", onClick: fallback };
+  if (how === "shared") toast.success("Quotation image sent to the share sheet. The message is copied — paste it as the caption if WhatsApp shows only the image.", { duration: 10000 });
+  else if (how === "preparing") {
+    toast.info("Preparing the quotation image… tap again when it is ready.", { duration: 8000 });
+    lastPreparing?.then(() => toast.success("Quotation image is ready — tap Share as Image again.", { duration: 10000 })).catch(() => toast.warning("The image could not be prepared.", { duration: 15000, action: downloadAction }));
+  }
+  else if (how === "needs_tap") toast.info("Quotation image is ready", { duration: 20000, action: { label: "Share image", onClick: () => { sharePendingPdf().then((h) => imageToast(h, toast, fallback)).catch(() => toast.warning("Sharing failed — nothing was sent to WhatsApp.", { duration: 15000, action: downloadAction })); } } });
+  else if (how === "cancelled") toast.info("Sharing cancelled — the image was not sent.", { duration: 12000, action: downloadAction });
+  else toast.warning("This browser cannot attach files to WhatsApp directly. The quotation image (Quotation_….png) has been downloaded — in the WhatsApp chat that opened, tap the attach (paperclip) icon → Gallery / Photos, choose it and send.", { duration: 15000 });
 }
