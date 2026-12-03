@@ -21,6 +21,10 @@ interface Props {
   searchable?: boolean; // defaults to on for long lists (> 8 options)
 }
 
+/** Focus a search box inside a just-opened popover WITHOUT scrolling the page: on first mount the popup is still at (0,0)
+ *  before it is positioned, so plain autoFocus made the browser jump the page to the top. Stable identity → runs once per mount. */
+export const focusNoScroll = (el: HTMLInputElement | null) => { if (el) requestAnimationFrame(() => el.focus({ preventScroll: true })); };
+
 const ALL = "__all__";
 const slug = (v: string) => (v === ALL ? "all" : v.toLowerCase().replace(/\s+/g, "-"));
 
@@ -46,7 +50,7 @@ function SearchSelect({ value, onChange, opts, placeholder, testId, className }:
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
-            autoFocus
+            ref={focusNoScroll}
             data-testid={`${testId}-search`}
             value={q}
             onChange={(e) => setQ(e.target.value)}

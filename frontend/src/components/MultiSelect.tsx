@@ -1,3 +1,4 @@
+import { focusNoScroll } from "@/components/SimpleSelect";
 import { useState } from "react";
 import { Check, ChevronDown, Plus, Search, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -29,7 +30,7 @@ export function MultiSelect({ value, onChange, options, placeholder, testId, cla
       <PopoverContent align="start" className="w-(--anchor-width) min-w-60 gap-1.5 p-1.5">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input autoFocus data-testid={`${testId}-search`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type to search…"
+          <input ref={focusNoScroll} data-testid={`${testId}-search`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type to search…"
             className="h-8 w-full rounded-md border border-input bg-background/60 pl-7 pr-2 text-sm outline-none focus:border-ring" />
         </div>
         <div className="max-h-64 overflow-y-auto">
@@ -72,7 +73,7 @@ export function ComboBox({ value, onChange, options, suggestion, placeholder, te
       <PopoverContent align="start" className="w-(--anchor-width) min-w-72 gap-1.5 p-1.5">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input autoFocus data-testid={`${testId}-search`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search or type a new one…"
+          <input ref={focusNoScroll} data-testid={`${testId}-search`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search or type a new one…"
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (shown.length && !q.trim()) pick(shown[0]); else if (q.trim()) { onAdd?.(q.trim()); pick(exact ? all.find((o) => o.toLowerCase() === q.trim().toLowerCase())! : q.trim()); } } }}
             className="h-8 w-full rounded-md border border-input bg-background/60 pl-7 pr-2 text-sm outline-none focus:border-ring" />
         </div>
