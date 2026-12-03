@@ -2,13 +2,15 @@
 Always one page: single insurer → detailed quotation; several insurers → complete comparison quotation. Streamed, never stored."""
 import io
 from contextvars import ContextVar
-from datetime import date, timedelta
+from datetime import date
 from typing import Dict, List, Optional
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.platypus.doctemplate import LayoutError
+from reportlab.platypus import KeepTogether
 from reportlab.platypus import Flowable, Image, KeepInFrame, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from lib.calc_engine import NCB_CLAIM, NCB_LAPSED, NCB_RETAINED, imt23_block
@@ -22,19 +24,15 @@ SOFT = colors.HexColor("#F5F8FD")
 GOLD = colors.HexColor("#FDF3D6")
 STATUS_TEXT = {"declined": "DECLINED", "restricted": "RESTRICTED", "ineligible": "NOT ELIGIBLE", "incomplete": "INCOMPLETE"}
 FRAME_H = 297 * mm - 8 * mm - 11 * mm - 12  # A4 − top / bottom margins − frame padding
+TOP_M, BOT_M = 8 * mm, 11 * mm
+MIN_PAGE_H, MAX_PAGE_H = 120 * mm, 420 * mm  # compact short quotations · beyond A3 height the quotation continues on another page
 W = 181 * mm  # frame width (A4 − 2×12 mm margins − frame padding)
 COVER = {"Package": "Comprehensive (OD + TP)", "SAOD": "Standalone Own Damage", "SATP": "Liability Only (TP)"}
 POLICY = {"Package": "Package Policy", "SAOD": "Standalone OD Policy", "SATP": "Liability Only Policy"}
-BENEFITS = [("Cashless Network", "Insurer's network garages"), ("24x7 Roadside Assistance", "If opted / included"), ("Quick Claim Settlement", "As per policy terms"),
-            ("Digital Policy Issuance", None), ("Wide Add-on Options", None), ("Dedicated Customer Support", None)]
-TERMS = ["Premium is indicative and subject to final insurer acceptance.", "Coverage, exclusions and limits are as per the insurer's policy wordings.",
-         "Add-on covers are subject to insurer availability and eligibility.", "This is a quotation and not a confirmation of cover or policy issuance.",
-         "Applicable taxes, rates and benefits are as per current insurer guidelines and may change.",
+TERMS = ["Coverage, exclusions and limits are as per the insurer's policy wordings.", "This is a quotation and not a confirmation of cover or policy issuance.",
          "Please refer to the insurer's policy document for complete terms, conditions and exclusions."]
 NCB_TERMS = ["NCB is not applicable if any claim has been made during the previous policy year.",
-             "Previously accumulated NCB may be retained if the policy is renewed within 90 days of expiry, subject to applicable insurer eligibility conditions.",
              "If renewal is not completed within 90 days from expiry, accumulated NCB will lapse and reset to 0%.",
-             "The vehicle remains without insurance protection during any gap in coverage.",
              "The insurer may require physical vehicle inspection before accepting renewal after policy expiry."]
 
 
@@ -202,7 +200,7 @@ def _grid(rows, widths, header_bg=SOFT, final_row: Optional[int] = None, zebra: 
 
 
 def _meta(q: Quotation, product: bool) -> Table:
-    rows = [("Quotation Number", q.number), ("Quotation Date", q.updated_at.strftime("%d %b %Y")), ("Valid Till", (q.updated_at + timedelta(days=7)).strftime("%d %b %Y"))]
+    rows = [("Quotation No.", q.number), ("Quotation Date", q.updated_at.strftime("%d %b %Y"))]
     if product:
         rows.append(("Product", f"{q.vehicle.product_type} – {display_product(q.vehicle.product_code) or q.vehicle.policy_type}"))
     t = _kv(rows, [27 * mm, 3 * mm, 32 * mm])
@@ -220,6 +218,17 @@ def _assist(contact: dict, width: float) -> Table:
         rows.append([Paragraph(f"Email: {contact['email']}", P8)])
     t = Table(rows, colWidths=[width])
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), SOFT), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 1.5)]))
+    return t
+
+
+def _assist_line(contact: dict, width: float) -> Table:
+    bits = [f"<b>{contact.get('name') or '-'}</b>{' (' + contact['code'] + ')' if contact.get('code') else ''}"]
+    if contact.get("mobile"):
+        bits.append(f"Mobile: {contact['mobile']}")
+    if contact.get("email"):
+        bits.append(f"Email: {contact['email']}")
+    t = Table([[Paragraph("<font color='#1D4ED8'><b>For Assistance:</b></font>&nbsp; " + " &nbsp;·&nbsp; ".join(bits), P8)]], colWidths=[width])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), SOFT), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]))
     return t
 
 
@@ -341,7 +350,8 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
              Paragraph("Motor Insurance Quotation", _s("t2", fontSize=10, leading=13)), Paragraph(f"{display_product(v.product_code) or v.product_type} – {POLICY[v.policy_type]}", _s("t3", fontSize=9, leading=12))]
     vp = _logo(VEHICLE_IMG.get(), 16 * mm, 28 * mm)  # AI vehicle picture (none → layout unchanged)
     head = Table([[lg, title, vp, _meta(q, True)]], colWidths=[34 * mm, 55 * mm, 28 * mm, 64 * mm]) if vp else Table([[lg, title, _meta(q, True)]], colWidths=[34 * mm, 83 * mm, 64 * mm])
-    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+    head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                              ("LINEBELOW", (0, 0), (-1, 0), 1.6, NAVY)]))
     half = (W - 4 * mm) / 2
     cust, veh, pol = _vehicle_boxes(q, x, half)
     kit_after = (x.applied or {}).get("kit", {}).get("basis") == "after_discount"
@@ -372,32 +382,32 @@ def _detail_page(q: Quotation, x: InsurerQuote, logo: Optional[bytes], contact: 
     cd = _cd(x)
     if cd:  # internal concession — insurer's Final Premium stays as is
         rows += [["", Paragraph("Customer Discount (-)", P8), _rs(cd)], ["", Paragraph("<b>Total Payable by Customer (Rs)</b>", P8B), _rs(b.final_premium - cd)]]
-    lw = 106 * mm
+    lw = 100 * mm
     rw = W - lw - 4 * mm
-    prem = _grid(rows, [10 * mm, 66 * mm, 30 * mm], final_row=final_at)
+    prem = _grid(rows, [10 * mm, 62 * mm, 28 * mm], final_row=final_at)
     net_at = next((n for n, (l, _) in enumerate(lines, 1) if l.startswith("<b>Net OD")), None)
     np_at = next(n for n, (l, _) in enumerate(lines, 1) if l.startswith("<b>Net Premium"))
     prem.setStyle(TableStyle([("ALIGN", (0, 0), (0, -1), "CENTER"), ("ALIGN", (2, 0), (2, -1), "RIGHT"),
                               ("BACKGROUND", (0, np_at), (-1, np_at), SOFT), ("FONTNAME", (2, np_at), (2, np_at), "Helvetica-Bold")]
                              + ([("BACKGROUND", (0, net_at), (-1, net_at), SOFT), ("FONTNAME", (2, net_at), (2, net_at), "Helvetica-Bold")] if net_at else [])
                              + ([("FONTNAME", (2, final_at + 1), (2, -1), "Helvetica-Bold"), ("BACKGROUND", (0, final_at + 2), (-1, final_at + 2), SOFT)] if cd else [])))
-    ben = Table([[Paragraph(f"<font color='#1D4ED8'>&#9679;</font>&nbsp; <b>{t}</b>" + (f" <font size=7 color='#64748B'>– {s}</font>" if s else ""), P8)] for t, s in BENEFITS], colWidths=[rw])
-    ben.setStyle(TableStyle([("TOPPADDING", (0, 0), (-1, -1), 0.8), ("BOTTOMPADDING", (0, 0), (-1, -1), 0.8)]))
     covers = ADDON_COVERS + [c for c in b.addon_lines if c not in ADDON_COVERS]
     addon = _grid([["Add-on Cover", "Availability"], *[[Paragraph(c, P8), Mark(x.availability.get(c, "unknown"))] for c in covers]], [rw - 24 * mm, 24 * mm])
-    ext = _grid([["Particulars", "Selected Option", "Premium (Rs)"], *[[r[0], Paragraph(r[1], CEN) if isinstance(r[1], str) else r[1], r[2]] for r in _extra_rows(q, x)]],
-                [lw * 0.42, lw * 0.36, lw * 0.22])
+    satp = q.vehicle.policy_type == "SATP"  # TP-only sheet: no Add-on Availability or OD / NCB terms
+    ew = lw if satp else rw
+    ext = _grid([["Particulars", "Selected Option", "Premium (Rs)"],
+                 *[[Paragraph(r[0], P7) if isinstance(r[0], str) else r[0], Paragraph(r[1], CEN) if isinstance(r[1], str) else r[1], r[2]] for r in _extra_rows(q, x)]],
+                [ew * 0.44, ew * 0.34, ew * 0.22])
     ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER")]))
-    right = Table([[_box(f"5.  Key Benefits ({x.insurer})", ben, rw)], [Spacer(1, 1.5 * mm)], [_box("6.  Add-on Coverage Availability", Table([[addon], [_legend(True)]], colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), rw)]],
-                  colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
-    satp = q.vehicle.policy_type == "SATP"  # TP-only sheet: no Key Benefits, Add-on Availability or OD / NCB terms
-    left = Table([[_box("4.  Premium Breakup", prem, lw)], [Spacer(1, 1.5 * mm)], [_box("5.  Additional Details" if satp else "7.  Additional Details", ext, lw)]],
-                 colWidths=[lw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)])
+    flat = [("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]
     if satp:
-        return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, _assist(contact, 54 * mm), lw, rw),
+        left = Table([[_box("4.  Premium Breakup", prem, lw)], [Spacer(1, 1.5 * mm)], [_box("5.  Additional Details", ext, lw)]], colWidths=[lw], style=flat)
+        return [head, Spacer(1, 2 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, _assist(contact, 54 * mm), lw, rw),
                 Spacer(1, 2 * mm), SATP_NOTE()]
-    return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(left, right, lw, rw), Spacer(1, 1.5 * mm),
-            _side(_box("8.  Important Terms &amp; Conditions (incl. NCB)", _terms(W - 58 * mm), W - 58 * mm), _assist(contact, 54 * mm), W - 58 * mm, 54 * mm)]
+    right = Table([[_box("5.  Add-on Coverage Availability", Table([[addon], [_legend(True)]], colWidths=[rw], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), rw)],
+                   [Spacer(1, 1.5 * mm)], [_box("6.  Additional Details", ext, rw)]], colWidths=[rw], style=flat)
+    return [head, Spacer(1, 2 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm), _side(_box("4.  Premium Breakup", prem, lw), right, lw, rw),
+            Spacer(1, 1.5 * mm), _box("7.  Important Terms &amp; Conditions (incl. NCB)", _terms(W), W), Spacer(1, 1.5 * mm), _assist_line(contact, W)]
 
 
 def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], contact: dict, gst: Optional[dict] = None) -> list:
@@ -406,7 +416,7 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
              Paragraph(f"{display_product(v.product_code) or v.product_type} – {POLICY[v.policy_type]}", _s("c3", fontSize=9, leading=12))]
     vp = _logo(VEHICLE_IMG.get(), 16 * mm, 28 * mm)
     head = Table([[title, vp, _meta(q, False)]] if vp else [[title, _meta(q, False)]], colWidths=[89 * mm, 28 * mm, 64 * mm] if vp else [117 * mm, 64 * mm],
-                 style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)])
+                 style=[("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 4), ("LINEBELOW", (0, 0), (-1, 0), 1.6, NAVY)])
     half = (W - 4 * mm) / 2
     first_ok = next((x for x in quotes if x.applied.get("ncb_percent") is not None), quotes[0])
     cust, veh, pol = _vehicle_boxes(q, first_ok, half)
@@ -472,28 +482,33 @@ def _comparison_page(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, 
     ecol = (W - 60 * mm) / len(quotes)
     ext = _grid(ext_rows, [34 * mm, 26 * mm] + [ecol] * len(quotes))
     ext.setStyle(TableStyle([("ALIGN", (1, 0), (-1, -1), "CENTER"), ("BOX", (0, 0), (-1, -1), 0.5, LINE), ("LINEBEFORE", (2, 0), (-1, -1), 0.3, LINE), ("FONTSIZE", (1, 1), (1, -1), 7)]))
-    ben = Paragraph(" &nbsp;&nbsp; ".join(f"<font color='#1D4ED8'>&#9679;</font> {t}" for t, _ in BENEFITS), P8)
-    if q.vehicle.policy_type == "SATP":  # TP-only sheet: no Key Benefits, Add-on Availability or OD / NCB terms
+    if q.vehicle.policy_type == "SATP":  # TP-only sheet: no Add-on Availability or OD / NCB terms
         return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
                 _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Additional Details", ext, W), Spacer(1, 1.5 * mm), _assist(contact, 54 * mm),
                 Spacer(1, 2 * mm), SATP_NOTE()]
     return [head, Spacer(1, 1.5 * mm), _side(cust, veh, half, half), Spacer(1, 1.5 * mm), pol, Spacer(1, 1.5 * mm),
-            _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm), _box("5.  Key Benefits", ben, W), Spacer(1, 1.5 * mm),
-            _box("6.  Add-on Coverage Availability", Table([[add], [_legend()]], colWidths=[W], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), W),
-            Spacer(1, 1.5 * mm), _box("7.  Additional Details", ext, W), Spacer(1, 1.5 * mm),
-            _side(_box("8.  Important Terms &amp; Conditions (incl. NCB)", _terms(W - 58 * mm), W - 58 * mm), _assist(contact, 54 * mm), W - 58 * mm, 54 * mm)]
+            _box("4.  Premium Breakup (Rs)", comp, W), Spacer(1, 1.5 * mm),
+            _box("5.  Add-on Coverage Availability", Table([[add], [_legend()]], colWidths=[W], style=[("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]), W),
+            Spacer(1, 1.5 * mm), _box("6.  Additional Details", ext, W), Spacer(1, 1.5 * mm),
+            _box("7.  Important Terms &amp; Conditions (incl. NCB)", _terms(W), W), Spacer(1, 1.5 * mm), _assist_line(contact, W)]
 
 
 def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Optional[bytes]], footer: str, contact: Optional[dict] = None, gst: Optional[dict] = None,
                   single: bool = False) -> bytes:
-    """One A4 page: a single insurer → the detailed quotation; several insurers → the complete comparison quotation (single kept for callers)."""
+    """Content-sized page(s): a single insurer → the detailed quotation; several insurers → the comparison quotation (single kept for callers)."""
     contact = contact or {}
     gst = gst or {"od": 18, "tp": 18}
     buf = io.BytesIO()
 
-    def make_pages() -> list:  # fresh flowables per build pass (reportlab mutates them while laying out)
-        flows = _comparison_page(q, quotes, logos, contact, gst) if len(quotes) > 1 else _detail_page(q, quotes[0], logos.get(quotes[0].insurer), contact, gst)
-        return [KeepInFrame(W + 1, FRAME_H, flows, mode="shrink")]  # always one A4 page (spacing is compact; shrinks only if still too tall)
+    def flows() -> list:  # fresh flowables per build pass (reportlab mutates them while laying out)
+        return _comparison_page(q, quotes, logos, contact, gst) if len(quotes) > 1 else _detail_page(q, quotes[0], logos.get(quotes[0].insurer), contact, gst)
+
+    # Content-measured page: A4 width, height = what the quotation needs (no forced A4, no shrinking). Longer than MAX_PAGE_H → continues on more pages.
+    content_h = sum(f.wrap(W, 10_000)[1] + f.getSpaceBefore() + f.getSpaceAfter() for f in flows())
+    page_h = min(max(content_h + TOP_M + BOT_M + 12 + 3 * mm, MIN_PAGE_H), MAX_PAGE_H)
+
+    def make_pages() -> list:  # each section kept whole — when a quotation runs onto another page, a box moves together with its heading
+        return [KeepTogether([f]) for f in flows()]
     total = {"n": 0}
 
     def foot(canvas, doc):
@@ -505,8 +520,14 @@ def quotation_pdf(q: Quotation, quotes: List[InsurerQuote], logos: Dict[str, Opt
         canvas.restoreState()
 
     def build(target):
-        doc = SimpleDocTemplate(target, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=8 * mm, bottomMargin=11 * mm, title=f"Motor insurance quotation {q.number}")
-        doc.build(make_pages(), onFirstPage=foot, onLaterPages=foot)
+        doc = SimpleDocTemplate(target, pagesize=(A4[0], page_h), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=TOP_M, bottomMargin=BOT_M,
+                                title=f"Motor insurance quotation {q.number}")
+        try:
+            doc.build(make_pages(), onFirstPage=foot, onLaterPages=foot)
+        except LayoutError:  # a single block taller than the maximum page — last resort: fit it (previous behaviour)
+            doc = SimpleDocTemplate(target, pagesize=(A4[0], page_h), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=TOP_M, bottomMargin=BOT_M,
+                                    title=f"Motor insurance quotation {q.number}")
+            doc.build([KeepInFrame(W + 1, page_h - TOP_M - BOT_M - 12, make_pages(), mode="shrink")], onFirstPage=foot, onLaterPages=foot)
         return doc
 
     total["n"] = build(io.BytesIO()).page  # first pass counts pages for "Page X of N"
