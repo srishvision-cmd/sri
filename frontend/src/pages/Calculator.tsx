@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { enterToNext } from "@/lib/enterToNext";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bike, Bus, Car, Check, ChevronDown, Eye, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X, Zap } from "lucide-react";
@@ -209,6 +210,7 @@ export default function Calculator() {
 
   useEffect(() => {
     if (existing.data && skipLoad.current) { skipLoad.current = false; return; }  // Undo of Clear All restored the unsaved form — keep it
+    if (existing.data && restoreDraft(existing.data.updated_at)) return;  // unsaved changes from before a refresh win over the saved revision
     if (existing.data) {
       const ev = existing.data.vehicle;
       setYearAuto(ev.manufacture_year == null || ev.manufacture_year === yearOf(ev.registration_date));
@@ -294,6 +296,45 @@ export default function Calculator() {
   // "Other / Not Listed" → manual entry; a value not in the master (old quote, future OCR suggestion) opens the manual box for review
   const [otherMake, setOtherMake] = useState(false);
   const [otherModel, setOtherModel] = useState(false);
+
+  // ---- Draft auto-save: the form is kept in this browser every few seconds, so a refresh / closed tab loses nothing.
+  // Local only (no new server revision or quote number); cleared on Save Draft, Reset and Clear All.
+  type Draft = { v: VehicleDetails; ins: InsurerInputs[]; agentId: string; pdfPick: string[]; yearAuto: boolean; idvManual: boolean; otherMake: boolean; otherModel: boolean; savedId: string | null; at: string };
+  const draftKey = `calc-autosave:${me.id}:${editId ?? "new"}`;
+  const core = JSON.stringify({ v, ins, agentId, pdfPick, otherMake, otherModel });
+  const baseline = useRef<string | null>(null);  // form state when the user first touched it (= saved / blank state)
+  const restored = useRef(false);
+  const touched = useRef(false);  // only the user's own edits are auto-saved (not defaults filled in on load)
+  const touch = () => { if (!touched.current) { touched.current = true; if (baseline.current == null) baseline.current = core; } };
+  const [autoSavedAt, setAutoSavedAt] = useState<string | null>(null);
+  const dropDraft = () => { localStorage.removeItem(draftKey); setAutoSavedAt(null); touched.current = false; baseline.current = null; };
+  const restoreDraft = (serverUpdatedAt?: string): boolean => {
+    if (restored.current) return false;
+    restored.current = true;
+    let d: Draft | null = null;
+    try { d = JSON.parse(localStorage.getItem(draftKey) ?? "null"); } catch { d = null; }
+    if (!d || (serverUpdatedAt && d.at <= serverUpdatedAt)) return false;
+    setV(d.v); setIns(d.ins); setAgentId(d.agentId); setPdfPick(d.pdfPick); setYearAuto(d.yearAuto); setIdvManual(d.idvManual);
+    setOtherMake(d.otherMake); setOtherModel(d.otherModel); setSavedId(d.savedId ?? editId);
+    setAutoSavedAt(d.at);
+    touched.current = true;
+    baseline.current = "__restored__";
+    toast.info(`Restored your unsaved quote from ${new Date(d.at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`, {
+      duration: 10000, action: { label: "Discard", onClick: () => { dropDraft(); if (editId) { restored.current = true; qc.invalidateQueries({ queryKey: ["calc-quote", editId] }); window.location.reload(); } else { setV(blankQuote()); setIns([]); setAgentId(""); setPdfPick([]); setOtherMake(false); setOtherModel(false); setSavedId(null); } } },
+    });
+    return true;
+  };
+  useEffect(() => { if (!editId) restoreDraft(); }, []);  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!touched.current || baseline.current == null) return;
+    const t = setTimeout(() => {
+      if (core === baseline.current) { localStorage.removeItem(draftKey); return; }
+      const at = new Date().toISOString();
+      const d: Draft = { v, ins, agentId, pdfPick, yearAuto, idvManual, otherMake, otherModel, savedId, at };
+      try { localStorage.setItem(draftKey, JSON.stringify(d)); setAutoSavedAt(at); } catch { /* storage full — ignore */ }
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [core, existing.data]);  // eslint-disable-line react-hooks/exhaustive-deps
   const makeOther = otherMake || (!!v.make && !makeList.includes(v.make));
   const modelOther = makeOther || otherModel || (!!v.model && !modelList.some((m) => m.data.model === v.model) && !vmPicked);
   const vmPrice = (r: VehicleMasterRow) => r.manual_ex_showroom ?? r.price_min;
@@ -320,7 +361,7 @@ export default function Calculator() {
   };
   const save = useMutation({
     mutationFn: () => (savedId ? apiPut<Quotation>(`/calculator/quotes/${savedId}`, body) : apiPost<Quotation>("/calculator/quotes", body)),
-    onSuccess: (q) => { setSavedId(q.id); setAgentId(q.agent_id ?? ""); qc.invalidateQueries({ queryKey: ["calc-quotes"] }); qc.invalidateQueries({ queryKey: ["calc-analysis"] }); qc.setQueryData(["calc-quote", q.id], q); rememberVehicle(); toast.success(`${q.number} saved · revision ${q.revision}`); },
+    onSuccess: (q) => { dropDraft(); setSavedId(q.id); setAgentId(q.agent_id ?? ""); qc.invalidateQueries({ queryKey: ["calc-quotes"] }); qc.invalidateQueries({ queryKey: ["calc-analysis"] }); qc.setQueryData(["calc-quote", q.id], q); rememberVehicle(); toast.success(`${q.number} saved · revision ${q.revision}`); },
     onError: (e) => toast.error(errorMessage(e)),
   });
   const doSave = () => {
@@ -398,10 +439,11 @@ export default function Calculator() {
     setPdfPick([]); setPortalEdit(false); setAddonEdit(false); setOtherMake(false); setOtherModel(false); setIdvManual(false); setYearAuto(true);
     qc.removeQueries({ queryKey: ["calc-preview"] });
   };
-  const reset = () => { setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setPickedQuote(null); nav("/calculator"); };
+  const reset = () => { dropDraft(); setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setPickedQuote(null); nav("/calculator"); };
   /** Clear All: clean new quotation for the current product — the active form only; saved quotes, masters and insurer memory are untouched. */
   const clearAll = () => {
     const snap = { v, ins, savedId, agentId, pdfPick, yearAuto, idvManual, otherMake, otherModel, editId };
+    dropDraft();
     setV({ ...blankQuote(), product_type: v.product_type });
     setIns([]);
     setSavedId(null);
@@ -549,7 +591,8 @@ export default function Calculator() {
   const td = "border-l border-[#E2E8F0] px-2 text-center font-mono text-[13px] tabular-nums";
 
   return (
-    <div className="-m-2 space-y-3 bg-[#F4F7FC] p-2 animate-rise" data-testid="calculator-page">
+    <div className="-m-2 space-y-3 bg-[#F4F7FC] p-2 animate-rise" data-testid="calculator-page" onKeyDown={enterToNext}
+      onPointerDownCapture={touch} onKeyDownCapture={touch} onInputCapture={touch}>
       <QuoteRequestDialog open={qrOpen} onOpenChange={setQrOpen} v={v} bundleId={bundleId} agentId={agentId} needAgent={me.role !== "agent"}
         insurers={insurers.map((i) => i.name)} addonCovers={meta.data?.addon_covers ?? []} />
       {/* header */}
@@ -557,6 +600,7 @@ export default function Calculator() {
         <FileText className="size-9 text-[#1D4ED8]" strokeWidth={1.6} />
         <div className="mr-auto min-w-0 flex-1">
           <h2 className="text-[19px] font-bold leading-tight text-[#1E3A8A]">Motor Insurance Quotation</h2>
+          <p className="text-[11px] text-[#64748B]" data-testid="calc-form-hints">Press <kbd className="rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1 font-mono text-[10px]">Enter</kbd> to move to the next field{autoSavedAt && <span data-testid="calc-autosave-status"> · Auto-saved in this browser {new Date(autoSavedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>}</p>
           <p className="text-[13px] text-[#475569]">Create quotation for one or more insurance companies and generate a single PDF {existing.data && <b data-testid="calc-editing-number" className="text-[#1D4ED8]">· Editing {existing.data.number} (rev {existing.data.revision})</b>}</p>
         </div>
         <div className="flex max-w-full flex-wrap gap-2">
