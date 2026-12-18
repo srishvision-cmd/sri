@@ -15,8 +15,8 @@ import { cn } from "@/lib/utils";
 import type { DocBundle, QuoteRequest, QuoteRequestIn, VehicleDetails } from "@/lib/types";
 
 /** Quote Request — send to Backoffice (separate from the App Quote). Vehicle details come from the quotation form; documents from Step 1. */
-export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, needAgent, insurers, addonCovers }: {
-  open: boolean; onOpenChange: (o: boolean) => void; v: VehicleDetails; bundleId: string | null; agentId: string; needAgent: boolean; insurers: string[]; addonCovers: string[];
+export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, needAgent, insurers, preselected = [], addonCovers }: {
+  open: boolean; onOpenChange: (o: boolean) => void; v: VehicleDetails; bundleId: string | null; agentId: string; needAgent: boolean; insurers: string[]; preselected?: string[]; addonCovers: string[];
 }) {
   const nav = useNavigate();
   const [name, setName] = useState("");
@@ -26,7 +26,7 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
   const [addons, setAddons] = useState<string[]>([]);
   const [remarks, setRemarks] = useState("");
   const [priority, setPriority] = useState<"Normal" | "High">("Normal");
-  useEffect(() => { if (open) { setName(v.customer_name ?? ""); setMobile(v.mobile ?? ""); setEmail(v.email ?? ""); } }, [open, v.customer_name, v.mobile, v.email]);
+  useEffect(() => { if (open) { setName(v.customer_name ?? ""); setMobile(v.mobile ?? ""); setEmail(v.email ?? ""); setPref((p) => (p.length ? p : preselected)); } }, [open, v.customer_name, v.mobile, v.email]);  // eslint-disable-line react-hooks/exhaustive-deps
   const send = useMutation({
     mutationFn: (b: QuoteRequestIn) => apiPost<QuoteRequest>("/quote-requests", b),
     onSuccess: (r) => { toast.success(`Quote Request ${r.number} sent to Backoffice`); onOpenChange(false); nav(`/quote-requests/${r.id}`); },
@@ -35,18 +35,19 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
   const docs = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId && open });
   const nDocs = docs.data?.files.length ?? 0;  // only files the server confirmed as stored count
   const reg = (v.reg_no ?? "").trim() || (v.rto_code ?? "").trim();
-  const docErr = "Please upload at least one supporting document (RC / Previous Insurance / Other Documents) before submitting the Quote Request.";
-  const err = !nDocs ? docErr : needAgent && !agentId ? "Select the partner (Quote Issued for Partner) first" : !reg ? "Enter the Registration No. or RTO Code in the form" : name.trim().length < 2 ? "Enter the customer name" : null;
+  const docErr = "Please upload at least one supporting document (RC / Previous Insurance / KYC / Other Documents) before submitting the Quote Request.";
+  const err = !nDocs ? docErr : needAgent && !agentId ? "Select the partner (Quote Issued for Partner) first" : !reg ? "Enter the Registration No. or RTO Code in the form" : name.trim().length < 2 ? "Enter the customer name" : !pref.length ? "Select at least one insurance company" : null;
   const vehicle = { product_type: v.product_type, product_code: v.product_code, vehicle_status: v.vehicle_status, reg_no: v.reg_no, rto_code: v.rto_code, rto_location: v.rto_location,
     registration_date: v.registration_date, manufacture_year: v.manufacture_year, make: v.make, model: v.model, variant: v.variant, fuel: v.fuel, cc: v.cc, seating: v.seating, gvw: v.gvw,
     policy_type: v.policy_type, idv: v.idv, previous_ncb: v.previous_ncb, claim_last_year: v.claim_last_year, name_transfer: v.name_transfer, previous_policy_expiry: v.previous_policy_expiry,
-    engine_no: v.engine_no, chassis_no: v.chassis_no };
+    engine_no: v.engine_no, chassis_no: v.chassis_no, policy_expired: v.policy_expired ?? false, expired_over_90: v.expired_over_90 ?? null,  // Policy Expired → inspection type choice after finalising
+    gcv_carrier: v.gcv_carrier, pcv_kind: v.pcv_kind, electric: v.electric };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-2xl" data-testid="qr-dialog">
         <DialogHeader>
-          <DialogTitle>Quote Request — send to Backoffice</DialogTitle>
+          <DialogTitle>Quick Quote Request — send to Backoffice</DialogTitle>
           <DialogDescription>Backoffice gets the quotations from the insurers and uploads them here for you to compare. No policy is issued from this request.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-3">
@@ -59,7 +60,7 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
           <span className="block text-[11px] text-[#64748B]">{nDocs ? `${nDocs} uploaded document(s) will be attached for Backoffice.` : "No document uploaded yet."}</span>
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1"><Label>Preferred insurance companies</Label><MultiSelect testId="qr-insurers" options={insurers} value={pref} onChange={setPref} placeholder="Any company" /></div>
+          <div className="space-y-1"><Label>Insurance companies *</Label><MultiSelect testId="qr-insurers" options={insurers} value={pref} onChange={setPref} placeholder="Any company" /></div>
           <div className="space-y-1"><Label>Add-ons / coverage needed</Label><MultiSelect testId="qr-addons" options={addonCovers} value={addons} onChange={setAddons} placeholder="None" /></div>
         </div>
         <div className="space-y-1"><Label htmlFor="qr-remarks">Customer requirements / remarks</Label><Textarea id="qr-remarks" data-testid="qr-remarks" rows={3} value={remarks} onChange={(e) => setRemarks(e.target.value)} /></div>
