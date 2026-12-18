@@ -25,7 +25,8 @@ def _norm_rto(v) -> str:
 
 def policy_context(doc: dict, agent: Optional[dict] = None) -> dict:
     f = derive_fields(doc.get("fields") or {})
-    if f.get("product_category") in custom_names():  # Product Master (non-commission) product: rules see what they saw before mapping
+    pm_product = f.get("product_category") if f.get("product_category") in custom_names() else None
+    if pm_product:  # Product Master (non-commission) product: rules see what they saw before mapping
         f = {**f, "product_category": doc["product_base"] if "product_base" in doc else derive_fields({**f, "product_category": None}).get("product_category")}
     return {
         "insurer": f.get("insurer"),
@@ -33,6 +34,7 @@ def policy_context(doc: dict, agent: Optional[dict] = None) -> dict:
         "agent_id": doc.get("agent_id"),
         "agent_group": (agent or {}).get("agent_group"),
         "product": f.get("product_category"),
+        "product_master": pm_product,  # Product Master product (Marine / Fire / Engineering…): rules that name it apply
         "rto": f.get("rto") or f.get("vehicle_reg_no"),
         "ncb": f.get("ncb_percent"),
         "cover": "satp" if f.get("cover_type") == "Liability Only" else "saod" if f.get("cover_type") == "Standalone OD" else "package",
@@ -123,7 +125,7 @@ CONDITIONS = [
      lambda r, c, _b: "Policy belongs to a different partner", True),
     (lambda r, c: r["agent_group"] == c.get("agent_group") if r.get("agent_group") else None,
      lambda r, c, _b: f"Partner group is '{c.get('agent_group') or 'none'}', rule needs Group {r['agent_group']}", True),
-    (lambda r, c: c["product"] in r["products"] if r.get("products") else None,
+    (lambda r, c: (c["product"] in r["products"] or (c.get("product_master") or "\0") in r["products"]) if r.get("products") else None,
      lambda r, c, _b: f"Common product is '{c['product'] or 'blank'}', rule needs {', '.join(r['products'])}", True),
     (lambda r, c: _rto_ok(r, c) if r.get("rtos") else None,
      lambda r, c, _b: f"RTO is '{_norm_rto(c['rto']) or 'blank'}', rule needs {', '.join(r['rtos'])}", True),
@@ -372,7 +374,7 @@ def declined_hit(declined: List[dict], ctx: dict, ptype: Optional[str]) -> Optio
     for d in declined:
         if not insurer_matches(d["insurer"], ctx["insurer"]):
             continue
-        if d.get("products") and ctx["product"] not in d["products"]:
+        if d.get("products") and ctx["product"] not in d["products"] and ctx.get("product_master") not in d["products"]:
             continue
         if not d.get("products") and d.get("product_type") and ptype != d["product_type"]:
             continue
@@ -541,10 +543,10 @@ def rules_for_policy(rules: List[dict]):
     cache: dict = {}
 
     def pick(ctx: dict) -> List[dict]:
-        key = (ctx["insurer"], ctx["product"])
+        key = (ctx["insurer"], ctx["product"], ctx.get("product_master"))
         if key not in cache:
             cache[key] = [r for r in rules if (not r.get("insurer") or insurer_matches(r["insurer"], ctx["insurer"]))
-                          and (not r.get("products") or ctx["product"] in r["products"])]
+                          and (not r.get("products") or ctx["product"] in r["products"] or (ctx.get("product_master") or "\0") in r["products"])]
         return cache[key]
     return pick
 

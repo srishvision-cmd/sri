@@ -9,7 +9,7 @@ import { SimpleSelect } from "@/components/SimpleSelect";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { ProductMergeIn, ProductMergeOut, ProductIn, ProductMasterList, ProductMasterRow, ProductPatch } from "@/lib/types";
+import type { DismissIn, DuplicatePair, ProductMergeIn, ProductMergeOut, ProductIn, ProductMasterList, ProductMasterRow, ProductPatch } from "@/lib/types";
 
 const SRC: Record<string, string> = { builtin: "Built-in", auto: "Auto (from documents)", admin: "Added by Admin" };
 
@@ -21,7 +21,16 @@ export default function ProductMaster() {
   const [show, setShow] = useState<"all" | "custom" | "builtin" | "inactive">("all");
   const [edit, setEdit] = useState<ProductMasterRow | "new" | null>(null);
   const [merge, setMerge] = useState<ProductMasterRow | null>(null);
-  const done = (msg: string) => { for (const k of ["product-master", "meta", "product-remap", "policies"]) qc.invalidateQueries({ queryKey: [k] }); toast.success(msg); };
+  const done = (msg: string) => { for (const k of ["product-master", "product-master-dups", "meta", "product-remap", "policies", "commission-masters"]) qc.invalidateQueries({ queryKey: [k] }); toast.success(msg); };
+  const dups = useQuery({ queryKey: ["product-master-dups"], queryFn: () => apiGet<DuplicatePair[]>("/product-master/duplicates") });
+  const quickMerge = useMutation({
+    mutationFn: (p: { from: ProductMasterRow; into: ProductMasterRow }) => apiPost<ProductMergeOut>(`/product-master/${p.from.id}/merge`, { target: p.into.id ?? p.into.name } satisfies ProductMergeIn),
+    onSuccess: (r, p) => done(`Merged "${p.from.name}" into "${p.into.name}" — ${r.moved} polic${r.moved === 1 ? "y" : "ies"} moved`), onError: (e) => toast.error(errorMessage(e)),
+  });
+  const dismiss = useMutation({
+    mutationFn: (p: DuplicatePair) => apiPost<{ ok: boolean }>("/product-master/duplicates/dismiss", { a: p.a.id ?? p.a.name, b: p.b.id ?? p.b.name } satisfies DismissIn),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["product-master-dups"] }), onError: (e) => toast.error(errorMessage(e)),
+  });
   const toggle = useMutation({
     mutationFn: (r: ProductMasterRow) => apiPatch<ProductMasterRow>(`/product-master/${r.id}`, { active: !r.active } satisfies ProductPatch),
     onSuccess: (r) => done(`${r.name} ${r.active ? "activated" : "deactivated"}`), onError: (e) => toast.error(errorMessage(e)),
@@ -39,6 +48,32 @@ export default function ProductMaster() {
         </div>
         <Button onClick={() => setEdit("new")} data-testid="pm-add" className="rounded-full bg-[#1D3FD1] px-5 text-white hover:bg-[#1733B0]"><Plus className="size-4" /> Add product</Button>
       </div>
+      {!!dups.data?.length && (
+        <section className="nx-card p-4" data-testid="pm-dups">
+          <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#0B1B3F]">Possible duplicates ({dups.data.length})</h3>
+          <p className="mb-3 text-xs text-muted-foreground">Similar names — check and merge with one tap. Nothing merges on its own.</p>
+          <div className="grid gap-3 xl:grid-cols-2">
+            {dups.data.map((p) => {
+              const k = `${p.a.id ?? p.a.name}-${p.b.id ?? p.b.name}`;
+              const side = (r: ProductMasterRow) => (
+                <div className="min-w-0 flex-1 rounded-lg border border-[#E6ECF7] bg-[#FAFBFE] px-3 py-2">
+                  <p className="truncate text-[13px] font-semibold text-[#0B1B3F]" title={r.name}>{r.name}</p>
+                  <p className="text-[11px] text-muted-foreground">{r.product_type} · {r.policies} polic{r.policies === 1 ? "y" : "ies"}{r.builtin ? " · built-in" : ""}</p>
+                </div>);
+              return (
+                <div key={k} className="rounded-xl border border-[#BFD0FA] bg-white p-3" data-testid={`pm-dup-${k}`}>
+                  <div className="flex items-stretch gap-2">{side(p.a)}<span className="self-center rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-semibold text-[#1D3FD1]">{p.score}%</span>{side(p.b)}</div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Button size="sm" disabled={quickMerge.isPending} onClick={() => quickMerge.mutate({ from: p.a, into: p.b })} data-testid={`pm-dup-merge-${k}`}
+                      className="rounded-full bg-[#1D3FD1] text-white hover:bg-[#1733B0]"><GitMerge className="size-3.5" /> Merge into "{p.b.name.length > 28 ? `${p.b.name.slice(0, 28)}…` : p.b.name}"</Button>
+                    {!p.b.builtin && <Button size="sm" variant="outline" disabled={quickMerge.isPending} onClick={() => quickMerge.mutate({ from: p.b, into: p.a })} data-testid={`pm-dup-merge-rev-${k}`} className="rounded-full">Keep the left one</Button>}
+                    <Button size="sm" variant="ghost" disabled={dismiss.isPending} onClick={() => dismiss.mutate(p)} data-testid={`pm-dup-dismiss-${k}`} className="ml-auto">Not a duplicate</Button>
+                  </div>
+                </div>);
+            })}
+          </div>
+        </section>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {(["all", "custom", "builtin", "inactive"] as const).map((k) => (
           <button key={k} type="button" data-testid={`pm-tab-${k}`} onClick={() => setShow(k)}
@@ -59,7 +94,7 @@ export default function ProductMaster() {
               <tr key={r.id ?? r.name} data-testid={`pm-row-${r.id ?? r.name}`} className={cn("transition-colors duration-150 hover:bg-[#EEF2FF]/60", i % 2 === 1 && "bg-[#FAFBFE]", !r.active && "text-muted-foreground")}>
                 <td className="px-4 py-2.5 font-medium text-[#0B1B3F]" data-testid={`pm-name-${r.id ?? r.name}`}>{r.name}{r.aliases > 1 && <span className="ml-2 text-[11px] font-normal text-muted-foreground">{r.aliases} spellings</span>}</td>
                 <td className="px-4 py-2.5">{r.product_type}</td>
-                <td className="px-4 py-2.5"><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", r.builtin ? "bg-slate-100 text-slate-600" : r.source === "auto" ? "bg-[#EEF2FF] text-[#1D3FD1]" : "bg-emerald-50 text-emerald-700")}>{SRC[r.source] ?? r.source}</span></td>
+                <td className="px-4 py-2.5"><span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", r.builtin ? "bg-[#F1F5F9] text-[#475569]" : r.source === "auto" ? "bg-[#EEF2FF] text-[#1D3FD1]" : "bg-emerald-50 text-emerald-700")}>{SRC[r.source] ?? r.source}</span></td>
                 <td className="px-4 py-2.5 tabular" data-testid={`pm-policies-${r.id ?? r.name}`}>{r.policies.toLocaleString("en-IN")}</td>
                 <td className="px-4 py-2.5">{r.active ? <span className="text-emerald-700">Active</span> : <span className="text-amber-700">Inactive</span>}</td>
                 <td className="px-4 py-2.5 text-right">

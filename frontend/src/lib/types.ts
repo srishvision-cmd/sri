@@ -1725,6 +1725,8 @@ export interface ProductIn { name: string; product_type: string }
 export interface ProductPatch { name?: string | null; product_type?: string | null; active?: boolean | null }
 export interface ProductMergeIn { target: string }
 export interface ProductMergeOut { moved: number }
+export interface DuplicatePair { a: ProductMasterRow; b: ProductMasterRow; score: number }
+export interface DismissIn { a: string; b: string }
 
 export interface ProductRemapResult {
   updated: number;

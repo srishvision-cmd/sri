@@ -326,6 +326,13 @@ async def commission_masters(_: User = Depends(current_user)):  # agents read la
     m.insurers = [canonical(f) for f in families([*m.insurers, *custom])]
     for d in await db.vehicle_models.find({}, {"_id": 0}).sort("model", 1).to_list(5000):
         m.models.setdefault(d["make"], []).append(d["model"])
+    # Product Master products (Marine / Fire / Engineering…) become pickable in the Commission Grid under their product type
+    types = {t: list(v) for t, v in m.product_types.items()}
+    async for d in db.product_master.find({"merged_into": None, "active": True}, {"_id": 0, "name": 1, "product_type": 1}).sort("name", 1):
+        types.setdefault(d["product_type"] or "Others", [])
+        if d["name"] not in types[d["product_type"] or "Others"]:
+            types[d["product_type"] or "Others"].append(d["name"])
+    m.product_types = types
     return m
 
 

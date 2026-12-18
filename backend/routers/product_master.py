@@ -54,6 +54,26 @@ class MergeOut(BaseModel):
     moved: int
 
 
+class DuplicatePair(BaseModel):
+    a: ProductMasterRow  # always a custom product (the one that can be merged away)
+    b: ProductMasterRow  # custom or built-in
+    score: int  # % similarity
+
+
+class DismissIn(BaseModel):
+    a: str  # product ids / built-in names of the pair
+    b: str
+
+
+SUGGEST = 0.72  # looser than the auto-match threshold: shown to Admin, never merged automatically
+
+
+def _similar(x: str, y: str) -> float:
+    kx, ky = pm.key(x), pm.key(y)
+    tx, ty = set(kx.split()), set(ky.split())
+    return max(pm.SequenceMatcher(None, kx, ky).ratio(), len(tx & ty) / len(tx | ty) if tx | ty else 0.0)
+
+
 async def _types() -> list[str]:
     extra = sorted({t for t in await db.product_master.distinct("product_type") if t})
     return list(dict.fromkeys([*[t for t in PRODUCT_TYPES if t != "Others"], *pm.EXTRA_TYPES, *extra, "Others"]))
@@ -151,3 +171,32 @@ async def merge_product(id: str, body: MergeIn, user: User = Depends(admin_only)
         await db.product_master.update_one({"id": id}, {"$set": {"alias_target": target_name}})
     await pm.refresh()
     return MergeOut(moved=moved)
+
+
+@router.get("/product-master/duplicates", response_model=List[DuplicatePair])
+async def duplicate_suggestions(_: User = Depends(admin_only)):
+    """Likely duplicate pairs (similar names) for one-tap merge; pairs Admin marked "not a duplicate" are skipped."""
+    rows = (await list_products(_)).rows
+    custom = [r for r in rows if not r.builtin and r.active]
+    others = [r for r in rows if r.active and r.name != "Others"]
+    dismissed = {tuple(sorted(d["pair"])) async for d in db.product_master_dismissed.find({}, {"_id": 0, "pair": 1})}
+    out, seen = [], set()
+    for a in custom:
+        for b in others:
+            ida, idb = a.id or a.name, b.id or b.name
+            pair = tuple(sorted((ida, idb)))
+            if ida == idb or pair in seen or pair in dismissed:
+                continue
+            sc = _similar(a.name, b.name)
+            if sc >= SUGGEST:
+                seen.add(pair)
+                x, y = (a, b) if b.builtin or (a.policies <= b.policies) else (b, a)  # suggest merging the smaller into the bigger
+                out.append(DuplicatePair(a=x, b=y, score=round(sc * 100)))
+    return sorted(out, key=lambda p: -p.score)[:50]
+
+
+@router.post("/product-master/duplicates/dismiss")
+async def dismiss_duplicate(body: DismissIn, user: User = Depends(admin_only)):
+    pair = sorted((body.a, body.b))
+    await db.product_master_dismissed.update_one({"pair": pair}, {"$set": {"pair": pair, "by": user.full_name, "at": now_utc().isoformat()}}, upsert=True)
+    return {"ok": True}
