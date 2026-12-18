@@ -26,11 +26,11 @@ const GROUPS: { key: string; label: string; icon: typeof LayoutDashboard }[] = [
 ];
 const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
-  "nav-calculator": "quotes", "nav-quote-requests": "quotes", "nav-policy-queue": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
+  "nav-calculator": "quotes", "nav-calc-compare": "quotes", "nav-quote-requests": "quotes", "nav-policy-queue": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
   "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-cheques": "commission", "nav-recon": "commission",
   "nav-onspot": "commission", "nav-statements": "commission", "nav-partner-statements": "commission", "nav-calc-masters": "admin", "nav-inspection-rules": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
-const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-quote-requests", "nav-policy-queue", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
+const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-compare", "nav-quote-requests", "nav-policy-queue", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
   "nav-my-rates", "nav-outstanding", "nav-cheques", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-inspection-rules", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
@@ -40,6 +40,7 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/outstanding", label: "Partner Outstanding", icon: Wallet, roles: ["admin", "agent", "backoffice"], testId: "nav-outstanding" },
   { to: "/cheques", label: "Cheque Status", icon: Wallet, roles: ["admin", "agent", "backoffice", "accounts"], testId: "nav-cheques" },
   { to: "/calculator", label: "Quick Quote Request", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
+  { to: "/calculator/compare", label: "Motor Insurance Calculator", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calc-compare" },
   { to: "/quote-requests", label: "Quote Requests", icon: Inbox, roles: ["admin", "agent", "backoffice"], testId: "nav-quote-requests" },
   { to: "/policy-queue", label: "Policy Queue", icon: ListChecks, roles: ["admin", "agent", "backoffice"], testId: "nav-policy-queue" },
   { to: "/inspection-rules", label: "Inspection Rules", icon: ShieldCheck, roles: ["admin"], testId: "nav-inspection-rules" },

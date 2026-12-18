@@ -27,7 +27,8 @@ const PartnerStatements = lazy(() => import("@/pages/PartnerStatements"));
 const Portals = lazy(() => import("@/pages/Portals"));
 const MyRates = lazy(() => import("@/pages/MyRates"));
 const OnSpot = lazy(() => import("@/pages/OnSpot"));
-const QuickQuote = lazy(() => import("@/pages/QuickQuote"));  // replaced the App Quote calculator page
+const QuickQuote = lazy(() => import("@/pages/QuickQuote"));
+const Calculator = lazy(() => import("@/pages/Calculator"));  // App Quote (Compare & Generate)
 const QuoteRequests = lazy(() => import("@/pages/QuoteRequests"));
 const IssuanceDetail = lazy(() => import("@/pages/IssuanceDetail"));
 const PolicyQueue = lazy(() => import("@/pages/PolicyQueue"));
@@ -84,6 +85,7 @@ export default function App() {
         <Route path="/commission/receivables-update" element={<AdminOnly><Page><ReceivablesUpdate /></Page></AdminOnly>} />
         <Route path="/commission/payables-update" element={<AdminOnly><Page><PayablesUpdate /></Page></AdminOnly>} />
         <Route path="/calculator" element={<Page><QuickQuote /></Page>} />
+        <Route path="/calculator/compare" element={<Page><Calculator /></Page>} />
         <Route path="/quote-requests" element={<Page><QuoteRequests /></Page>} />
         <Route path="/policy-queue" element={<Page><PolicyQueue /></Page>} />
         <Route path="/issuance/:id" element={<Page><IssuanceDetail /></Page>} />

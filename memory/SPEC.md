@@ -833,3 +833,6 @@ remind_due(): config active, ≤2 days (IST dates) to the deadline and not past 
 - Adding own mobile: POST /auth/me/mobile/send-otp then PUT /auth/me/mobile {mobile, code}; without Twilio (TWILIO_* not set — currently the case) saved as unverified.
 - AI vehicle pictures: 20 new generations per user per day (db.vimg_log), cached pictures unlimited → 429 beyond.
 - Insurer quote file download name sanitised.
+## Dec 18 — Calculator restored
+- Motor Insurance Calculator (App Quote · Compare & Generate) is back at /calculator/compare (Quotations menu "Motor Insurance Calculator", testid nav-calc-compare), next to Quick Quote Request (/calculator). Quote List edit / New Quotation → /calculator/compare. The old App Quote / Quote Request switch is replaced by a "Quick Quote Request" link.
+- 3W Goods Carrying GVW bands: seed `_ensure_gcv_3w_tp_seed` (tp_rates GCV segment "3W Public"/"3W Private", GVW 0–3500): 3W goods Public 4492 / Private 3922; e-cart Public 3139 / Private 2722 (IRDAI 2022). Band picker filters by carrier.

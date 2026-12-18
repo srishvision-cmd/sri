@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { enterToNext } from "@/lib/enterToNext";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bike, Bus, Car, Check, ChevronDown, Eye, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X, Zap , Image as ImageIcon } from "lucide-react";
 import { QuoteDocsPanel } from "@/components/QuoteDocsPanel";
 import { QuoteRequestDialog } from "@/components/QuoteRequestDialog";
@@ -453,7 +453,7 @@ export default function Calculator() {
     setPdfPick([]); setPortalEdit(false); setAddonEdit(false); setOtherMake(false); setOtherModel(false); setIdvManual(false); setYearAuto(true);
     qc.removeQueries({ queryKey: ["calc-preview"] });
   };
-  const reset = () => { dropDraft(); setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setPickedQuote(null); nav("/calculator"); };
+  const reset = () => { dropDraft(); setV(blankQuote()); setIns([]); setSavedId(null); clearExtras(); setBundleId(null); setPickedQuote(null); nav("/calculator/compare"); };
   /** Clear All: clean new quotation for the current product — the active form only; saved quotes, masters and insurer memory are untouched. */
   const clearAll = () => {
     const snap = { v, ins, savedId, agentId, pdfPick, yearAuto, idvManual, otherMake, otherModel, editId };
@@ -463,11 +463,11 @@ export default function Calculator() {
     setSavedId(null);
     if (me.role !== "agent") setAgentId("");
     clearExtras();
-    if (editId) nav("/calculator");
+    if (editId) nav("/calculator/compare");
     toast.success("Form cleared — new quotation", { duration: 8000, action: { label: "Undo", onClick: () => {
       setV(snap.v); setIns(snap.ins); setSavedId(snap.savedId); setAgentId(snap.agentId); setPdfPick(snap.pdfPick);
       setYearAuto(snap.yearAuto); setIdvManual(snap.idvManual); setOtherMake(snap.otherMake); setOtherModel(snap.otherModel);
-      if (snap.editId) { skipLoad.current = true; nav(`/calculator?id=${snap.editId}`); }
+      if (snap.editId) { skipLoad.current = true; nav(`/calculator/compare?id=${snap.editId}`); }
       toast.info("Clear All undone — form restored");
     } } });
   };
@@ -493,7 +493,7 @@ export default function Calculator() {
   const ccBand = v.cc == null ? undefined : ccBands.find((r) => (r.min_cc < v.cc! || (r.min_cc === 0 && v.cc === 0)) && v.cc! <= r.max_cc);
   const ccShown = v.product_type === "Private Car" || v.product_type === "Two Wheeler" || (v.product_type === "PCV" && v.pcv_kind === "Taxi" && (v.seating ?? 0) <= 10);
   const gvw3w = (v.product_code ?? "").includes("3W");
-  const gvwBands = tpBands.filter((r) => r.product_type === "GCV" && r.electric === v.electric && (r.segment ?? "").startsWith("3W") === gvw3w && (r.min_gvw > 0 || r.max_gvw < 9999999)).sort((x, y) => x.min_gvw - y.min_gvw);
+  const gvwBands = tpBands.filter((r) => r.product_type === "GCV" && r.electric === v.electric && (r.segment ?? "").startsWith("3W") === gvw3w && (!gvw3w || r.segment === "3W" || r.segment === `3W ${v.gcv_carrier}`) && (r.min_gvw > 0 || r.max_gvw < 9999999)).sort((x, y) => x.min_gvw - y.min_gvw);
   const gvwBand = v.gvw == null ? undefined : gvwBands.find((r) => (r.min_gvw < v.gvw! || r.min_gvw === 0) && v.gvw! <= r.max_gvw);
   const imt23Shown = v.policy_type !== "SATP" && (v.product_type === "GCV" || v.product_type === "Misc D" || (v.product_type === "PCV" && (v.pcv_kind === "3W" || (v.pcv_kind !== "Taxi" && (v.seating ?? 0) > 7))));
   const amt = (n: string, k: keyof InsurerQuote["breakdown"]) => { const x = qOf(n)?.breakdown[k] as number | undefined; return x ? <span className="font-mono text-[11px] text-[#0F172A]">₹{inr(x)}</span> : null; };
@@ -637,10 +637,10 @@ export default function Calculator() {
         ))}
       </ol>
 
-      <Card title="Upload Documents – RC / Previous Insurance / Other Documents" sub="Required for a Quote Request · optional for an App Quote" testId="calc-docs-card"
-        right={<div className="flex rounded-md border border-[#BFD3F2] p-0.5" role="radiogroup" aria-label="Quotation mode">
-          <span role="radio" aria-checked="true" data-testid="calc-mode-app" className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[12px] font-semibold text-white"><Zap className="size-3.5" /> App Quote (Compare & Generate)</span>
-          <button type="button" role="radio" aria-checked="false" data-testid="calc-mode-request" onClick={() => setQrOpen(true)} className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] transition-colors duration-150 hover:bg-[#EFF6FF]"><Send className="size-3.5" /> Quote Request (Send to Backoffice)</button>
+      <Card title="Upload Documents – RC / Previous Insurance / Other Documents" sub="Optional for an App Quote" testId="calc-docs-card"
+        right={<div className="flex items-center gap-2">
+          <span data-testid="calc-mode-app" className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[12px] font-semibold text-white"><Zap className="size-3.5" /> App Quote (Compare & Generate)</span>
+          <Link to="/calculator" data-testid="calc-goto-quick-quote" className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] transition-colors duration-150 hover:bg-[#EFF6FF]"><Send className="size-3.5" /> Quick Quote Request</Link>
         </div>}>
         <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} product={v.product_type} vehicleStatus={v.vehicle_status} />
       </Card>

@@ -71,6 +71,10 @@ TP_DEFAULTS = [
 
 # Electric passenger-carrying TP (IRDAI): C1a 4-wheeled hire/reward ≤ 6 passengers by battery kW; C1b e-rickshaw is the 3W seed (W3_TP).
 # Seeded once into tp_rates (Calculator Masters → TP Rates, effective-dated, admin-editable) — never read from here at quote time.
+# Goods-carrying 3-wheelers (IRDAI TP, in force from 1 Jun 2022): one rate per carrier type, not GVW-rated — one GVW band (up to 3,500 kg) so the band picker works.
+GCV_3W_TP = [_tp("GCV", f"{'E-cart' if e else '3W goods'} up to 3500 kg ({c})", p, e, gvw=(0, 3500), segment=f"3W {c}")
+             for c, e, p in [("Public", False, 4492), ("Private", False, 3922), ("Public", True, 3139), ("Private", True, 2722)]]
+
 EV_TAXI_TP = [_tp("PCV", "EV Taxi ≤30 kW", 5134, True, (0, 30), seats=(0, 6), per=988, segment="Taxi"),
               _tp("PCV", "EV Taxi 30–65 kW", 6749, True, (30, 65), seats=(0, 6), per=831, segment="Taxi"),
               _tp("PCV", "EV Taxi >65 kW", 8945, True, (65, 999999), seats=(0, 6), per=949, segment="Taxi")]

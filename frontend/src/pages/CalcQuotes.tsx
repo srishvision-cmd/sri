@@ -85,7 +85,7 @@ export default function CalcQuotes() {
     const canEdit = !(x.status === "finalised" && me.role === "agent");
     return (
                       <div className="flex items-center gap-1">
-        {canEdit ? <Link to={`/calculator?id=${x.id}`} title="Edit" data-testid={`${pre}-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-7" />}
+        {canEdit ? <Link to={`/calculator/compare?id=${x.id}`} title="Edit" data-testid={`${pre}-edit-${x.number}`} className={cn(iconBtn, "border-[#E2E8F0] text-[#0F172A] hover:bg-slate-50")}><Pencil className="size-4" /></Link> : <span className="size-7" />}
         <button type="button" title="Download PDF" data-testid={`${pre}-pdf-${x.number}`} className={cn(iconBtn, "border-[#FECACA] text-[#DC2626] hover:bg-[#FEF2F2]")} onClick={() => apiGetDownload(`/calculator/quotes/${x.id}/pdf`, `Quotation_${x.number}.pdf`).catch(onError)}><FileText className="size-4" /></button>
         <button type="button" title={pdfState(waPath(x)) === "preparing" ? "Preparing PDF… tap again when ready" : waNumber(x.vehicle.mobile) ? `WhatsApp ${x.vehicle.mobile}` : "WhatsApp — pick the contact"} data-testid={`${pre}-whatsapp-${x.number}`} className={cn(iconBtn, "border-[#BBF7D0] text-[#16A34A] hover:bg-[#F0FDF4]", pdfState(waPath(x)) === "preparing" && "animate-pulse")} onPointerEnter={() => preparePdf(waPath(x), x.number)} onFocus={() => preparePdf(waPath(x), x.number)} onTouchStart={() => preparePdf(waPath(x), x.number)}
             onClick={() => share(x)}><MessageCircle className="size-4" /></button>
@@ -113,7 +113,7 @@ export default function CalcQuotes() {
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
           <Input data-testid="quotes-search" className="h-10 pl-9" placeholder="Search quote no., customer, vehicle no., partner, policy no..." value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && doSearch()} />
         </div>
-        <Link to="/calculator"><Button className="h-10 bg-[#1D4ED8] px-4 hover:bg-[#1E40AF]" data-testid="quotes-new"><Plus className="size-4" /> New Quotation</Button></Link>
+        <Link to="/calculator/compare"><Button className="h-10 bg-[#1D4ED8] px-4 hover:bg-[#1E40AF]" data-testid="quotes-new"><Plus className="size-4" /> New Quotation</Button></Link>
       </div>
 
       <div className="grid grid-cols-2 items-end gap-3 rounded-xl border border-[#E2E8F0] bg-white p-3 shadow-sm md:grid-cols-4 xl:grid-cols-[minmax(0,1.5fr)_repeat(5,minmax(0,1fr))_auto_auto]" data-testid="quotes-filters">
