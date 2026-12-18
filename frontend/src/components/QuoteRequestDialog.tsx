@@ -9,14 +9,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { MultiSelect } from "@/components/MultiSelect";
+import { QuoteDocsPanel } from "@/components/QuoteDocsPanel";
 import { apiGet, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { DocBundle, QuoteRequest, QuoteRequestIn, VehicleDetails } from "@/lib/types";
 
 /** Quote Request — send to Backoffice (separate from the App Quote). Vehicle details come from the quotation form; documents from Step 1. */
-export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, needAgent, insurers, preselected = [], addonCovers }: {
-  open: boolean; onOpenChange: (o: boolean) => void; v: VehicleDetails; bundleId: string | null; agentId: string; needAgent: boolean; insurers: string[]; preselected?: string[]; addonCovers: string[];
+export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, setBundleId, agentId, needAgent, insurers, preselected = [], addonCovers }: {
+  open: boolean; onOpenChange: (o: boolean) => void; v: VehicleDetails; bundleId: string | null; setBundleId?: (id: string | null) => void; agentId: string; needAgent: boolean; insurers: string[]; preselected?: string[]; addonCovers: string[];
 }) {
   const nav = useNavigate();
   const [name, setName] = useState("");
@@ -45,7 +46,7 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl" data-testid="qr-dialog">
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl" data-testid="qr-dialog">
         <DialogHeader>
           <DialogTitle>Quick Quote Request — send to Backoffice</DialogTitle>
           <DialogDescription>Backoffice gets the quotations from the insurers and uploads them here for you to compare. No policy is issued from this request.</DialogDescription>
@@ -59,6 +60,9 @@ export function QuoteRequestDialog({ open, onOpenChange, v, bundleId, agentId, n
           <b>Vehicle:</b> {v.product_code ?? v.product_type} · {reg || "no Reg. No."} · {v.vehicle_status ?? "—"} · {v.policy_type}{v.make ? ` · ${v.make} ${v.model ?? ""}` : ""}{v.manufacture_year ? ` · ${v.manufacture_year}` : ""} · previous NCB {v.previous_ncb}%
           <span className="block text-[11px] text-[#64748B]">{nDocs ? `${nDocs} uploaded document(s) will be attached for Backoffice.` : "No document uploaded yet."}</span>
         </div>
+        {setBundleId && <div className="max-h-[38vh] overflow-y-auto rounded-md border border-border p-2" data-testid="qr-docs-upload">
+          <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} product={v.product_type} vehicleStatus={v.vehicle_status} />
+        </div>}
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1"><Label>Insurance companies *</Label><MultiSelect testId="qr-insurers" options={insurers} value={pref} onChange={setPref} placeholder="Any company" /></div>
           <div className="space-y-1"><Label>Add-ons / coverage needed</Label><MultiSelect testId="qr-addons" options={addonCovers} value={addons} onChange={setAddons} placeholder="None" /></div>

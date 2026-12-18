@@ -607,7 +607,7 @@ export default function Calculator() {
   return (
     <div className="-m-2 space-y-3 bg-[#F4F7FC] p-2 animate-rise" data-testid="calculator-page" onKeyDown={enterToNext}
       onPointerDownCapture={touch} onKeyDownCapture={touch} onInputCapture={touch}>
-      <QuoteRequestDialog open={qrOpen} onOpenChange={setQrOpen} v={v} bundleId={bundleId} agentId={agentId} needAgent={me.role !== "agent"}
+      <QuoteRequestDialog open={qrOpen} onOpenChange={setQrOpen} v={v} bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} needAgent={me.role !== "agent"}
         insurers={insurers.map((i) => i.name)} preselected={cols} addonCovers={meta.data?.addon_covers ?? []} />
       {/* header */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
@@ -636,14 +636,6 @@ export default function Calculator() {
           </li>
         ))}
       </ol>
-
-      <Card title="Upload Documents – RC / Previous Insurance / Other Documents" sub="Optional for an App Quote" testId="calc-docs-card"
-        right={<div className="flex items-center gap-2">
-          <span data-testid="calc-mode-app" className="inline-flex items-center gap-1 rounded bg-[#1D4ED8] px-2.5 py-1 text-[12px] font-semibold text-white"><Zap className="size-3.5" /> App Quote (Compare & Generate)</span>
-          <Link to="/calculator" data-testid="calc-goto-quick-quote" className="inline-flex items-center gap-1 rounded px-2.5 py-1 text-[12px] font-semibold text-[#1D4ED8] transition-colors duration-150 hover:bg-[#EFF6FF]"><Send className="size-3.5" /> Quick Quote Request</Link>
-        </div>}>
-        <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} product={v.product_type} vehicleStatus={v.vehicle_status} />
-      </Card>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
         {/* 1 — Vehicle & Customer */}
