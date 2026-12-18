@@ -20,7 +20,7 @@ import { useAgentOptions, useBrokers, useMeta } from "@/lib/auth";
 import { EMPTY_FILTERS, filterQuery, fmtDate, fmtDateTime, GVW_NA_CLASSES, money, STATUS_LABEL } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { ReactNode } from "react";
-import type { ExportInfo, Policy, PolicyBroker, PolicyFilterState, PolicyPage, User } from "@/lib/types";
+import type { ExportInfo, Policy, PolicyBroker, PolicyFilterState, PolicyPage, Stats, User } from "@/lib/types";
 import { productLabel } from "@/lib/productNames";
 
 /** Canonical Broker Master name (with BRK code) when linked; the printed text otherwise — shown under it when spelled differently. */
@@ -220,6 +220,13 @@ export default function Policies() {
     setFilters((f) => ({ ...f, q: urlQ }));
   }
   const qs = filterQuery(filters);
+  const tabQs = filterQuery({ ...filters, status: "" });
+  const tabStats = useQuery({ queryKey: ["stats", "mis-tabs", tabQs], queryFn: () => apiGet<Stats>(`/stats?${tabQs}`) });
+  const ts = tabStats.data;
+  const STATUS_TABS: [string, string, number | undefined][] = [
+    ["", "All", ts?.total], ["extracted", "Pending review", ts?.extracted], ["flagged", "Flagged", ts?.flagged],
+    ["verified", "Verified", ts?.verified], ["failed", "OCR failed", ts?.failed], ["processing", "In OCR", ts?.processing],
+  ];
   const meta = useMeta();
   const agents = useAgentOptions(me.role !== "agent");
 
@@ -286,7 +293,7 @@ export default function Policies() {
     <div className="space-y-4 animate-rise">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="font-heading text-2xl font-bold tracking-tight">Policy MIS registry</h2>
+          <h2 className="font-heading text-[26px] font-medium tracking-tight text-[#0B1B3F]">Policy MIS</h2>
           <p data-testid="mis-export-scope" className="mt-1 text-sm text-muted-foreground">
             Export scope: <span className="text-foreground">{exportScope}</span> · current filters apply
           </p>
@@ -294,10 +301,10 @@ export default function Policies() {
         <div className="flex flex-wrap gap-2">
           {me.role === "admin" && <BusinessTypeReclassify />}
           {extraOptions.length > 0 && <ColumnPicker options={extraOptions} value={extraCols.filter((id) => extraOptions.some((o) => o.id === id))} onChange={saveExtraCols} />}
-          <a href={exportHref("csv")} data-testid="export-mis-csv" className={buttonVariants({ variant: "outline" })}>
+          <a href={exportHref("csv")} data-testid="export-mis-csv" className={cn(buttonVariants({ variant: "outline" }), "rounded-full border-[#1D3FD1] text-[#1D3FD1] hover:bg-[#EEF2FF]")}>
             <Download className="size-4" /> CSV
           </a>
-          <a href={exportHref("xlsx")} data-testid="export-mis-xlsx" className={buttonVariants()}>
+          <a href={exportHref("xlsx")} data-testid="export-mis-xlsx" className={cn(buttonVariants(), "rounded-full bg-[#1D3FD1] text-white hover:bg-[#1733B0]")}>
             <FileSpreadsheet className="size-4" /> Excel{parts > 1 ? " · part 1" : ""}
           </a>
         </div>
@@ -314,7 +321,17 @@ export default function Policies() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card p-4">
+      <div className="flex flex-wrap gap-2" role="tablist" data-testid="policies-status-tabs">
+        {STATUS_TABS.map(([key, label, n]) => (
+          <button key={key || "all"} type="button" role="tab" aria-selected={filters.status === key} data-testid={`policies-tab-${key || "all"}`}
+            onClick={() => setFilters((f) => ({ ...f, status: key }))}
+            className={cn("rounded-full border px-4 py-1.5 text-[13px] transition-colors duration-150",
+              filters.status === key ? "border-[#1D3FD1] bg-[#1D3FD1] font-semibold text-white shadow-[0_4px_12px_-4px_rgba(29,63,209,0.5)]" : "border-[#DCE4F5] bg-white text-[#334155] hover:bg-[#EEF2FF]")}>
+            {label}{n != null && <span className="ml-1 tabular" data-testid={`policies-tab-${key || "all"}-count`}>({n.toLocaleString("en-IN")})</span>}
+          </button>))}
+      </div>
+
+      <div className="nx-card flex flex-wrap items-center gap-3 p-4">
         <div className="relative min-w-56 flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -470,8 +487,8 @@ export default function Policies() {
       )}
       {recalcIds && <RecalcDialog policyIds={recalcIds} onClose={() => setRecalcIds(null)} onDone={() => setSelected([])} />}
 
-      <div className="overflow-hidden rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between border-b border-border px-4 py-2.5 text-xs text-muted-foreground">
+      <div className="nx-card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[#E6ECF7] px-4 py-2.5 text-xs text-muted-foreground">
           <span data-testid="policies-count">
             Showing {first.toLocaleString("en-IN")}–{last.toLocaleString("en-IN")} of {count.toLocaleString("en-IN")} {count === 1 ? "policy" : "policies"}
           </span>
@@ -480,7 +497,7 @@ export default function Policies() {
           </span>
         </div>
         <Table className="whitespace-nowrap text-[13px]">
-          <TableHeader>
+          <TableHeader className="bg-[#F5F7FC] [&_th]:text-[11px] [&_th]:font-medium [&_th]:uppercase [&_th]:tracking-[0.04em] [&_th]:text-[#475569]">
             <TableRow className="hover:bg-transparent">
               {canSelect && (
                 <TableHead className="w-10">

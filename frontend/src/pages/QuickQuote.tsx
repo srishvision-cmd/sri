@@ -65,19 +65,19 @@ export default function QuickQuote() {
     send.mutate({ agent_id: staff ? agentId : null, bundle_id: bundleId, customer: { name: name.trim(), mobile: null, email: null, customer_type: "Individual" },
       vehicle: { source: "quick", product_type: product, product_code: sub || null, vehicle_status: "Registered", policy_expired: expired }, preferred_insurers: insurers, addons: [], remarks: null, priority: "Normal" });
   };
-  const box = "rounded-xl border border-border bg-white p-4 shadow-[0_1px_2px_rgba(15,39,71,0.04)]";
+  const box = "nx-card p-5";
 
   return (
     <div className="space-y-4" data-testid="quick-quote-page">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h2 className="font-heading text-2xl font-bold text-[#0F2747]">Quick Quote Request</h2>
+          <h2 className="font-heading text-[26px] font-medium tracking-tight text-[#0B1B3F]">Quick Quote Request</h2>
           <p className="text-sm text-muted-foreground">Enter the customer and product, choose the insurance companies, upload the documents and send. Backoffice uploads each company's quote here for you to finalise.</p>
         </div>
       </div>
 
       <section className={box} data-testid="qq-form">
-        <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#0F2747]"><span className="grid size-6 place-items-center rounded-full bg-[#1D4ED8] text-xs text-white">1</span> Customer &amp; product</h3>
+        <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#0F2747]"><span className="grid size-6 place-items-center rounded-full bg-[#1D3FD1] text-xs text-white">1</span> Customer &amp; product</h3>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {staff && <div className="space-y-1"><Label>Partner *</Label>
             <SimpleSelect testId="qq-partner" className="w-full" value={agentId} onChange={setAgentId} placeholder="Select partner" searchable
@@ -96,19 +96,19 @@ export default function QuickQuote() {
             <div className="flex h-9 overflow-hidden rounded-md border border-input text-[13px]" data-testid="qq-policy-expired">
               {[false, true].map((b) => (
                 <button key={String(b)} type="button" data-testid={`qq-policy-expired-${b ? "yes" : "no"}`} onClick={() => setExpired(b)}
-                  className={cn("flex-1 transition-colors duration-150", expired === b ? "bg-[#1D4ED8] font-semibold text-white" : "bg-white text-[#334155] hover:bg-[#F1F5F9]")}>{b ? "Yes" : "No"}</button>))}
+                  className={cn("flex-1 transition-colors duration-150", expired === b ? "bg-[#1D3FD1] font-semibold text-white" : "bg-white text-[#334155] hover:bg-[#F1F5F9]")}>{b ? "Yes" : "No"}</button>))}
             </div>
             {expired && <span className="block text-[11px] text-[#B45309]" data-testid="qq-expired-note">Inspection type is chosen after you finalise a quote.</span>}</div>
         </div>
       </section>
 
       <section className={box} data-testid="qq-docs">
-        <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#0F2747]"><span className="grid size-6 place-items-center rounded-full bg-[#1D4ED8] text-xs text-white">2</span> Upload documents — RC / Previous Insurance / KYC / Other</h3>
+        <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#0F2747]"><span className="grid size-6 place-items-center rounded-full bg-[#1D3FD1] text-xs text-white">2</span> Upload documents — RC / Previous Insurance / KYC / Other</h3>
         <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={staff ? agentId : me.id} product={product || null} vehicleStatus="Registered" />
         <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
           {tried && err && <span className="text-xs text-red-600" data-testid="qq-error">{err}</span>}
           <span className="text-xs text-muted-foreground" data-testid="qq-doc-count">{nDocs} document(s) uploaded</span>
-          <Button size="lg" data-testid="qq-send" disabled={send.isPending || docs.isFetching} onClick={submit} className="bg-[#1D4ED8] text-white transition-colors duration-150 hover:bg-[#1E40AF]">
+          <Button size="lg" data-testid="qq-send" disabled={send.isPending || docs.isFetching} onClick={submit} className="rounded-full bg-[#1D3FD1] px-6 text-white transition-colors duration-150 hover:bg-[#1733B0]">
             <Send className="size-4" /> {send.isPending ? "Sending…" : "Send Quote Request"}</Button>
         </div>
       </section>

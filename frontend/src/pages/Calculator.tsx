@@ -68,10 +68,10 @@ function VehiclePic({ make, model, product }: { make: string; model: string; pro
 
 function Card({ n, title, sub, right, children, className, testId }: { n?: number; title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode; className?: string; testId: string }) {
   return (
-    <section data-testid={testId} className={cn("rounded-lg border border-[#DBE4F3] bg-white p-3 shadow-[0_1px_2px_rgba(15,23,42,0.04)]", className)}>
+    <section data-testid={testId} className={cn("nx-card p-4", className)}>
       <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
-        {n && <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1D4ED8] text-sm font-semibold text-white">{n}</span>}
-        <h3 className={cn("text-[15px] font-semibold text-[#1E3A8A]", !sub && "whitespace-nowrap")}>{title}{sub && <span className="font-normal text-[#2563EB]"> {sub}</span>}</h3>
+        {n && <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#1D3FD1] text-sm font-semibold text-white">{n}</span>}
+        <h3 className={cn("text-[15px] font-semibold text-[#0B1B3F]", !sub && "whitespace-nowrap")}>{title}{sub && <span className="font-normal text-[#2563EB]"> {sub}</span>}</h3>
         {right && <div className="ml-auto">{right}</div>}
       </div>
       {children}
@@ -609,7 +609,7 @@ export default function Calculator() {
       <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <FileText className="size-9 text-[#1D4ED8]" strokeWidth={1.6} />
         <div className="mr-auto min-w-0 flex-1">
-          <h2 className="text-[19px] font-bold leading-tight text-[#1E3A8A]">Motor Insurance Quotation</h2>
+          <h2 className="font-heading text-[26px] font-medium leading-tight tracking-tight text-[#0B1B3F]">Motor Insurance Quotation</h2>
           <p className="text-[11px] text-[#64748B]" data-testid="calc-form-hints">Press <kbd className="rounded border border-[#CBD5E1] bg-[#F8FAFC] px-1 font-mono text-[10px]">Enter</kbd> to move to the next field{autoSavedAt && <span data-testid="calc-autosave-status"> · Auto-saved in this browser {new Date(autoSavedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>}</p>
           <p className="text-[13px] text-[#475569]">Create quotation for one or more insurance companies and generate a single PDF {existing.data && <b data-testid="calc-editing-number" className="text-[#1D4ED8]">· Editing {existing.data.number} (rev {existing.data.revision})</b>}</p>
         </div>
