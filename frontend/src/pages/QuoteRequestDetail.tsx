@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowLeft, CheckCircle2, Download, Eye, FileUp, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, FileUp, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,6 +15,7 @@ import { QuoteCompare } from "@/components/QuoteCompare";
 import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import { SLOT_LABEL } from "@/components/QuoteDocsPanel";
 import { QRDocsRequest } from "@/components/QRDocsRequest";
+import { DocViewer } from "@/components/DocViewer";
 import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -35,6 +36,7 @@ export default function QuoteRequestDetail() {
   const [reading, setReading] = useState(false);
   const [cancelWhy, setCancelWhy] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [viewId, setViewId] = useState<string | null>(null);
   const staff = me.role === "admin" || me.role === "backoffice";
   const post = useMutation({ mutationFn: (b: QRMessageIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/messages`, b), onSuccess: (r) => { done(r); setMsg(""); }, onError: (e) => toast.error(errorMessage(e)) });
   const complete = useMutation({ mutationFn: (b: QRStatusIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/complete`, b), onSuccess: (r) => { done(r); toast.success("Marked completed — partner notified"); }, onError: (e) => toast.error(errorMessage(e)) });
@@ -76,15 +78,18 @@ export default function QuoteRequestDetail() {
         <span className="text-xs text-muted-foreground">Partner {d.agent_name} · raised by {d.created_by_name} · {new Date(d.created_at).toLocaleString("en-IN")}{d.assigned_to_name ? ` · Backoffice: ${d.assigned_to_name}` : ""}</span>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <div className="space-y-4">
+      {!!d.duplicate_of?.length && <p className="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[13px] text-amber-900" data-testid="qr-duplicate-banner">
+        <AlertTriangle className="size-4" /> Possible duplicate — open request(s) {d.duplicate_of.join(", ")} already existed for this Reg. No. when this one was sent.</p>}
+
+      <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)] xl:grid-cols-[300px_minmax(0,1fr)_340px]" data-testid="qr-three-panel">
+        <div className="space-y-4" data-testid="qr-panel-left">
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-details">
             <h3 className="mb-2 font-semibold">Customer & vehicle</h3>
             <p className="mb-2 text-sm"><b>{d.customer.name}</b> · {d.customer.customer_type}{d.customer.mobile ? ` · ${d.customer.mobile}` : ""}{d.customer.email ? ` · ${d.customer.email}` : ""}</p>
-            <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px] sm:grid-cols-3">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[13px]">
               {vrows.filter(([, x]) => x !== null && x !== undefined && x !== "").map(([k, x]) => <div key={k}><dt className="text-[11px] text-muted-foreground">{k}</dt><dd className="font-medium">{String(x)}</dd></div>)}
             </dl>
-            <div className="mt-2 grid gap-2 text-[13px] sm:grid-cols-2">
+            <div className="mt-2 grid gap-2 text-[13px]">
               <div><span className="text-[11px] text-muted-foreground">Preferred companies</span><div>{d.preferred_insurers.join(", ") || "Any"}</div></div>
               <div><span className="text-[11px] text-muted-foreground">Add-ons needed</span><div>{d.addons.join(", ") || "—"}</div></div>
             </div>
@@ -96,19 +101,29 @@ export default function QuoteRequestDetail() {
             <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-documents">
               <h3 className="mb-2 flex items-center gap-2 font-semibold"><ScanText className="size-4 text-[#1D4ED8]" /> Uploaded documents ({docs.data?.files.length ?? 0})</h3>
               <ul className="mb-2 space-y-1 text-[13px]">
-                {docs.data?.files.map((f) => (
-                  <li key={f.id} className="flex items-center gap-2">
-                    <span className="rounded bg-[#EFF6FF] px-1.5 text-[10px] font-semibold text-[#1D4ED8]">{SLOT_LABEL[f.slot]}</span><span data-testid={`qr-doc-name-${f.id}`}>{f.file_name}</span>
-                    <span className="text-[11px] text-muted-foreground">{new Date(f.uploaded_at).toLocaleString("en-IN")} · {f.uploaded_by_name ?? "—"}</span>
-                    <button type="button" className="text-[#1D4ED8]" data-testid={`qr-doc-view-${f.id}`} onClick={() => apiGetOpen(`/quote-docs/${docs.data?.id}/files/${f.id}/content`, f.file_name).catch((e) => toast.error(errorMessage(e)))}><Eye className="size-4" /></button>
-                    <a className="text-[#1D4ED8]" aria-label="Download" data-testid={`qr-doc-download-${f.id}`} href={`/api/quote-docs/${docs.data?.id}/files/${f.id}/content?download=true`}><Download className="size-4" /></a>
-                  </li>
-                ))}
+                {docs.data?.files.map((f) => {
+                  const on = (viewId ?? docs.data?.files[0]?.id) === f.id;
+                  return (
+                    <li key={f.id} className={cn("flex items-start gap-2 rounded-lg border px-2 py-1.5 transition-colors duration-150", on ? "border-[#93C5FD] bg-[#EFF6FF]" : "border-transparent hover:bg-[#F8FAFC]")}>
+                      <button type="button" className="min-w-0 flex-1 text-left" data-testid={`qr-doc-view-${f.id}`} onClick={() => setViewId(f.id)}>
+                        <span className="rounded bg-[#EFF6FF] px-1.5 text-[10px] font-semibold text-[#1D4ED8]">{SLOT_LABEL[f.slot]}</span>
+                        <span className="block truncate" data-testid={`qr-doc-name-${f.id}`} title={f.file_name}>{f.file_name}</span>
+                        <span className="block text-[11px] text-muted-foreground">{new Date(f.uploaded_at).toLocaleString("en-IN")} · {f.uploaded_by_name ?? "—"}</span>
+                      </button>
+                      <Eye className={cn("mt-1 size-4 shrink-0", on ? "text-[#1D4ED8]" : "text-muted-foreground")} />
+                      <a className="mt-1 text-[#1D4ED8]" aria-label="Download" data-testid={`qr-doc-download-${f.id}`} href={`/api/quote-docs/${docs.data?.id}/files/${f.id}/content?download=true`}><Download className="size-4" /></a>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
 
           <QRDocsRequest qr={d} bundle={docs.data ?? null} staff={staff} closed={closed} onChange={done} />
+        </div>
+
+        <div className="min-w-0 space-y-4" data-testid="qr-panel-center">
+          {d.bundle_id && <DocViewer bundle={docs.data ?? null} fileId={viewId ?? docs.data?.files[0]?.id ?? null} onPick={setViewId} />}
 
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-quotes">
             <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -178,7 +193,7 @@ export default function QuoteRequestDetail() {
           </section>
         </div>
 
-        <div className="space-y-4">
+        <div className="space-y-4 lg:col-span-2 xl:col-span-1" data-testid="qr-panel-right">
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-messages">
             <h3 className="mb-2 flex items-center gap-2 font-semibold"><MessageSquare className="size-4" /> Messages</h3>
             <ul className="mb-2 max-h-72 space-y-2 overflow-y-auto">

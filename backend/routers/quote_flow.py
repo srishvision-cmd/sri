@@ -25,7 +25,7 @@ from lib.ocr import extract_motor_doc, extract_vehicle_doc
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
 from models.quote_flow import (DocsRequestIn, BundleIn, DocRule, DocRules, DocBundle, FieldsIn, InsurerQuoteFile, Notification, NotificationList, NotifReadIn, QRDetailsIn, QRMessageIn,
-                               QRPage, QRRow, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, QuoteRequestIn)
+                               DupItem, DupList, QRPage, QRRow, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, QuoteRequestIn)
 from models.user import User
 
 router = APIRouter(tags=["quote-flow"])
@@ -289,6 +289,41 @@ def _qr_out(d: dict) -> QuoteRequest:
     return QuoteRequest(**d)
 
 
+OPEN_STATES = ["open", "working", "info_needed"]
+
+
+def _reg_rx(reg: str) -> Optional[dict]:
+    """Match a registration number regardless of spaces / dashes / case (TN 09 AB-1234 == TN09AB1234)."""
+    key = re.sub(r"[^A-Za-z0-9]", "", reg or "").upper()
+    if len(key) < 6:
+        return None
+    return {"$regex": "^[^A-Za-z0-9]*" + "[^A-Za-z0-9]*".join(map(re.escape, key)) + "[^A-Za-z0-9]*$", "$options": "i"}
+
+
+async def _open_duplicates(reg: str, exclude_id: Optional[str] = None) -> list[dict]:
+    rx = _reg_rx(reg)
+    if not rx:
+        return []
+    flt: dict = {"vehicle.reg_no": rx, "status": {"$in": OPEN_STATES}}
+    if exclude_id:
+        flt["id"] = {"$ne": exclude_id}
+    return await db.quote_requests.find(flt, {"_id": 0, "id": 1, "number": 1, "status": 1, "agent_id": 1, "agent_name": 1, "created_at": 1}) \
+        .sort("created_at", -1).limit(10).to_list(10)
+
+
+@router.get("/quote-requests/duplicates", response_model=DupList)
+async def qr_duplicates(reg_no: str = "", user: User = Depends(workers)):
+    """Open requests already raised for this registration number (any partner); other partners' details stay hidden."""
+    found = await _open_duplicates(reg_no)
+    visible = {d["id"] for d in await db.quote_requests.find({"$and": [qr_scope(user), {"id": {"$in": [x["id"] for x in found]}}]}, {"_id": 0, "id": 1}).to_list(10)}
+    items = []
+    for d in found:
+        see = d["id"] in visible
+        items.append(DupItem(id=d["id"] if see else None, number=d["number"], status=d["status"], agent_name=d.get("agent_name") if see else None,
+                             created_at=d["created_at"], visible=see))
+    return DupList(items=items)
+
+
 @router.post("/quote-requests", response_model=QuoteRequest)
 async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
     agent_id = user.id if user.role == "agent" else body.agent_id
@@ -315,8 +350,9 @@ async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
                                                         {f["slot"] for f in files})
         if req_missing:
             raise HTTPException(status_code=400, detail=f"Upload the required document(s) for this product: {', '.join(req_missing)}")
+    dups = [x["number"] for x in await _open_duplicates(v.get("reg_no") or "")]
     now = _now()
-    doc = {"id": str(uuid.uuid4()), "number": await _number(), "agent_id": agent_id, "agent_name": agent["full_name"], "branch": agent.get("branch"),
+    doc = {"id": str(uuid.uuid4()), "number": await _number(), "duplicate_of": dups, "agent_id": agent_id, "agent_name": agent["full_name"], "branch": agent.get("branch"),
            "created_by_id": user.id, "created_by_name": user.full_name, "bundle_id": body.bundle_id, "customer": body.customer.model_dump(), "vehicle": v,
            "preferred_insurers": body.preferred_insurers, "addons": body.addons, "remarks": (body.remarks or "").strip() or None, "priority": body.priority, "missing_docs": missing_optional,
            "status": "open", "assigned_to_id": None, "assigned_to_name": None, "assigned_at": None, "quotes": [], "selected_quote_id": None,
@@ -330,17 +366,25 @@ async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
 
 
 @router.get("/quote-requests", response_model=QRPage)
-async def list_qr(q: str = "", status: str = "", priority: str = "", page: int = 1, limit: int = 20, user: User = Depends(current_user)):
+async def list_qr(q: str = "", status: str = "", priority: str = "", assigned: str = "", page: int = 1, limit: int = 20, user: User = Depends(current_user)):
     base = qr_scope(user)
     conds: list = [base]
     if q.strip():
         rx = {"$regex": re.escape(q.strip()), "$options": "i"}
         conds.append({"$or": [{"number": rx}, {"customer.name": rx}, {"vehicle.reg_no": rx}, {"agent_name": rx}]})
-    if priority in ("Normal", "High"):
-        conds.append({"priority": priority})
     counts = {s: 0 for s in STATUS_WORD}
     async for r in db.quote_requests.aggregate([{"$match": {"$and": conds}}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
         counts[r["_id"]] = r["n"]
+    live = {"$and": [*conds, {"status": {"$in": OPEN_STATES}}]}  # bucket cards count only requests still in progress
+    extra = {"high": await db.quote_requests.count_documents({"$and": [live, {"priority": "High"}]}),
+             "mine": await db.quote_requests.count_documents({"$and": [live, {"assigned_to_id": user.id}]}),
+             "unassigned": await db.quote_requests.count_documents({"$and": [live, {"assigned_to_id": None}]}),
+             "docs_pending": await db.quote_requests.count_documents({"$and": [live, {"requested_docs.0": {"$exists": True}}]})}
+    if priority in ("Normal", "High"):
+        conds.append({"priority": priority})
+    if assigned in ("mine", "unassigned", "docs_pending"):
+        conds.append({"status": {"$in": OPEN_STATES}})
+        conds.append({"assigned_to_id": user.id} if assigned == "mine" else {"assigned_to_id": None} if assigned == "unassigned" else {"requested_docs.0": {"$exists": True}})
     if status in STATUS_WORD:
         conds.append({"status": status})
     flt = {"$and": conds}
@@ -354,8 +398,9 @@ async def list_qr(q: str = "", status: str = "", priority: str = "", page: int =
         items.append(QRRow(id=d["id"], number=d["number"], customer_name=d["customer"]["name"], reg_no=d["vehicle"].get("reg_no") or d["vehicle"].get("rto_code"),
                            product=d["vehicle"].get("product_code") or d["vehicle"].get("product_type"), agent_name=d.get("agent_name"),
                            assigned_to_name=d.get("assigned_to_name"), priority=d["priority"], status=d["status"], quotes=len(d.get("quotes", [])),
-                           selected_insurer=sel["insurer"] if sel else None, created_at=d["created_at"], updated_at=d["updated_at"]))
-    return QRPage(items=items, total=total, counts=counts)
+                           selected_insurer=sel["insurer"] if sel else None, docs_pending=len(d.get("requested_docs") or []), duplicate=bool(d.get("duplicate_of")),
+                           created_at=d["created_at"], updated_at=d["updated_at"]))
+    return QRPage(items=items, total=total, counts=counts, extra=extra)
 
 
 @router.get("/quote-requests/{id}", response_model=QuoteRequest)

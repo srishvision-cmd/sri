@@ -2638,13 +2638,15 @@ export interface QRSelectIn { quote_id: string }
 export interface QRStatusIn { remarks?: string | null }
 export interface DocsRequestIn { slots: DocSlot[]; note?: string | null }
 export interface QuoteRequest {
-  id: string; number: string; requested_docs: DocSlot[]; missing_docs: string[]; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
+  id: string; number: string; requested_docs: DocSlot[]; missing_docs: string[]; duplicate_of: string[]; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
   customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks: string | null; priority: "Normal" | "High"; status: QRStatus;
   assigned_to_id: string | null; assigned_to_name: string | null; assigned_at: string | null; quotes: InsurerQuoteFile[]; selected_quote_id: string | null; selected_at: string | null;
   selected_by_name: string | null; messages: QRMessage[]; timeline: TimelineEvent[]; created_at: string; updated_at: string;
 }
-export interface QRRow { id: string; number: string; customer_name: string; reg_no: string | null; product: string | null; agent_name: string | null; assigned_to_name: string | null; priority: string; status: QRStatus; quotes: number; selected_insurer: string | null; created_at: string; updated_at: string }
-export interface QRPage { items: QRRow[]; total: number; counts: Record<string, number> }
+export interface QRRow { id: string; number: string; customer_name: string; reg_no: string | null; product: string | null; agent_name: string | null; assigned_to_name: string | null; priority: string; status: QRStatus; quotes: number; selected_insurer: string | null; docs_pending: number; duplicate: boolean; created_at: string; updated_at: string }
+export interface QRPage { items: QRRow[]; total: number; counts: Record<string, number>; extra: Record<string, number> }
+export interface DupItem { id: string | null; number: string; status: string; agent_name: string | null; created_at: string; visible: boolean }
+export interface DupList { items: DupItem[] }
 export interface QuoteReadOut { insurer: string | null; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number | null; covers: string[]; policy_type: string | null }
 export interface AppNotification { id: string; title: string; body: string | null; link: string | null; kind: string; read_at: string | null; created_at: string }
 export interface NotificationList { items: AppNotification[]; unread: number }

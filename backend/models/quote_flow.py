@@ -143,6 +143,7 @@ class QuoteRequest(BaseModel):
     number: str
     requested_docs: List[DocSlot] = []  # documents Backoffice asked the partner for (cleared as each is uploaded)
     missing_docs: List[str] = []  # optional documents for the product not uploaded at submission (shown to Backoffice)
+    duplicate_of: List[str] = []  # open request numbers for the same Reg. No. when this one was submitted
     agent_id: str
     agent_name: Optional[str] = None
     branch: Optional[str] = None
@@ -181,6 +182,8 @@ class QRRow(BaseModel):
     status: QRStatus
     quotes: int
     selected_insurer: Optional[str] = None
+    docs_pending: int = 0
+    duplicate: bool = False
     created_at: str
     updated_at: str
 
@@ -189,6 +192,20 @@ class QRPage(BaseModel):
     items: List[QRRow]
     total: int
     counts: Dict[str, int]
+    extra: Dict[str, int] = {}  # high / mine / unassigned / docs_pending among in-progress requests
+
+
+class DupItem(BaseModel):
+    id: Optional[str] = None  # hidden when the request belongs to another partner
+    number: str
+    status: str
+    agent_name: Optional[str] = None
+    created_at: str
+    visible: bool
+
+
+class DupList(BaseModel):
+    items: List[DupItem]
 
 
 class QuoteReadOut(BaseModel):

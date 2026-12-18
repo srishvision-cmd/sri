@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowRight, FileText, Inbox, RefreshCw, Send } from "lucide-react";
+import { AlertTriangle, ArrowRight, FileText, Inbox, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -15,7 +15,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { eligibleList } from "@/lib/types";
 import { QR_STATUS } from "@/pages/QuoteRequests";
-import type { CalcMeta, CalcProduct, DocBundle, QRPage, QuoteRequest, QuoteRequestIn, User, DocRules, DocSlot } from "@/lib/types";
+import type { CalcMeta, CalcProduct, DocBundle, QRPage, QuoteRequest, QuoteRequestIn, User, DocRules, DocSlot, DupList } from "@/lib/types";
 
 const BADGE: Record<string, string> = { open: "bg-[#DBEAFE] text-[#1D4ED8]", working: "bg-[#EDE9FE] text-[#5B21B6]", info_needed: "bg-[#FEF3C7] text-[#92400E]",
   completed: "bg-[#DCFCE7] text-[#15803D]", cancelled: "bg-[#E2E8F0] text-[#475569]" };
@@ -39,6 +39,9 @@ export default function QuickQuote() {
   const [email, setEmail] = useState("");
   const [regNo, setRegNo] = useState("");
   const [remarks, setRemarks] = useState("");
+  const regKey = useDeferredValue(regNo.replace(/[^A-Za-z0-9]/g, "").toUpperCase());
+  const dups = useQuery({ queryKey: ["qr-duplicates", regKey], queryFn: () => apiGet<DupList>(`/quote-requests/duplicates?reg_no=${encodeURIComponent(regKey)}`), enabled: regKey.length >= 6, staleTime: 30_000 });
+  const dupItems = regKey.length >= 6 ? dups.data?.items ?? [] : [];
   const rulesQ = useQuery({ queryKey: ["doc-rules"], queryFn: () => apiGet<DocRules>("/doc-rules") });
   const [bundleId, setBundleId] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
@@ -65,7 +68,7 @@ export default function QuickQuote() {
     : !product ? "Select the product" : subs.length && !sub ? "Select the product type" : !insurers.length ? "Select at least one insurance company" : !nDocs ? DOC_ERR
     : reqMissing.length ? `Upload the required document(s): ${reqMissing.join(", ")}` : null;
 
-  const reset = () => { setName(""); setMobile(""); setEmail(""); setRegNo(""); setRemarks(""); setProduct(""); setSub(""); setInsurers([]); setExpired(false); setBundleId(null); setTried(false); };
+  const reset = () => { qc.invalidateQueries({ queryKey: ["qr-duplicates"] }); setName(""); setMobile(""); setEmail(""); setRegNo(""); setRemarks(""); setProduct(""); setSub(""); setInsurers([]); setExpired(false); setBundleId(null); setTried(false); };
   const send = useMutation({
     mutationFn: (b: QuoteRequestIn) => apiPost<QuoteRequest>("/quote-requests", b),
     onSuccess: (r) => { toast.success(`Quote Request ${r.number} sent to Backoffice`); reset(); qc.invalidateQueries({ queryKey: ["quote-requests"] }); qc.invalidateQueries({ queryKey: ["notifications"] }); },
@@ -102,7 +105,21 @@ export default function QuickQuote() {
           <div className="space-y-1"><Label htmlFor="qq-email">Customer email</Label>
             <Input id="qq-email" type="email" data-testid="qq-customer-email" placeholder="name@example.com" className={cn(tried && badEmail && "border-red-500")} value={email} onChange={(e) => setEmail(e.target.value)} /></div>
           <div className="space-y-1"><Label htmlFor="qq-reg">Registration No. (if available)</Label>
-            <Input id="qq-reg" data-testid="qq-reg-no" placeholder="TN09AB1234" className="uppercase" value={regNo} onChange={(e) => setRegNo(e.target.value)} /></div>
+            <Input id="qq-reg" data-testid="qq-reg-no" placeholder="TN09AB1234" className={cn("uppercase", dupItems.length > 0 && "border-amber-500")} value={regNo} onChange={(e) => setRegNo(e.target.value)} />
+            {dupItems.length > 0 && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-[12px] text-amber-900" data-testid="qq-duplicate-warning">
+                <p className="flex items-center gap-1 font-semibold"><AlertTriangle className="size-3.5" /> {dupItems.length === 1 ? "An open request already exists" : `${dupItems.length} open requests already exist`} for this Reg. No.</p>
+                <ul className="mt-1 space-y-0.5">
+                  {dupItems.map((x) => (
+                    <li key={x.number} data-testid={`qq-duplicate-${x.number}`}>
+                      {x.visible && x.id ? <Link to={`/quote-requests/${x.id}`} className="font-mono font-semibold underline">{x.number}</Link> : <span className="font-mono font-semibold">{x.number}</span>}
+                      {" · "}{QR_STATUS[x.status as keyof typeof QR_STATUS]?.label ?? x.status}{" · "}{x.visible ? x.agent_name ?? "" : "raised by another partner"}{" · "}{new Date(x.created_at).toLocaleDateString("en-IN")}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-amber-800">You can still send this request — Backoffice will see it is flagged as a duplicate.</p>
+              </div>
+            )}</div>
           <div className="space-y-1"><Label>Product *</Label>
             <SimpleSelect testId="qq-product" className="w-full" value={product} onChange={(x) => { setProduct(x as CalcProduct); setSub(""); setInsurers([]); }} placeholder="Select product"
               options={(meta.data?.products ?? []).map((p) => ({ value: p, label: p }))} /></div>
