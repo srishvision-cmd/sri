@@ -197,6 +197,8 @@ from routers import month_ext as month_ext_cron  # noqa: E402
 api_router.include_router(month_ext_cron.cron_router)
 from routers import quote_followup as quote_followup_cron  # noqa: E402
 api_router.include_router(quote_followup_cron.cron_router)
+from routers import vendor_tat as vendor_tat_cron  # noqa: E402
+api_router.include_router(vendor_tat_cron.cron_router)
 api_router.include_router(grid_extras_router.router)
 api_router.include_router(quote_flow_router.router)
 api_router.include_router(issuance_router.router)

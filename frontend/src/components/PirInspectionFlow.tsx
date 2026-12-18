@@ -44,6 +44,7 @@ export function VendorInspection({ pir, staff, onChange }: { pir: IssuanceReques
       <p className="flex items-center gap-1 rounded-lg bg-[#EFF6FF] p-2 text-[13px] text-[#1E40AF]"><Truck className="size-4" /> Vendor inspection — arranged by Backoffice.</p>
       {i.vendor ? <p className="text-[13px]" data-testid="pir-vendor-info"><b>{i.vendor.status_text}</b>{i.vendor.vendor_name && ` · ${i.vendor.vendor_name}`}
         {i.vendor.tat_due && <span className="ml-1 inline-flex items-center gap-1 text-[#B45309]"><Clock className="size-3.5" />TAT {i.vendor.tat_hours}h · due {new Date(i.vendor.tat_due).toLocaleString("en-IN")}</span>}
+        {i.vendor.tat_due && i.status === "vendor_arranged" && new Date(i.vendor.tat_due) < new Date() && <span className="ml-2 rounded bg-red-100 px-1.5 text-[11px] font-semibold text-red-700" data-testid="pir-vendor-overdue">TAT overdue</span>}
         <span className="block text-[11px] text-muted-foreground">Updated by {i.vendor.by_name} · {new Date(i.vendor.at ?? "").toLocaleString("en-IN")}</span></p>
         : i.status === "vendor_pending" && <p className="text-[13px] text-amber-700" data-testid="pir-vendor-waiting">Waiting for Backoffice to arrange the vendor.</p>}
       {staff && open && (

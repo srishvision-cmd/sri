@@ -11,6 +11,7 @@ import { apiGet, apiGetOpen, apiPost, apiDelete, apiUpload } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { QR_STATUS } from "@/pages/QuoteRequests";
+import { QuoteCompare } from "@/components/QuoteCompare";
 import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import { SLOT_LABEL } from "@/components/QuoteDocsPanel";
 import { QRDocsRequest } from "@/components/QRDocsRequest";
@@ -22,6 +23,7 @@ const BLANK_Q = { insurer: "", idv: "", od_premium: "", tp_premium: "", addon_pr
 export default function QuoteRequestDetail() {
   const { id = "" } = useParams();
   const me = useOutletContext<User>();
+  const [view, setView] = useState<"compare" | "table">("compare");
   const qc = useQueryClient();
   const qr = useQuery({ queryKey: ["quote-request", id], queryFn: () => apiGet<QuoteRequest>(`/quote-requests/${id}`), refetchInterval: 20_000 });  // new insurer quotes appear without a reload
   const d = qr.data;
@@ -108,8 +110,17 @@ export default function QuoteRequestDetail() {
           <QRDocsRequest qr={d} bundle={docs.data ?? null} staff={staff} closed={closed} onChange={done} />
 
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-quotes">
-            <h3 className="mb-2 font-semibold">Insurer quotations ({d.quotes.length})</h3>
-            {d.quotes.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">No quotations uploaded yet.</p> : (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <h3 className="font-semibold">Insurer quotations ({d.quotes.length})</h3>
+              {d.quotes.length > 0 && <div className="ml-auto flex overflow-hidden rounded-md border border-input text-[12px]" data-testid="qr-view-toggle">
+                {(["compare", "table"] as const).map((m) => <button key={m} type="button" data-testid={`qr-view-${m}`} onClick={() => setView(m)}
+                  className={cn("px-3 py-1 transition-colors duration-150", view === m ? "bg-[#1D4ED8] font-semibold text-white" : "bg-white hover:bg-[#F1F5F9]")}>{m === "compare" ? "Side by side" : "Table"}</button>)}
+              </div>}
+            </div>
+            {d.quotes.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">No quotations uploaded yet.</p> : view === "compare" ? (
+              <QuoteCompare quotes={d.quotes} selectedId={d.selected_quote_id} canSelect={isRequester && d.status !== "cancelled"} pending={select.isPending}
+                onSelect={(qid) => select.mutate({ quote_id: qid })} onView={(q) => apiGetOpen(`/quote-requests/${id}/quotes/${q.id}/file`, q.file_name ?? "quote.pdf").catch((e) => toast.error(errorMessage(e)))} />
+            ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-[13px]" data-testid="qr-quotes-table">
                   <thead className="bg-[#F8FAFC] text-left text-[11px] text-muted-foreground"><tr>{["", "Insurance Company", "IDV", "OD", "TP", "Add-on", "GST", "Total", "Covers", ""].map((h, i) => <th key={i} className="px-2 py-1.5 font-medium">{h}</th>)}</tr></thead>
