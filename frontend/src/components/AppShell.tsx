@@ -125,7 +125,7 @@ export default function AppShell() {
   const title = TITLES.find(([rx]) => rx.test(location.pathname))?.[1] ?? "";
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div className="flex min-h-screen bg-[#F6F8FD] text-foreground">
       {me && <MobileRequiredDialog me={me} />}
       {me && <ChangePasswordDialog open={pwOpen || me.must_change_password} onOpenChange={setPwOpen} forced={me.must_change_password} />}
 
@@ -136,10 +136,10 @@ export default function AppShell() {
               {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
             <NavLink to="/" className="flex shrink-0 items-center gap-2.5" data-testid="header-logo">
-              <span className="grid size-9 place-items-center rounded-xl bg-[#16A34A] shadow-sm"><ShieldCheck className="size-5 text-white" /></span>
+              <span className="grid size-9 place-items-center rounded-xl bg-[#1D3FD1] shadow-sm"><ShieldCheck className="size-5 text-white" /></span>
               <span className="flex flex-col leading-none" data-testid="header-brand">
                 <span className="font-heading text-[16px] font-extrabold tracking-[0.04em] text-[#0F2747]">SRISH VISION</span>
-                <span className="mt-0.5 text-[10px] font-bold tracking-[0.22em] text-[#16A34A]">INSURANCE 360</span>
+                <span className="mt-0.5 text-[10px] font-bold tracking-[0.22em] text-[#1D3FD1]">INSURANCE 360</span>
               </span>
               <span className="hidden border-l border-[#CBD5E1] pl-2.5 text-[12.5px] text-[#64748B] xl:inline" data-testid="header-tagline">Insurance Management Platform</span>
             </NavLink>
@@ -202,32 +202,31 @@ export default function AppShell() {
             </DropdownMenu>
           )}
         </header>
-        <nav data-testid="top-nav" aria-label="Main" className="sticky top-16 z-20 hidden h-11 border-b border-border bg-white/95 backdrop-blur lg:block">
-          <div className="flex h-full items-center gap-0.5 px-2 xl:px-5">
+        <nav data-testid="top-nav" aria-label="Main" className="sticky top-16 z-20 hidden h-12 border-b border-[#E6ECF7] bg-[#F6F8FD]/95 backdrop-blur lg:block">
+          <div className="flex h-full items-center gap-1.5 px-3 xl:px-6">
             {groups.map((g) => {
               const active = g.items.some(isActive);
-              const trigger = cn("relative inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-semibold outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#16A34A]/40 xl:px-3 xl:text-[13.5px]",
-                active ? "bg-[#ECFDF3] text-[#166534]" : "text-[#0F2747] hover:bg-[#F1F5F9] data-popup-open:bg-[#F1F5F9]");
+              const trigger = cn("relative inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[13px] font-medium outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#1D3FD1]/40 xl:px-3.5 xl:text-[13.5px]",
+                active ? "border-[#1D3FD1] bg-[#1D3FD1] text-white shadow-[0_4px_12px_-4px_rgba(29,63,209,0.55)]" : "border-[#E3E9F6] bg-white text-[#0B1B3F] hover:border-[#BFD0FA] hover:bg-[#F3F6FE] data-popup-open:border-[#BFD0FA] data-popup-open:bg-[#F3F6FE]");
               if (g.items.length === 1) {  // single page (Overview → Dashboard): a plain link, no dropdown
                 const n = g.items[0];
                 return <NavLink key={g.key} to={n.to} end data-testid={`nav-group-${g.key}`} data-active={active || undefined} className={trigger}>
-                  <g.icon className={cn("size-4 shrink-0", active ? "text-[#16A34A]" : "text-[#475569]")} strokeWidth={1.9} /><span data-testid={n.testId}>{g.label}</span></NavLink>;
+                  <g.icon className={cn("size-4 shrink-0", active ? "text-white" : "text-[#1D3FD1]")} strokeWidth={1.9} /><span data-testid={n.testId}>{g.label}</span></NavLink>;
               }
               return (
                 <DropdownMenu key={g.key} modal={false} open={openGroup === g.key} onOpenChange={(o) => setOpenGroup((cur) => (o ? g.key : cur === g.key ? null : cur))}>
                   <DropdownMenuTrigger data-testid={`nav-group-toggle-${g.key}`} data-active={active || undefined} className={trigger}>
-                    <g.icon className={cn("size-4 shrink-0", active ? "text-[#16A34A]" : "text-[#475569]")} strokeWidth={1.9} />
+                    <g.icon className={cn("size-4 shrink-0", active ? "text-white" : "text-[#1D3FD1]")} strokeWidth={1.9} />
                     {g.label}
-                    <ChevronDown className={cn("size-3.5 shrink-0 text-[#64748B] transition-transform duration-200", openGroup === g.key && "rotate-180")} />
-                    {active && <span className="absolute inset-x-2 -bottom-[7px] h-0.5 rounded-full bg-[#16A34A]" />}
+                    <ChevronDown className={cn("size-3.5 shrink-0 transition-transform duration-200", active ? "text-white/80" : "text-[#64748B]", openGroup === g.key && "rotate-180")} />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" sideOffset={8} data-testid={`nav-group-items-${g.key}`}
                     className="z-50 w-max min-w-52 max-w-[min(22rem,calc(100vw-24px))] rounded-xl border-[#E2E8F0] bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(15,39,71,0.22)]">
                     {g.items.map((n) => (
                       <DropdownMenuItem key={n.testId} data-testid={n.testId} render={<NavLink to={n.to} end={n.to === "/" || n.to === "/calculator"} />}
                         className={cn("cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px]",
-                          isActive(n) ? "bg-[#ECFDF3] font-semibold text-[#166534] focus:bg-[#DCFCE7] focus:text-[#166534] data-highlighted:bg-[#DCFCE7]" : "text-[#334155] focus:bg-[#F0FDF4] focus:text-[#166534] data-highlighted:bg-[#F0FDF4]")}>
-                        <n.icon className={cn("size-4 shrink-0", isActive(n) ? "text-[#16A34A]" : "text-[#64748B]")} strokeWidth={1.8} />
+                          isActive(n) ? "bg-[#EEF2FF] font-semibold text-[#1D3FD1] focus:bg-[#E0E7FF] focus:text-[#1D3FD1] data-highlighted:bg-[#E0E7FF]" : "text-[#334155] focus:bg-[#F3F6FE] focus:text-[#1D3FD1] data-highlighted:bg-[#F3F6FE]")}>
+                        <n.icon className={cn("size-4 shrink-0", isActive(n) ? "text-[#1D3FD1]" : "text-[#64748B]")} strokeWidth={1.8} />
                         <span className="whitespace-nowrap">{n.label}</span>
                       </DropdownMenuItem>))}
                   </DropdownMenuContent>
@@ -251,7 +250,7 @@ export default function AppShell() {
                   </button>}
                   {open && <div className="flex flex-col gap-0.5 pb-1 pl-1">{g.items.map((n) => (
                     <NavLink key={n.testId} to={n.to} end={n.to === "/" || n.to === "/calculator"} data-testid={`mobile-${n.testId}`}
-                      className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px]", isActive(n) ? "bg-[#ECFDF3] font-semibold text-[#166534]" : "text-[#334155]")}>
+                      className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px]", isActive(n) ? "bg-[#EEF2FF] font-semibold text-[#1D3FD1]" : "text-[#334155]")}>
                       <n.icon className="size-4 shrink-0" strokeWidth={1.8} />{n.label}</NavLink>))}</div>}
                 </section>
               );

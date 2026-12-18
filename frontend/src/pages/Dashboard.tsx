@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import {
-  AlertTriangle, BarChart3, CheckCircle2, CloudUpload, Eye, FileStack, FileText, IndianRupee, Percent, ScanLine, Scale, Users, Wallet, XCircle,
+  AlertTriangle, CheckCircle2, CloudUpload, Eye, FileStack, ScanLine, XCircle,
 } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { SimpleSelect } from "@/components/SimpleSelect";
@@ -12,8 +12,8 @@ import { apiGet } from "@/lib/api";
 import { useMeta } from "@/lib/auth";
 import { compactInr, filterQuery, fmtDate, money } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { AgentRateCard, DashboardCompare, DashView, GroupStat, Policy, Role, Stats, User } from "@/lib/types";
-import { AsOfInput, CompareSelect, Delta, Labeled, PeriodStrip, TrendCard, istToday } from "@/components/DashPeriod";
+import type { AgentRateCard, DashboardCompare, DashView, GroupStat, Policy, QueuePage, Stats, User } from "@/lib/types";
+import { AsOfInput, CompareSelect, Delta, Labeled, PeriodStrip, istToday } from "@/components/DashPeriod";
 import { RateAlerts } from "@/components/RateAlerts";
 import { PartnerRateChanges } from "@/components/PartnerRateChanges";
 import { HoldNotice } from "@/components/HoldNotice";
@@ -22,8 +22,8 @@ import { ApprovalAlert } from "@/components/ApprovalAlert";
 import { productLabel } from "@/lib/productNames";
 
 const LOW_NET = 10000; // partners below this net premium are highlighted
-const BAR_COLORS = ["#2563EB", "#10B981", "#2DD4BF", "#FACC15", "#F9A8B4", "#A78BFA", "#38BDF8", "#FB923C"];
-const AGE_COLORS = ["#0F9F6E", "#34C38F", "#5EE0D6", "#9ED8F7", "#BFE3FB", "#D4ECFC"];
+const BAR_COLORS = ["#1D3FD1", "#2B4FE0", "#3D63EA", "#5277F0", "#6A8BF4", "#86A1F7", "#A3B8FA", "#BFCEFC"];
+const AGE_COLORS = ["#1D3FD1", "#3D63EA", "#6A8BF4", "#93ACF8", "#BFCEFC", "#DCE4FD"];
 
 const pct = (v: number, total: number) => (total > 0 ? Math.round((v / total) * 1000) / 10 : 0);
 type ChartRow = GroupStat & { share: number; tag: string };
@@ -47,10 +47,10 @@ function useIstDay(): string {
 /* ---------- small building blocks ---------- */
 function Card({ title, subtitle, action, children, testId, className }: { title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode; testId: string; className?: string }) {
   return (
-    <section data-testid={testId} className={cn("card-soft min-w-0 p-4 sm:p-5", className)}>
+    <section data-testid={testId} className={cn("nx-card min-w-0 p-4 sm:p-5", className)}>
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">{title}</h3>
+          <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#0B1B3F]">{title}</h3>
           {subtitle && <p className="mt-0.5 truncate text-xs text-[#64748B]" data-testid={`${testId}-subtitle`}>{subtitle}</p>}
         </div>
         {action}
@@ -61,7 +61,7 @@ function Card({ title, subtitle, action, children, testId, className }: { title:
 }
 
 function ViewLink({ to, testId, label = "View Details" }: { to: string; testId: string; label?: string }) {
-  return <Link to={to} data-testid={testId} className="text-xs font-medium text-[#2563EB] transition-colors duration-150 hover:text-[#166534] hover:underline">{label}</Link>;
+  return <Link to={to} data-testid={testId} className="shrink-0 text-xs font-semibold text-[#1D3FD1] transition-colors duration-150 hover:text-[#0B1B3F] hover:underline">{label}</Link>;
 }
 
 function Empty() {
@@ -74,32 +74,79 @@ const ICON_TONES = {
 } as const;
 type Tone = keyof typeof ICON_TONES;
 
-function Kpi({ label, value, sub, icon: Icon, tone, testId, delta, vsLine }: { label: string; value: string; sub?: string; icon: typeof FileStack; tone: Tone; testId: string; delta?: React.ReactNode; vsLine?: string }) {
+function Kpi({ label, value, desc, testId, delta, vsLine }: { label: string; value: string; desc?: string; testId: string; delta?: React.ReactNode; vsLine?: string }) {
   return (
-    <div className="card-soft flex items-start gap-3.5 p-4 transition-transform duration-150 hover:-translate-y-0.5" data-testid={`${testId}-card`}>
-      <div className={cn("grid size-11 shrink-0 place-items-center rounded-xl", ICON_TONES[tone])}><Icon className="size-5" /></div>
-      <div className="min-w-0 flex-1">
-        <span className="block truncate text-[11px] font-semibold uppercase tracking-[0.1em] text-[#64748B]">{label}</span>
-        <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2">
-          <span data-testid={testId} className="font-heading text-[22px] font-bold tracking-tight text-[#0F2747] tabular">{value}</span>
-          {delta}
-        </div>
-        {vsLine && <div className="text-right text-[11px] text-[#64748B]" data-testid={`${testId}-vs`}>{vsLine}</div>}
-        {sub && <div className="truncate text-xs text-[#64748B]">{sub}</div>}
+    <div className="nx-card flex h-full min-w-0 flex-col p-4 transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_28px_-12px_rgba(29,63,209,0.28)]" data-testid={`${testId}-card`}>
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 text-[13px] leading-tight text-[#334155]">{label}</span>
+        {delta}
       </div>
+      <span data-testid={testId} className="mt-2 font-heading text-[26px] font-semibold leading-none tracking-tight text-[#0B1B3F] tabular">{value}</span>
+      {desc && <p className="mt-2.5 text-[12px] leading-snug text-[#64748B]">{desc}</p>}
+      {vsLine && <p className="mt-auto pt-2 text-[11px] text-[#94A3B8]" data-testid={`${testId}-vs`}>{vsLine}</p>}
     </div>
   );
 }
 
-const QUICK: { to: string; label: string; icon: typeof FileStack; tone: Tone; roles: Role[]; testId: string; title?: string }[] = [
-  { to: "/upload", label: "Upload Policies (OCR)", icon: CloudUpload, tone: "green", roles: ["admin", "agent", "backoffice"], testId: "dashboard-upload-cta" },
-  { to: "/policies", label: "Policy MIS", icon: ScanLine, tone: "blue", roles: ["admin", "agent", "backoffice"], testId: "dashboard-open-mis" },
-  { to: "/commission", label: "Commission Grid", icon: Percent, tone: "orange", roles: ["admin"], testId: "quick-commission-grid" },
-  { to: "/outstanding", label: "Partner Outstanding", icon: Users, tone: "orange", roles: ["admin", "agent", "backoffice"], testId: "quick-partner-outstanding" },
-  { to: "/recon", label: "Premium Recon", icon: Scale, tone: "teal", roles: ["admin"], testId: "quick-premium-recon" },
-  { to: "/statements", label: "Reports", icon: FileText, tone: "purple", roles: ["admin", "agent"], testId: "quick-reports", title: "Commission Statements" },
-  { to: "/users", label: "Users & Access", icon: Users, tone: "blue", roles: ["admin"], testId: "quick-users-access" },
-];
+/** Premium (or policy-count) trend for the selected period, previous period dashed — real /dashboard/compare series. */
+function PremiumTrend({ d }: { d: DashboardCompare | undefined }) {
+  const [metric, setMetric] = useState<"net_premium" | "policies">("net_premium");
+  const money_ = metric === "net_premium";
+  const fmt = (v: number) => (money_ ? compactInr(v) : String(v));
+  const rows = (d?.series ?? []).map((r) => ({ label: r.label, cur: r[metric], prev: money_ ? r.prev_net_premium : r.prev_policies, prev_label: r.prev_label }));
+  const empty = !rows.length || rows.every((r) => !r.cur && !r.prev);
+  return (
+    <Card title="Premium Trend" subtitle={d && `${d.chart_period?.label ?? ""} vs ${d.chart_compare?.label ?? "—"}`} testId="chart-premium-trend"
+      action={<div className="flex rounded-full border border-[#DCE4F5] p-0.5 text-[11px]" data-testid="trend-metric-toggle">
+        {(["net_premium", "policies"] as const).map((m) => <button key={m} type="button" data-testid={`trend-metric-${m}`} onClick={() => setMetric(m)}
+          className={cn("rounded-full px-2.5 py-1 font-semibold transition-colors duration-150", metric === m ? "bg-[#1D3FD1] text-white" : "text-[#334155] hover:bg-[#EEF2FF]")}>{m === "policies" ? "Policies" : "Premium"}</button>)}
+      </div>}>
+      {empty ? <div className="grid h-64 place-items-center text-sm text-muted-foreground" data-testid="trend-empty">No business in this period yet</div> : (
+        <div className="h-64" data-testid="trend-plot">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={rows} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+              <CartesianGrid vertical={false} stroke="#EEF2F7" />
+              <XAxis dataKey="label" stroke="#64748B" fontSize={10} tickLine={false} axisLine={{ stroke: "#CBD5E1" }} minTickGap={14} />
+              <YAxis tickFormatter={fmt} stroke="#64748B" fontSize={10} width={60} tickLine={false} axisLine={false} allowDecimals={false} />
+              <Tooltip content={({ active, payload }) => {
+                const r = active && (payload?.[0]?.payload as (typeof rows)[number] | undefined);
+                if (!r) return null;
+                return <div className="rounded-lg border bg-white px-3 py-2 text-xs shadow-md">
+                  <div><b>{r.label}:</b> {r.cur == null ? "—" : fmt(r.cur)}</div>
+                  <div className="text-[#64748B]">{r.prev_label ?? "Previous"}: {r.prev == null ? "—" : fmt(r.prev)}</div></div>;
+              }} />
+              <Line type="monotone" dataKey="prev" stroke="#A5B4FC" strokeWidth={1.5} strokeDasharray="4 4" dot={false} connectNulls />
+              <Line type="monotone" dataKey="cur" stroke="#1D3FD1" strokeWidth={2.5} dot={{ r: 3.5, fill: "#1D3FD1", strokeWidth: 0 }} activeDot={{ r: 5 }} connectNulls={false} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>)}
+      <div className="mt-2 flex gap-4 text-[11px] text-[#64748B]"><span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[#1D3FD1]" />Current</span>
+        <span className="flex items-center gap-1.5"><span className="h-0 w-4 border-t border-dashed border-[#A5B4FC]" />Comparison</span></div>
+    </Card>
+  );
+}
+
+type Task = { key: string; text: string; count: number; to: string; urgent?: boolean };
+/** Pending tasks built from live counts: policy review/OCR (period) + issuance queue buckets (all open). */
+function PendingTasks({ tasks, loading }: { tasks: Task[]; loading: boolean }) {
+  return (
+    <section className="min-w-0" data-testid="pending-tasks">
+      <h3 className="mb-2 px-1 text-[12px] font-semibold uppercase tracking-[0.08em] text-[#475569]">Pending Tasks</h3>
+      <div className="flex flex-col gap-2.5">
+        {loading && <div className="h-20 animate-pulse rounded-xl bg-[#EEF2F7]" />}
+        {!loading && !tasks.length && <div className="rounded-xl border border-[#BBF7D0] bg-white px-4 py-5 text-sm text-[#166534]" data-testid="pending-tasks-empty">All caught up — nothing waiting on you.</div>}
+        {tasks.map((t) => (
+          <Link key={t.key} to={t.to} data-testid={`task-${t.key}`}
+            className={cn("group flex items-center gap-3 rounded-xl border bg-white px-3.5 py-3 transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-md",
+              t.urgent ? "border-[#FCA5A5]" : "border-[#BFD0FA]")}>
+            <span className={cn("grid size-7 shrink-0 place-items-center rounded-full border-2 text-[12px] font-bold", t.urgent ? "border-[#DC2626] text-[#DC2626]" : "border-[#1D3FD1] text-[#1D3FD1]")}>{t.urgent ? "!" : "i"}</span>
+            <span className="min-w-0 flex-1 text-[13px] leading-snug text-[#0B1B3F]"><b className="tabular" data-testid={`task-${t.key}-count`}>{t.count}</b> {t.text}</span>
+            <span className="shrink-0 text-[12px] font-semibold text-[#1D3FD1] group-hover:underline">View Details</span>
+          </Link>))}
+      </div>
+    </section>
+  );
+}
 
 /** Horizontal bars: label · bar · value. Hover a row for net premium, policy count and share. */
 function HBars({ data, value, testId, lowBelow, prev }: { data: GroupStat[]; value: "share" | "premium"; testId: string; lowBelow?: number; prev?: GroupStat[] }) {
@@ -286,6 +333,7 @@ export default function Dashboard() {
   const recent = useQuery({ queryKey: ["policies", "dashboard-recent", recentQs], queryFn: () => apiGet<Policy[]>(`/policies?${recentQs}`), enabled: !!cmp });
   const activityQs = [qs, periodQs, "limit=6"].filter(Boolean).join("&");
   const activity = useQuery({ queryKey: ["policies", "dashboard-recent", activityQs], queryFn: () => apiGet<Policy[]>(`/policies?${activityQs}`), enabled: !!cmp });
+  const queue = useQuery({ queryKey: ["policy-queue", "dashboard-counts"], queryFn: () => apiGet<QueuePage>("/policy-queue?limit=5"), enabled: me.role !== "accounts", refetchInterval: 60_000 });
   const myRates = useQuery({ queryKey: ["my-rates", ""], queryFn: () => apiGet<AgentRateCard>("/commission/my-rates"), enabled: me.role === "agent" });
   const s: Stats | undefined = cmp?.current;
   const p = cmp?.previous ?? null;
@@ -306,45 +354,48 @@ export default function Dashboard() {
     { key: "", label: "All", count: s?.total }, { key: "extracted", label: "Pending Review", count: s?.extracted }, { key: "failed", label: "OCR Failed", count: s?.failed },
   ];
 
+  const tasks: Task[] = [
+    { key: "review", text: "uploaded policies need review", count: s ? s.extracted + s.flagged : 0, to: "/policies?status=extracted", urgent: !!s?.flagged },
+    { key: "ocr-failed", text: "policies failed OCR — re-upload or key in", count: s?.failed ?? 0, to: "/policies?status=failed", urgent: true },
+    { key: "pir-new", text: "new policy issuance requests to pick up", count: queue.data?.counts.new ?? 0, to: "/policy-queue" },
+    { key: "pir-working", text: "issuance requests in progress", count: queue.data?.counts.working ?? 0, to: "/policy-queue" },
+    { key: "pir-approval", text: "requests waiting for insurer approval", count: queue.data?.counts.waiting_approval ?? 0, to: "/policy-queue" },
+    { key: "pir-partner", text: "requests waiting for the partner", count: queue.data?.counts.with_partner ?? 0, to: "/policy-queue", urgent: me.role === "agent" },
+    { key: "pir-mis", text: "issued policies awaiting Policy MIS", count: queue.data?.counts.mis_pending ?? 0, to: "/policy-queue" },
+  ].filter((t) => t.count > 0);
+  const openTasks = tasks.reduce((a, t) => a + t.count, 0);
+  const avg = s && s.total ? s.net_premium / s.total : 0;
+  const prevAvg = p && p.total ? p.net_premium / p.total : undefined;
+
   return (
-    <div className="space-y-4 animate-rise">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h2 className="font-heading text-[30px] font-extrabold leading-tight tracking-tight text-[#0F2747]">Dashboard</h2>
-          <p data-testid="dashboard-greeting" className="text-[15px] text-[#64748B]">Good to see you, {me.full_name.split(" ")[0]}</p>
-        </div>
-        <div className="flex w-full flex-wrap items-start gap-x-3 gap-y-2 pb-6 sm:w-auto" data-testid="dashboard-filters">
-          {me.role !== "agent" && (
-            <Labeled label="Branch">
-              <SimpleSelect value={draft.branch} onChange={(v) => setDraft({ ...draft, branch: v })} allLabel="All Branches" placeholder="All Branches" testId="dashboard-filter-branch" className={sel}
-                options={(m?.branches ?? []).map((b) => ({ value: b, label: b }))} />
-            </Labeled>
-          )}
-          <AsOfInput asOf={asOf} setAsOf={(d) => setAsOf(d === istDay ? null : d)} today={istDay} />
-          <CompareSelect view={view} setView={setView} className={cn(sel, "sm:w-40")} />
-          <Labeled label="Product">
-            <SimpleSelect value={draft.product} onChange={(v) => setDraft({ ...draft, product: v })} allLabel="All Products" placeholder="All Products" testId="dashboard-filter-product" className={sel}
-              options={(m?.product_categories ?? []).map((p) => ({ value: p, label: p }))} />
+    <div className="space-y-5 animate-rise">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 data-testid="dashboard-greeting" className="font-heading text-[24px] font-medium leading-tight tracking-tight text-[#0B1B3F] sm:text-[28px]">
+          Hi {me.full_name.split(" ")[0]}, welcome! {stats.isLoading ? "" : <>You have <span className="font-semibold text-[#1D3FD1]" data-testid="dashboard-open-tasks">{openTasks}</span> open task{openTasks === 1 ? "" : "s"}.</>}
+        </h2>
+        {cmp && <span className="rounded-full border border-[#DCE4F5] bg-white px-3 py-1 text-[12px] text-[#475569]" data-testid="dashboard-period-chip">{pLabel}</span>}
+      </div>
+
+      <div className="nx-card flex flex-wrap items-end gap-x-3 gap-y-2 px-4 py-3" data-testid="dashboard-filters">
+        {me.role !== "agent" && (
+          <Labeled label="Branch">
+            <SimpleSelect value={draft.branch} onChange={(v) => setDraft({ ...draft, branch: v })} allLabel="All Branches" placeholder="All Branches" testId="dashboard-filter-branch" className={sel}
+              options={(m?.branches ?? []).map((b) => ({ value: b, label: b }))} />
           </Labeled>
-          <Labeled label="Insurer">
-            <SimpleSelect value={draft.insurer} onChange={(v) => setDraft({ ...draft, insurer: v })} allLabel="All Insurers" placeholder="All Insurers" testId="dashboard-filter-insurer" className={sel}
-              options={(m?.insurers ?? []).map((p) => ({ value: p, label: p }))} />
-          </Labeled>
-          <Button onClick={() => setApplied(draft)} className="mt-[22px] h-10 rounded-lg bg-[#16A34A] px-6 text-[14px] font-semibold text-white shadow-sm hover:bg-[#15803D]" data-testid="dashboard-filter-apply">Apply</Button>
-        </div>
+        )}
+        <AsOfInput asOf={asOf} setAsOf={(d) => setAsOf(d === istDay ? null : d)} today={istDay} />
+        <CompareSelect view={view} setView={setView} className={cn(sel, "sm:w-40")} />
+        <Labeled label="Product">
+          <SimpleSelect value={draft.product} onChange={(v) => setDraft({ ...draft, product: v })} allLabel="All Products" placeholder="All Products" testId="dashboard-filter-product" className={sel}
+            options={(m?.product_categories ?? []).map((p) => ({ value: p, label: p }))} />
+        </Labeled>
+        <Labeled label="Insurer">
+          <SimpleSelect value={draft.insurer} onChange={(v) => setDraft({ ...draft, insurer: v })} allLabel="All Insurers" placeholder="All Insurers" testId="dashboard-filter-insurer" className={sel}
+            options={(m?.insurers ?? []).map((p) => ({ value: p, label: p }))} />
+        </Labeled>
+        <Button onClick={() => setApplied(draft)} className="mt-[22px] h-10 rounded-full bg-[#1D3FD1] px-6 text-[14px] font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-[#1733B0]" data-testid="dashboard-filter-apply">Apply</Button>
       </div>
       {cmp && <PeriodStrip d={cmp} />}
-
-      <nav className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7" data-testid="dashboard-quick-actions">
-        {QUICK.filter((q) => q.roles.includes(me.role)).map((q) => (
-          <Link key={q.testId} to={q.to} data-testid={q.testId} title={q.title}
-            className="card-soft group flex items-center gap-3 px-3.5 py-3.5 transition-[transform,border-color] duration-150 hover:-translate-y-0.5 hover:border-[#16A34A]/50">
-            <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", ICON_TONES[q.tone])}><q.icon className="size-5" /></span>
-            <span className="text-[13px] font-medium leading-snug text-[#0F2747]">{q.label}</span>
-          </Link>
-        ))}
-      </nav>
-
 
       {me.role === "agent" && <HoldNotice />}
       {me.role === "admin" && <ApprovalAlert />}
@@ -352,33 +403,34 @@ export default function Dashboard() {
       {myRates.data && <RateAlerts rates={myRates.data.rates} today={myRates.data.as_of} link max={4} />}
       {me.role === "agent" && <PartnerRateChanges max={4} />}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <Kpi label="Policies" value={s ? String(s.total) : "—"} sub={s ? `${s.processing} in OCR` : undefined} icon={FileText} tone="blue" testId="kpi-total-policies" delta={s && <Delta cur={s.total} prev={p?.total} compact testId="kpi-total-policies-delta" />} vsLine={s && vsLine(p?.total, s.total)} />
-        <Kpi label="Net premium" value={s ? compactInr(s.net_premium) : "—"} sub="OD + TP, before GST" icon={IndianRupee} tone="green" testId="kpi-net-premium" delta={s && <Delta cur={s.net_premium} prev={p?.net_premium} isMoney compact testId="kpi-net-premium-delta" />} vsLine={s && vsLine(p?.net_premium, s.net_premium, true)} />
-        <Kpi label="Pending review" value={s ? String(pending) : "—"} sub={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} icon={AlertTriangle} tone="orange" testId="kpi-pending-review" delta={s && <Delta cur={pendingOf(s)} prev={p ? pendingOf(p) : null} good="down" compact testId="kpi-pending-review-delta" />} vsLine={s && vsLine(p ? pendingOf(p) : undefined, pendingOf(s))} />
-        <Kpi label="Verified" value={s ? String(s.verified) : "—"} sub={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of book` : undefined} icon={CheckCircle2} tone="green" testId="kpi-verified" delta={s && <Delta cur={s.verified} prev={p?.verified} compact testId="kpi-verified-delta" />} vsLine={s && vsLine(p?.verified, s.verified)} />
-        <Kpi label="Partner outstanding" value={s ? compactInr(s.outstanding) : "—"} sub={`Carried forward to ${span?.date_to ? fmtDate(span.date_to) : "period end"}`} icon={Wallet} tone="purple" testId="kpi-agent-outstanding" delta={s && <Delta cur={s.outstanding} prev={p?.outstanding} isMoney good="down" compact testId="kpi-agent-outstanding-delta" />} vsLine={s && vsLine(p?.outstanding, s.outstanding, true)} />
+      <div className="grid auto-rows-fr grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7" data-testid="dashboard-kpis">
+        <Kpi label="Policies" value={s ? s.total.toLocaleString("en-IN") : "—"} desc={s ? `Uploaded in the period · ${s.processing} still in OCR` : undefined} testId="kpi-total-policies" delta={s && <Delta cur={s.total} prev={p?.total} compact testId="kpi-total-policies-delta" />} vsLine={s && vsLine(p?.total, s.total)} />
+        <Kpi label="Net Premium" value={s ? compactInr(s.net_premium) : "—"} desc="OD + TP of all policies, before GST" testId="kpi-net-premium" delta={s && <Delta cur={s.net_premium} prev={p?.net_premium} isMoney compact testId="kpi-net-premium-delta" />} vsLine={s && vsLine(p?.net_premium, s.net_premium, true)} />
+        <Kpi label="Gross Premium" value={s ? compactInr(s.gross_premium) : "—"} desc="Total premium including GST" testId="kpi-gross-premium" delta={s && <Delta cur={s.gross_premium} prev={p?.gross_premium} isMoney compact testId="kpi-gross-premium-delta" />} vsLine={s && vsLine(p?.gross_premium, s.gross_premium, true)} />
+        <Kpi label="Average Premium" value={s ? compactInr(avg) : "—"} desc="Net premium per policy" testId="kpi-avg-premium" delta={s && <Delta cur={avg} prev={prevAvg} isMoney compact testId="kpi-avg-premium-delta" />} vsLine={s && vsLine(prevAvg, avg, true)} />
+        <Kpi label="Pending Review" value={s ? String(pending) : "—"} desc={s ? `${s.flagged} flagged · ${s.failed} OCR failed` : undefined} testId="kpi-pending-review" delta={s && <Delta cur={pendingOf(s)} prev={p ? pendingOf(p) : null} good="down" compact testId="kpi-pending-review-delta" />} vsLine={s && vsLine(p ? pendingOf(p) : undefined, pendingOf(s))} />
+        <Kpi label="Verified" value={s ? String(s.verified) : "—"} desc={s && s.total ? `${Math.round((s.verified / s.total) * 100)}% of the period's policies` : "Policies verified into MIS"} testId="kpi-verified" delta={s && <Delta cur={s.verified} prev={p?.verified} compact testId="kpi-verified-delta" />} vsLine={s && vsLine(p?.verified, s.verified)} />
+        <Kpi label="Partner Outstanding" value={s ? compactInr(s.outstanding) : "—"} desc={`Carried forward to ${span?.date_to ? fmtDate(span.date_to) : "period end"}`} testId="kpi-agent-outstanding" delta={s && <Delta cur={s.outstanding} prev={p?.outstanding} isMoney good="down" compact testId="kpi-agent-outstanding-delta" />} vsLine={s && vsLine(p?.outstanding, s.outstanding, true)} />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <Card title="Policy Status" subtitle={pLabel && `Policies for ${pLabel}`} testId="chart-policy-status" action={<ViewLink to="/policies" testId="policy-status-view" />}>
-          <StatusDonut s={s} p={p} vs={vs} />
-        </Card>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,0.85fr)]">
+        <PremiumTrend d={cmp} />
         <Card title="Product Wise Performance" subtitle={pLabel && `Net Premium for ${pLabel}`} testId={productBy === "product" ? "chart-by-product" : "chart-by-lob"}
           action={
             <SimpleSelect value={productBy} onChange={(v) => setProductBy(v === "lob" ? "lob" : "product")} placeholder="By Product" testId="product-wise-by" searchable={false}
-              className="h-7 w-36 rounded-md text-xs" options={[{ value: "product", label: "By Product" }, { value: "lob", label: "By Line of Business" }]} />
+              className="h-7 w-36 rounded-full text-xs" options={[{ value: "product", label: "By Product" }, { value: "lob", label: "By Line of Business" }]} />
           }>
           <HBars data={(productBy === "product" ? s?.by_product : s?.by_lob) ?? []} value="share" testId="product-wise-bars" prev={p ? (productBy === "product" ? p.by_product : p.by_lob) : undefined} />
         </Card>
+        <PendingTasks tasks={tasks} loading={stats.isLoading} />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
         {me.role !== "agent" && (
           <Card title="Partner Performance" subtitle={pLabel && `Net Premium for ${pLabel}`} testId="chart-all-agents" action={<span className="shrink-0 text-[11px] text-[#64748B]" title={`Red bars: below ${compactInr(LOW_NET)} net premium`}>By Net Premium</span>}>
             <HBars data={s?.by_agent ?? []} value="premium" testId="partner-wise-bars" lowBelow={LOW_NET} prev={p?.by_agent} />
           </Card>
         )}
-        <Card title="Vehicle Age (Motor)" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-vehicle-age" action={<span className="text-[11px] text-[#64748B]">Net premium</span>}>
-          <AgeChart data={s?.by_age ?? []} prev={p?.by_age} />
-        </Card>
         <Card title="Top Insurers by Premium" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-insurer" action={<ViewLink to="/policies" testId="insurers-view" />}>
           <HBars data={s?.by_insurer ?? []} value="premium" testId="insurer-bars" prev={p?.by_insurer} />
         </Card>
@@ -387,40 +439,47 @@ export default function Dashboard() {
         </Card>
       </div>
 
-      <TrendCard d={cmp} />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card title="Policy Status" subtitle={pLabel && `Policies for ${pLabel}`} testId="chart-policy-status" action={<ViewLink to="/policies" testId="policy-status-view" />}>
+          <StatusDonut s={s} p={p} vs={vs} />
+        </Card>
+        <Card title="Vehicle Age (Motor)" subtitle={pLabel && `Net premium for ${pLabel}`} testId="chart-by-vehicle-age" action={<span className="text-[11px] text-[#64748B]">Net premium</span>}>
+          <AgeChart data={s?.by_age ?? []} prev={p?.by_age} />
+        </Card>
+      </div>
 
-      <section className="card-soft overflow-hidden" data-testid="recent-policies">
-        <div className="flex flex-wrap items-center gap-3 px-5 py-3">
-          <h3 className="font-heading text-[15px] font-bold text-[#0F2747]">Recent Uploaded Policies</h3>
-          <div className="flex flex-wrap gap-1.5" role="tablist">
-            {tabs.map((t) => (
-              <button key={t.key || "all"} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`recent-tab-${t.key || "all"}`}
-                className={cn("rounded-md border px-3 py-1 text-xs transition-colors duration-150",
-                  tab === t.key ? "border-[#16A34A]/40 bg-[#DCFCE7] font-semibold text-[#166534]" : "border-[#E2E8F0] bg-white text-[#0F2747] hover:bg-[#F0FDF4]")}>
-                {t.label}{t.count != null && <span className={cn("ml-1.5", t.key === "" ? "text-[#166534]" : "text-red-600")}>({t.count})</span>}
-              </button>
-            ))}
-          </div>
-          <Link to={tab ? `/policies?status=${tab}` : "/policies"} className="ml-auto text-xs font-medium text-[#2563EB] hover:underline" data-testid="recent-view-all">View all</Link>
+      <section data-testid="recent-policies">
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <h3 className="font-heading text-[22px] font-medium tracking-tight text-[#0B1B3F]">Recent Policies</h3>
+          <Link to={tab ? `/policies?status=${tab}` : "/policies"} className="ml-auto text-xs font-semibold text-[#1D3FD1] hover:underline" data-testid="recent-view-all">View all in Policy MIS</Link>
         </div>
-        <div className="overflow-x-auto">
+        <div className="mb-3 flex flex-wrap gap-2" role="tablist">
+          {tabs.map((t) => (
+            <button key={t.key || "all"} type="button" role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)} data-testid={`recent-tab-${t.key || "all"}`}
+              className={cn("rounded-full border px-4 py-1.5 text-[13px] transition-colors duration-150",
+                tab === t.key ? "border-[#1D3FD1] bg-[#1D3FD1] font-semibold text-white" : "border-[#DCE4F5] bg-white text-[#334155] hover:bg-[#EEF2FF]")}>
+              {t.label}{t.count != null && <span className="ml-1">({t.count})</span>}
+            </button>
+          ))}
+        </div>
+        <div className="nx-card overflow-x-auto p-2">
           <table className="w-full min-w-[760px] text-[13px]" data-testid="recent-policies-list">
-            <thead className="bg-[#F8FAFC] text-left text-xs text-[#0F2747]">
-              <tr>{["Policy No.", "Customer Name", "Vehicle", "Insurer", "Premium", "Status", "Upload Date", "Actions"].map((h) => <th key={h} className={cn("px-5 py-2 font-semibold", h === "Actions" && "text-right")}>{h}</th>)}</tr>
+            <thead className="text-left text-[11px] uppercase tracking-[0.04em] text-[#475569]">
+              <tr className="bg-[#F5F7FC]">{["Policy No.", "Customer Name", "Vehicle", "Insurer", "Premium", "Status", "Upload Date", ""].map((h, i) => <th key={h || i} className="px-4 py-2.5 font-medium first:rounded-l-lg last:rounded-r-lg">{h}</th>)}</tr>
             </thead>
-            <tbody className="divide-y divide-[#E2E8F0]">
-              {recentRows.map((p) => (
-                <tr key={p.id} data-testid={`recent-policy-${p.id}`} className="transition-colors duration-150 hover:bg-[#F0FDF4]/60">
-                  <td className="px-5 py-2 font-mono text-xs">{p.fields.policy_number ?? p.file_name ?? "Untitled"}</td>
-                  <td className="max-w-44 truncate px-5 py-2">{p.fields.insured_name ?? "—"}</td>
-                  <td className="px-5 py-2 font-mono text-xs">{p.fields.vehicle_reg_no ?? "—"}</td>
-                  <td className="max-w-40 truncate px-5 py-2">{p.fields.insurer ?? "Insurer pending"}</td>
-                  <td className="px-5 py-2 font-mono text-xs tabular">{money(p.fields.gross_premium)}</td>
-                  <td className="px-5 py-2"><StatusBadge status={p.status} /></td>
-                  <td className="px-5 py-2 text-xs text-[#64748B]">{fmtDate(p.created_at)}</td>
-                  <td className="px-5 py-2 text-right">
+            <tbody>
+              {recentRows.map((p, i) => (
+                <tr key={p.id} data-testid={`recent-policy-${p.id}`} className={cn("transition-colors duration-150 hover:bg-[#EEF2FF]/70", i % 2 === 1 && "bg-[#FAFBFE]")}>
+                  <td className="px-4 py-3"><Link to={`/policies/${p.id}`} className="font-medium text-[#1D3FD1] hover:underline">{p.fields.policy_number ?? p.file_name ?? "Untitled"}</Link></td>
+                  <td className="max-w-44 truncate px-4 py-3 text-[#1D3FD1]">{p.fields.insured_name ?? "—"}</td>
+                  <td className="px-4 py-3 font-mono text-xs">{p.fields.vehicle_reg_no ?? "—"}</td>
+                  <td className="max-w-40 truncate px-4 py-3">{p.fields.insurer ?? "Insurer pending"}</td>
+                  <td className="px-4 py-3 font-semibold tabular">{money(p.fields.gross_premium)}</td>
+                  <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
+                  <td className="px-4 py-3 text-xs text-[#64748B]">{fmtDate(p.created_at)}</td>
+                  <td className="px-4 py-3 text-right">
                     <Button size="icon-sm" variant="ghost" aria-label="View policy" onClick={() => navigate(`/policies/${p.id}`)} data-testid={`recent-policy-view-${p.id}`}>
-                      <Eye className="size-4 text-[#0F2747]" />
+                      <Eye className="size-4 text-[#0B1B3F]" />
                     </Button>
                   </td>
                 </tr>
