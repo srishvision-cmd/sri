@@ -17,6 +17,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.responses import Response
 
 from lib.auth import current_user, require_roles
+from lib.dates import today_iso
 from lib.db import db
 from lib.notify import notify
 from lib.ocr import extract_motor_doc, extract_vehicle_doc
@@ -526,7 +527,7 @@ async def quote_file(id: str, qid: str, user: User = Depends(current_user)):
     if not q:
         raise HTTPException(status_code=404, detail="Quotation file not found")
     data, _ = await get_object(q["storage_path"])
-    return Response(content=data, media_type=q.get("mime") or "application/pdf", headers={"Content-Disposition": f'inline; filename="{q["file_name"]}"'})
+    return Response(content=data, media_type=q.get("mime") or "application/pdf", headers={"Content-Disposition": f'inline; filename="{_safe_name(q.get("file_name"), "quote.pdf")}"'})
 
 
 @router.post("/quote-requests/{id}/complete", response_model=QuoteRequest)
@@ -595,6 +596,14 @@ async def read_notifications(body: NotifReadIn, user: User = Depends(current_use
     return {"ok": True, "updated": res.modified_count}
 
 
+def _safe_name(name, default: str) -> str:
+    n = "".join(c for c in (name or "") if c.isalnum() or c in "._- ").strip()[:120]
+    return n or default
+
+
+VIMG_DAILY = 20  # new AI vehicle pictures per user per day (cached pictures are free)
+
+
 # ---------------- AI vehicle picture (quotation PDF + calculator preview) ----------------
 @router.get("/vehicle-image")
 async def vehicle_image(make: str, model: str, product_type: str = "", user: User = Depends(workers)):
@@ -602,7 +611,13 @@ async def vehicle_image(make: str, model: str, product_type: str = "", user: Use
     from lib.vehicle_image import cached, generate, vkey
     if not vkey(make, model):
         raise HTTPException(status_code=400, detail="Make and model are needed")
-    data = await cached(make, model) or await generate(make.strip()[:40], model.strip()[:60], product_type.strip()[:30] or "vehicle")
+    data = await cached(make, model)
+    if not data:
+        day = today_iso()
+        if await db.vimg_log.count_documents({"user_id": user.id, "day": day}) >= VIMG_DAILY:
+            raise HTTPException(status_code=429, detail="Daily limit for new vehicle pictures reached — try again tomorrow")
+        await db.vimg_log.insert_one({"user_id": user.id, "day": day, "key": vkey(make, model), "at": _now()})
+        data = await generate(make.strip()[:40], model.strip()[:60], product_type.strip()[:30] or "vehicle")
     if not data:
         raise HTTPException(status_code=404, detail="Vehicle picture is not available right now")
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

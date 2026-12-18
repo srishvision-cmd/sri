@@ -827,3 +827,9 @@ remind_due(): config active, ≤2 days (IST dates) to the deadline and not past 
 - Payment to Backoffice after Recommended: POST /issuance/{id}/payment-proof (multipart mode Cheque+copy / On-spot+screenshot / Cash with amount+date+received_by); GET .../payment-proof. Submit requires payment when outcome is recommended and blocks on choose / vendor / not_recommended / un-verdicted inspection. Quick PIRs skip the reg-no check. Final policy upload → Policy MIS unchanged.
 - PIR + QR detail pages poll every 20 s.
 - Quote Request detail: 'Side by side' comparison (components/QuoteCompare.tsx, default) / Table toggle; Finalise button per insurer column. Vendor TAT alerts: routers/vendor_tat.py POST /api/cron/vendor-tat (hourly cron vendor-tat-alert, Bearer WEBHOOK_CRON_SECRET) → bell to Backoffice covering the partner (or Admins) once per TAT due time when status still vendor_arranged; PIR shows 'TAT overdue'.
+## Security hardening (Dec 18)
+- /auth/forgot/send: identical reply for every username (sent=true, generic message, no mobile hint); IP throttle 10/15 min + global 60 SMS/hour (otp_log kinds attempt/send/mobile_send); per-user 3/15 min silently.
+- Reset OTP only goes to Admin-set mobiles (mobile_verified absent/None) or self-added OTP-verified ones (true); self-added unverified (false) are never used. Admin editing a mobile resets mobile_verified=None.
+- Adding own mobile: POST /auth/me/mobile/send-otp then PUT /auth/me/mobile {mobile, code}; without Twilio (TWILIO_* not set — currently the case) saved as unverified.
+- AI vehicle pictures: 20 new generations per user per day (db.vimg_log), cached pictures unlimited → 429 beyond.
+- Insurer quote file download name sanitised.

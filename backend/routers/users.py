@@ -116,6 +116,8 @@ async def update_user(id: str, body: UserUpdate, admin: User = Depends(admin_onl
             updates.pop("can_premium_recon", None)
     if id == admin.id and updates.get("active") is False:
         raise HTTPException(status_code=400, detail="You cannot deactivate yourself")
+    if "mobile" in updates:
+        updates["mobile_verified"] = None  # set by Admin → trusted for the forgot-password OTP (self-added numbers must pass an OTP)
     if updates:
         res = await db.users.update_one({"id": id}, {"$set": updates})
         if res.matched_count == 0:

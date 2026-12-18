@@ -2661,9 +2661,10 @@ export interface RemarksIn { remarks?: string | null }
 
 // ---- Forgot password OTP — mirrors backend/routers/password_otp.py ----
 export interface ForgotIn { username: string }
-export interface ForgotOut { sent: boolean; message: string; mobile_hint: string | null }
+export interface ForgotOut { sent: boolean; message: string; mobile_hint?: string | null }
 export interface ResetIn { username: string; code: string; new_password: string }
-export interface MobileIn { mobile: string }
+export interface MobileIn { mobile: string; code?: string | null }
+export interface MobileOtpOut { otp_required: boolean; message: string }
 
 // ---- Policy Issuance Request: documents + final issued policy → Policy MIS (models/issuance.py) ----
 export type PirStage = "working" | "waiting_approval" | "issued";
