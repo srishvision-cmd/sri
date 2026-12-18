@@ -4,7 +4,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { MobileRequiredDialog } from "@/components/PasswordOtp";
 import { MonthExtBanner } from "@/components/MonthExtBanner";
 import { ArrowLeft, Inbox, ListChecks, BadgePercent, Bot, CalendarClock, Database, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
@@ -102,42 +102,20 @@ export default function AppShell() {
     [me],
   );
   const [pwOpen, setPwOpen] = useState(false);
-  // one section open at a time; every section starts collapsed and closes again after a page is picked
+  // Desktop: one floating dropdown per category (portal → never clipped, overlays the page, header height fixed).
+  // Mobile: the menu button opens an overlay panel with the same categories as accordions. Both close on navigation.
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  const scrollFrom = useRef<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false); // mobile
-  useEffect(() => { setMenuOpen(false); setOpenGroup(null); scrollFrom.current = null; }, [location.pathname]);
-  // Tree-view groups: opening may scroll down to reveal the expanded list; closing smoothly restores the scroll position
-  // the user started from. Pure UI — no route change, reload or page-state reset (destination links inside stay links).
-  const toggle = (k: string) => {
-    const closing = openGroup === k;
-    if (closing) {
-      setOpenGroup(null);
-      if (scrollFrom.current != null) { const y = scrollFrom.current; scrollFrom.current = null; requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "smooth" })); }
-      return;
-    }
-    if (scrollFrom.current == null) scrollFrom.current = window.scrollY;
-    setOpenGroup(k);
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(`[data-testid="nav-group-items-${k}"]`);
-      if (el && el.getBoundingClientRect().bottom > window.innerHeight) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }));
-  };
+  const [mobileGroup, setMobileGroup] = useState<string | null>(null);
+  useEffect(() => { setMenuOpen(false); setOpenGroup(null); setMobileGroup(null); }, [location.pathname]);
+  useEffect(() => {  // mobile panel: Escape closes it wherever focus is
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+  const isActive = (n: NavItem) => !n.noActive && (n.to === "/" || n.to === "/calculator" ? location.pathname === n.to : location.pathname.startsWith(n.to));
   const groups = GROUPS.map((g) => ({ ...g, items: navItems.filter((n) => n.group === g.key) })).filter((g) => g.items.length);
-  const link = (n: NavItem) => (
-    <NavLink key={n.testId} to={n.to} end={n.to === "/" || n.to === "/calculator"} data-testid={n.testId}
-      className={({ isActive }) => cn("relative flex items-center gap-2.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[13.5px] transition-colors duration-150",
-        isActive && !n.noActive ? "bg-[#ECFDF3] font-semibold text-[#166534]" : "text-[#334155] hover:bg-[#F0FDF4] hover:text-[#166534]")}>
-      {({ isActive }) => (
-        <>
-          {isActive && !n.noActive && <span className="absolute inset-y-1 left-0 w-1 rounded-r-full bg-[#16A34A]" />}
-          <n.icon className={cn("size-[17px] shrink-0", isActive && !n.noActive ? "text-[#166534]" : "text-[#475569]")} strokeWidth={1.8} />
-          {n.label}
-        </>
-      )}
-    </NavLink>
-  );
-
   if (isError) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   // Accounts users only reach the areas Admin granted (Partner Statements / Premium Recon)
   const accountsHome = me?.role === "accounts" ? (navItems.find((n) => n.to === "/partner-statements") ?? navItems[0])?.to ?? null : undefined;
@@ -154,7 +132,7 @@ export default function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-16 min-w-0 items-center justify-between gap-2 overflow-x-clip border-b border-border bg-white/90 px-6 backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-3">
-            <button type="button" className="rounded p-1.5 text-[#0F2747] md:hidden" onClick={() => setMenuOpen((o) => !o)} aria-label="Menu" data-testid="mobile-menu-button">
+            <button type="button" className="rounded p-1.5 text-[#0F2747] lg:hidden" onClick={() => setMenuOpen((o) => !o)} aria-label="Menu" data-testid="mobile-menu-button">
               {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
             <NavLink to="/" className="flex shrink-0 items-center gap-2.5" data-testid="header-logo">
@@ -223,27 +201,62 @@ export default function AppShell() {
             </DropdownMenu>
           )}
         </header>
-        <nav data-testid="top-nav" className={cn("z-10 border-b border-border bg-white", menuOpen ? "block" : "hidden md:block")}>
-          <div className="flex flex-col divide-y divide-[#EEF2F6] overflow-x-auto px-3 md:flex-row md:divide-x md:divide-y-0 md:px-4" data-testid="mobile-nav">
+        <nav data-testid="top-nav" aria-label="Main" className="sticky top-16 z-20 hidden h-11 border-b border-border bg-white/95 backdrop-blur lg:block">
+          <div className="flex h-full items-center gap-0.5 px-2 xl:px-5">
             {groups.map((g) => {
-              const shut = openGroup !== g.key;
-              const active = g.items.some((n) => !n.noActive && (n.to === "/" || n.to === "/calculator" ? location.pathname === n.to : location.pathname.startsWith(n.to)));
+              const active = g.items.some(isActive);
+              const trigger = cn("relative inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] font-semibold outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[#16A34A]/40 xl:px-3 xl:text-[13.5px]",
+                active ? "bg-[#ECFDF3] text-[#166534]" : "text-[#0F2747] hover:bg-[#F1F5F9] data-popup-open:bg-[#F1F5F9]");
+              if (g.items.length === 1) {  // single page (Overview → Dashboard): a plain link, no dropdown
+                const n = g.items[0];
+                return <NavLink key={g.key} to={n.to} end data-testid={`nav-group-${g.key}`} data-active={active || undefined} className={trigger}>
+                  <g.icon className={cn("size-4 shrink-0", active ? "text-[#16A34A]" : "text-[#475569]")} strokeWidth={1.9} /><span data-testid={n.testId}>{g.label}</span></NavLink>;
+              }
               return (
-                <section key={g.key} data-testid={`nav-group-${g.key}`} data-active={active || undefined} className="min-w-0 shrink-0 py-2 md:min-w-[190px] md:px-3 md:first:pl-0 lg:flex-[1_0_auto]">
-                  <button type="button" onClick={() => toggle(g.key)} data-testid={`nav-group-toggle-${g.key}`} aria-expanded={!shut}
-                    className={cn("relative flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-[14.5px] font-semibold transition-colors duration-150",
-                      !shut && "mb-1", active ? "bg-[#ECFDF3] text-[#166534]" : "text-[#0F2747] hover:bg-[#F8FAFC]")}>
-                    {active && <span className="absolute inset-y-1 left-0 w-1 rounded-r-full bg-[#16A34A]" />}
-                    <g.icon className={cn("size-5 shrink-0", active ? "text-[#16A34A]" : "text-[#0F2747]")} strokeWidth={1.8} />
-                    <span className="flex-1 whitespace-nowrap">{g.label}</span>
-                    <ChevronDown className={cn("size-4 shrink-0 text-[#64748B] transition-transform duration-200", shut && "-rotate-90")} />
-                  </button>
-                  {!shut && <div className="flex flex-col gap-0.5" data-testid={`nav-group-items-${g.key}`}>{g.items.map(link)}</div>}
-                </section>
+                <DropdownMenu key={g.key} modal={false} open={openGroup === g.key} onOpenChange={(o) => setOpenGroup((cur) => (o ? g.key : cur === g.key ? null : cur))}>
+                  <DropdownMenuTrigger data-testid={`nav-group-toggle-${g.key}`} data-active={active || undefined} className={trigger}>
+                    <g.icon className={cn("size-4 shrink-0", active ? "text-[#16A34A]" : "text-[#475569]")} strokeWidth={1.9} />
+                    {g.label}
+                    <ChevronDown className={cn("size-3.5 shrink-0 text-[#64748B] transition-transform duration-200", openGroup === g.key && "rotate-180")} />
+                    {active && <span className="absolute inset-x-2 -bottom-[7px] h-0.5 rounded-full bg-[#16A34A]" />}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" sideOffset={8} data-testid={`nav-group-items-${g.key}`}
+                    className="z-50 w-max min-w-52 max-w-[min(22rem,calc(100vw-24px))] rounded-xl border-[#E2E8F0] bg-white p-1.5 shadow-[0_12px_32px_-8px_rgba(15,39,71,0.22)]">
+                    {g.items.map((n) => (
+                      <DropdownMenuItem key={n.testId} data-testid={n.testId} render={<NavLink to={n.to} end={n.to === "/" || n.to === "/calculator"} />}
+                        className={cn("cursor-pointer gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px]",
+                          isActive(n) ? "bg-[#ECFDF3] font-semibold text-[#166534] focus:bg-[#DCFCE7] focus:text-[#166534] data-highlighted:bg-[#DCFCE7]" : "text-[#334155] focus:bg-[#F0FDF4] focus:text-[#166534] data-highlighted:bg-[#F0FDF4]")}>
+                        <n.icon className={cn("size-4 shrink-0", isActive(n) ? "text-[#16A34A]" : "text-[#64748B]")} strokeWidth={1.8} />
+                        <span className="whitespace-nowrap">{n.label}</span>
+                      </DropdownMenuItem>))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
               );
             })}
           </div>
         </nav>
+        {menuOpen && <>  {/* mobile: overlay panel — floats over the page, content never shifts */}
+          <button type="button" aria-label="Close menu" className="fixed inset-0 top-16 z-30 bg-[#0F2747]/25 lg:hidden" onClick={() => setMenuOpen(false)} data-testid="mobile-nav-backdrop" />
+          <nav aria-label="Main" data-testid="mobile-nav"
+            className="fixed inset-x-0 top-16 z-40 max-h-[calc(100vh-4rem)] overflow-y-auto border-b border-border bg-white px-3 py-2 shadow-lg lg:hidden">
+            {groups.map((g) => {
+              const open = mobileGroup === g.key || g.items.length === 1;
+              return (
+                <section key={g.key} data-testid={`mobile-nav-group-${g.key}`} className="border-b border-[#EEF2F6] py-1 last:border-0">
+                  {g.items.length > 1 && <button type="button" onClick={() => setMobileGroup(open ? null : g.key)} aria-expanded={open} data-testid={`mobile-nav-toggle-${g.key}`}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-[14px] font-semibold text-[#0F2747]">
+                    <g.icon className="size-4 text-[#475569]" strokeWidth={1.9} /><span className="flex-1">{g.label}</span>
+                    <ChevronDown className={cn("size-4 text-[#64748B] transition-transform duration-200", open && "rotate-180")} />
+                  </button>}
+                  {open && <div className="flex flex-col gap-0.5 pb-1 pl-1">{g.items.map((n) => (
+                    <NavLink key={n.testId} to={n.to} end={n.to === "/" || n.to === "/calculator"} data-testid={`mobile-${n.testId}`}
+                      className={cn("flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[14px]", isActive(n) ? "bg-[#ECFDF3] font-semibold text-[#166534]" : "text-[#334155]")}>
+                      <n.icon className="size-4 shrink-0" strokeWidth={1.8} />{n.label}</NavLink>))}</div>}
+                </section>
+              );
+            })}
+          </nav>
+        </>}
         <main className="min-w-0 flex-1 px-4 py-6 md:px-8">
           {isLoading || !me ? (
             <div className="space-y-4">
