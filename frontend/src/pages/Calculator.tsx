@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bike, Bus, Car, Check, ChevronDown, Eye, FileDown, FileText, FolderOpen, HelpCircle, Info, MessageCircle, Save, Send, ShieldCheck, Tractor, Truck, X, Zap , Image as ImageIcon } from "lucide-react";
 import { QuoteDocsPanel } from "@/components/QuoteDocsPanel";
-import { QuoteRequestDialog } from "@/components/QuoteRequestDialog";
 import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -203,7 +202,6 @@ export default function Calculator() {
   const setBundleId = (id: string | null) => { setBundleIdRaw(id); if (id) sessionStorage.setItem("calc-docs-bundle", id); else sessionStorage.removeItem("calc-docs-bundle"); };
   const docsQ = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId });
   const docsCount = docsQ.data?.files.length ?? 0;
-  const [qrOpen, setQrOpen] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pickedQuote, setPickedQuote] = useState<string | null>(null);  // App Quote: insurer chosen in the comparison
   const skipLoad = useRef(false);  // Manufacturing Year is blank or still derived from the Registration Date
@@ -607,8 +605,6 @@ export default function Calculator() {
   return (
     <div className="-m-2 space-y-3 bg-[#F4F7FC] p-2 animate-rise" data-testid="calculator-page" onKeyDown={enterToNext}
       onPointerDownCapture={touch} onKeyDownCapture={touch} onInputCapture={touch}>
-      <QuoteRequestDialog open={qrOpen} onOpenChange={setQrOpen} v={v} bundleId={bundleId} setBundleId={setBundleId} agentId={agentId} needAgent={me.role !== "agent"}
-        insurers={insurers.map((i) => i.name)} preselected={cols} addonCovers={meta.data?.addon_covers ?? []} />
       {/* header */}
       <div className="flex flex-wrap items-center gap-3 rounded-lg bg-white px-3 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
         <FileText className="size-9 text-[#1D4ED8]" strokeWidth={1.6} />
@@ -620,7 +616,6 @@ export default function Calculator() {
         <div className="flex max-w-full flex-wrap gap-2">
         <Button variant="outline" size="sm" data-testid="calc-save-draft-top" disabled={!ins.length || save.isPending} onClick={doSave}><Save className="size-4" /> Save Draft</Button>
         <Button variant="outline" size="sm" data-testid="calc-load-previous" onClick={() => nav("/calculator/quotes")}><FolderOpen className="size-4" /> Load from Previous</Button>
-        <Button size="sm" data-testid="calc-new-quote-request" onClick={() => setQrOpen(true)} className="bg-[#0F2747] text-white hover:bg-[#1E3A8A]"><Send className="size-4" /> Send as Quick Quote Request</Button>
         {pdfUrl(false) ? <Button size="sm" data-testid="calc-pdf-top" disabled={pdfBusy} onClick={() => getPdf(false)} className="bg-[#1D4ED8] text-white hover:bg-[#1E40AF]"><FileDown className="size-4" /> {pdfBusy ? "Preparing…" : "Generate PDF (Selected)"}</Button>
           : <Button size="sm" disabled className="bg-[#1D4ED8] text-white" data-testid="calc-pdf-top-disabled" title="Save the quotation first"><FileDown className="size-4" /> Generate PDF (Selected)</Button>}
         </div>
@@ -877,7 +872,6 @@ export default function Calculator() {
                 : <Button variant="outline" disabled className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-preview-pdf-disabled">Preview PDF</Button>}
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-save-draft" disabled={!ins.length || save.isPending} onClick={doSave}>{savedId ? "Save Changes (new revision)" : "Save Draft"}</Button>
               <Button variant="outline" className="w-full border-[#2563EB] text-[#1D4ED8]" data-testid="calc-reset" onClick={reset}>Reset Form</Button>
-              <Button variant="outline" className="w-full border-[#0F2747] text-[#0F2747]" data-testid="calc-send-quote-request" onClick={() => setQrOpen(true)}><Send className="size-3.5" /> Send as Quick Quote Request</Button>
               <Button variant="outline" className="w-full text-xs" disabled data-testid="calc-issuance-request" title="Policy Issuance Request comes in Phase 2"><ShieldCheck className="size-3.5" /> Policy Issuance Request (Phase 2)</Button>
             </div>
           </Card>
