@@ -137,8 +137,11 @@ export default function AppShell() {
             </button>
             <NavLink to="/" className="flex shrink-0 items-center gap-2.5" data-testid="header-logo">
               <span className="grid size-9 place-items-center rounded-xl bg-[#16A34A] shadow-sm"><ShieldCheck className="size-5 text-white" /></span>
-              <span className="font-heading text-[18px] font-extrabold tracking-tight text-[#0F2747]">GI-MIS</span>
-              <span className="hidden border-l border-[#CBD5E1] pl-2.5 text-[13px] text-[#64748B] lg:inline">General Insurance</span>
+              <span className="flex flex-col leading-none" data-testid="header-brand">
+                <span className="font-heading text-[16px] font-extrabold tracking-[0.04em] text-[#0F2747]">SRISH VISION</span>
+                <span className="mt-0.5 text-[10px] font-bold tracking-[0.22em] text-[#16A34A]">INSURANCE 360</span>
+              </span>
+              <span className="hidden border-l border-[#CBD5E1] pl-2.5 text-[12.5px] text-[#64748B] xl:inline" data-testid="header-tagline">Insurance Management Platform</span>
             </NavLink>
             <span className="ml-4 hidden h-5 w-px bg-[#E2E8F0] lg:inline" />
             {location.pathname !== "/" && (
@@ -146,8 +149,6 @@ export default function AppShell() {
                 <ArrowLeft className="size-4" />
               </button>
             )}
-            <span className="hidden text-sm text-[#64748B] xl:inline">General Insurance</span>
-            <span className="hidden text-[#64748B] xl:inline">/</span>
             <h1 data-testid="page-title" className="max-w-24 truncate font-heading text-sm font-semibold text-[#0F2747] sm:max-w-none">{title}</h1>
           </div>
           {me?.role !== "accounts" && <form
