@@ -1917,6 +1917,8 @@ export interface VehicleDetails {
   existing_tp_expiry?: string | null;
   policy_start?: string | null;
   previous_policy_expiry?: string | null;
+  policy_expired?: boolean | null;
+  expired_over_90?: boolean | null;  // asked when policy_expired is Yes  // Yes/No on the form (replaces the expiry / start dates)
   cng_kit?: boolean;
   kit_type?: "Internal" | "External" | null;
   kit_idv?: number | null;

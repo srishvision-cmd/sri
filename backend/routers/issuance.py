@@ -78,11 +78,12 @@ async def decide_inspection(insurer: str, vehicle: dict) -> dict:
         if vehicle.get("vehicle_status") == "New":
             return {**base, **keep, "method": None, "status": "not_required", "reason": f"New vehicle — {insurer} needs inspection only on break-in"}
         exp = vehicle.get("previous_policy_expiry")
-        if not exp:
+        if not exp and vehicle.get("policy_expired") is not None:  # Yes/No on the quote form
+            if not vehicle["policy_expired"]:
+                return {**base, **keep, "method": None, "status": "not_required", "reason": f"Previous policy not expired — {insurer} needs no inspection"}
+        elif not exp:
             return {**base, **keep, "method": None, "status": "undecided", "reason": f"{insurer} needs inspection only on break-in, but the previous policy expiry is not entered — Backoffice to confirm"}
-        start = vehicle.get("policy_start") or date.today().isoformat()
-        need = str(exp)[:10] < str(start)[:10]
-        if not need:
+        elif not str(exp)[:10] < str(vehicle.get("policy_start") or date.today().isoformat())[:10]:
             return {**base, **keep, "method": None, "status": "not_required", "reason": f"Previous policy not expired (expiry {str(exp)[:10]}) — {insurer} needs no inspection"}
     return {**base, **keep, "method": rule["method"], "status": "photos_pending" if rule["method"] == "self" else "link_requested",
             "reason": f"{insurer} requires inspection ({'always' if rule['condition'] == 'always' else 'previous policy expired — break-in'}) by {how}"}

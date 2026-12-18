@@ -399,6 +399,8 @@ class VehicleDetails(BaseModel):
     existing_tp_insurer: Optional[str] = None
     existing_tp_expiry: Optional[str] = None
     policy_start: Optional[str] = None
+    policy_expired: Optional[bool] = None  # Yes/No on the form; replaces the expiry / start dates (kept for older quotes)
+    expired_over_90: Optional[bool] = None  # asked when policy_expired: Yes → NCB lapsed (0%)
     previous_policy_expiry: Optional[str] = None  # YYYY-MM-DD; NCB 90-day renewal rule (gap to policy_start, blank start = today)
     cng_kit: bool = False  # PCV 3W Auto (non-electric): CNG / LPG kit fitted
     kit_type: Optional[Literal["Internal", "External"]] = None  # Internal = factory-fitted, External = retrofitted

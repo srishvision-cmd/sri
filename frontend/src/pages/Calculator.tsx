@@ -233,11 +233,11 @@ export default function Calculator() {
   const switchProduct = (pt: VehicleDetails["product_type"]) => {
     if (pt === v.product_type) return;
     const { vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone, registration_date, manufacture_year,
-      previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no } = v;
+      previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, policy_expired, expired_over_90, engine_no, chassis_no } = v;
     const kept = ins.filter((i) => !restrictedFor(i.insurer, pt) && isEligible(i.insurer, pt, null)).map((i) => i.insurer);
     const dropped = ins.map((i) => i.insurer).filter((n) => !kept.includes(n));
     setV({ ...BLANK, product_type: pt, product_code: null, vehicle_status, customer_type, customer_name, mobile, email, address, reg_no, rto_code, rto_location, zone,
-      registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, engine_no, chassis_no });
+      registration_date, manufacture_year, previous_ncb, claim_last_year, name_transfer, policy_start, previous_policy_expiry, policy_expired, expired_over_90, engine_no, chassis_no });
     setIns(kept.map(newInputs));
     clearExtras();
     toast.info(`Switched to ${PRODUCTS.find((x) => x.key === pt)?.label ?? pt} — previous quotation cleared. Select the Product Sub Category to calculate.`);
@@ -480,7 +480,7 @@ export default function Calculator() {
     const m = /^([A-Z]{2})(\d{1,2})[A-Z]{0,3}\d{4}$/.exec(c); // complete number only — never guessed from a partial one
     const code = m ? `${m[1]}${m[2].padStart(2, "0")}` : null;
     const loc = code ? meta.data?.rto_locations?.[code] ?? meta.data?.rto_states?.[code.slice(0, 2)] ?? null : null;
-    setV((p) => ({ ...p, reg_no: reg, rto_code: code, rto_location: loc }));
+    setV((p) => ({ ...p, reg_no: reg, rto_code: code, rto_location: loc, zone: code !== p.rto_code ? null : p.zone }));  // new RTO → zone re-derived (Auto)
   };
   const subcats = meta.data?.product_subcategories?.[v.product_type] ?? [];
   // rating inputs built from the TP master in force (1-year rows): CC / kW bands and GVW bands
@@ -507,8 +507,8 @@ export default function Calculator() {
   const rtoEditable = canFixRto || v.vehicle_status === "New" || !(v.reg_no ?? "").trim();  // partners type the RTO when there is no reg. no. to read it from
   const q0Ncb = quotes.find((q) => q.applied?.ncb_percent !== undefined)?.applied.ncb_percent as number | undefined;
   const ncbNote = quotes.find((q) => q.applied?.ncb_note)?.applied.ncb_note as string | undefined;
-  const gap = quotes.find((q) => q.applied?.renewal_gap)?.applied.renewal_gap as { days: number; expired: boolean; within_90: boolean; previous_expiry: string } | undefined;
-  const lapseBy = gap ? new Date(new Date(`${gap.previous_expiry}T00:00:00`).getTime() + 90 * 864e5).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
+  const gap = quotes.find((q) => q.applied?.renewal_gap)?.applied.renewal_gap as { days: number | null; expired: boolean; within_90: boolean; previous_expiry: string | null } | undefined;
+  const lapseBy = gap?.previous_expiry ? new Date(new Date(`${gap.previous_expiry}T00:00:00`).getTime() + 90 * 864e5).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : "";
   // fields the premium engine needs — highlighted once insurers are being compared
   const hasOD = v.policy_type !== "SATP";
   const inspectionNote = quotes.find((q) => q.applied?.inspection_note)?.applied.inspection_note as string | undefined;
@@ -707,7 +707,7 @@ export default function Calculator() {
                 {rtoEditable ? (
                   <div className="flex gap-2">
                     <Input data-testid="calc-rto-edit" className="h-9 min-w-0 flex-1 uppercase" placeholder="TN09" value={v.rto_code ?? ""} title="RTO Code (correct it if the lookup is wrong)"
-                      onChange={(e) => { const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); setV((p) => ({ ...p, rto_code: c || null, rto_location: c.length === 4 ? meta.data?.rto_locations?.[c] ?? meta.data?.rto_states?.[c.slice(0, 2)] ?? null : null })); }} />
+                      onChange={(e) => { const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4); setV((p) => ({ ...p, rto_code: c || null, zone: (c || null) !== p.rto_code ? null : p.zone, rto_location: c.length === 4 ? meta.data?.rto_locations?.[c] ?? meta.data?.rto_states?.[c.slice(0, 2)] ?? null : null })); }} />
                     {canFixRto ? <SimpleSelect testId="calc-zone" className="min-w-0 flex-1" value={v.zone ?? ""} onChange={(x) => set("zone", (x || null) as VehicleDetails["zone"])} allLabel={`Auto ${zoneShown}`} placeholder="Zone" options={(v.product_type === "Private Car" || v.product_type === "Two Wheeler" ? ["A", "B"] : ["A", "B", "C"]).map((z) => ({ value: z, label: z }))} />
                       : <Input data-testid="calc-zone-readonly" readOnly className="h-9 min-w-0 flex-1 bg-[#F1F5F9]" value={`Zone ${zoneShown}`} />}
                   </div>
@@ -771,17 +771,17 @@ export default function Calculator() {
               {dep && v.ex_showroom ? <span data-testid="calc-idv-auto" className="block text-[10px] text-[#64748B]">{idvManual ? <>Typed IDV · <button type="button" className="font-semibold text-[#1D4ED8] underline" data-testid="calc-idv-reset" onClick={() => { setIdvManual(false); set("idv", idvFrom(v.ex_showroom!, dep.pct)); }}>use ₹{inr(idvFrom(v.ex_showroom, dep.pct))}</button></> : <>Ex-showroom − {dep.pct}% ({dep.label}){dep.beyond5 ? " — edit if agreed" : ""}</>}</span> : null}</Field>}
             {hasOD && <Field label="Previous Year NCB"><SimpleSelect testId="calc-prev-ncb" className="w-full" value={String(v.previous_ncb)} onChange={(x) => set("previous_ncb", Number(x))} placeholder="NCB" options={(settings?.ncb_slabs ?? [0]).map((n) => ({ value: String(n), label: `${n}%` }))} /></Field>}
             {hasOD && <Field label="Claim in Previous Year"><YesNo testId="calc-claim" value={v.claim_last_year} onChange={(x) => set("claim_last_year", x)} /></Field>}
-            {hasOD && <Field label="Previous Policy Expiry"><Input data-testid="calc-prev-expiry" type="date" className="h-9" value={v.previous_policy_expiry ?? ""} onChange={(e) => set("previous_policy_expiry", e.target.value || null)} /></Field>}
-            {hasOD && <Field label="Proposed Policy Start"><Input data-testid="calc-policy-start" type="date" className="h-9" value={v.policy_start ?? ""} onChange={(e) => set("policy_start", e.target.value || null)} title="Blank = today" /></Field>}
+            {hasOD && <Field label="Policy Expired"><YesNo testId="calc-policy-expired" value={v.policy_expired ?? !!gap?.expired} onChange={(x) => setV((p) => ({ ...p, policy_expired: x, expired_over_90: x ? p.expired_over_90 ?? false : null, previous_policy_expiry: null, policy_start: null }))} /></Field>}
+            {hasOD && v.policy_expired && <Field label="Expired more than 90 days?"><YesNo testId="calc-expired-over-90" value={!!v.expired_over_90} onChange={(x) => set("expired_over_90", x)} /></Field>}
             {hasOD && <Field label="Name Transfer (12 months)"><YesNo testId="calc-name-transfer" value={!!v.name_transfer} onChange={(x) => set("name_transfer", x)} /></Field>}
           </div>
-          {hasOD && gap && gap.days > 75 && gap.within_90 && !v.claim_last_year && (
+          {hasOD && gap && gap.days != null && gap.days > 75 && gap.within_90 && !v.claim_last_year && (
             <div data-testid="calc-ncb-lapse-banner" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#F59E0B] bg-[#FFFBEB] px-3 py-2 text-[12px] text-[#92400E]">
               <span className="font-bold">NCB about to lapse:</span>
               <span>previous policy expired {gap.days} day(s) before the proposed start. The policy must start by <b>{lapseBy}</b> (day 90) or the NCB resets to 0%. {90 - gap.days === 0 ? "Today's start date is the last eligible day." : `${90 - gap.days} day(s) of grace left.`}</span>
             </div>)}
           {hasOD && <p data-testid="calc-ncb-note" className="mt-1.5 text-[11px] text-[#475569]">NCB: previous <b>{v.previous_ncb}%</b> → <span data-testid="calc-eligible-ncb" className="ml-0.5 inline-flex items-center rounded-md bg-[#DBEAFE] px-1.5 py-0.5 text-[13px] font-bold text-[#1D4ED8] ring-1 ring-[#93C5FD]">Eligible NCB: {q0Ncb ?? "—"}{q0Ncb != null ? "%" : ""}</span>{ncbNote ? ` · ${ncbNote}` : ""}
-            {gap?.expired && <span data-testid="calc-ncb-gap" className="ml-1 font-semibold text-[#B45309]">· Renewal {gap.days} day(s) after expiry ({gap.within_90 ? "within" : "beyond"} 90 days) — vehicle NOT insured during the gap; insurer may require inspection.</span>}</p>}
+            {gap?.expired && <span data-testid="calc-ncb-gap" className="ml-1 font-semibold text-[#B45309]">· {gap.days != null ? `Renewal ${gap.days} day(s) after expiry (${gap.within_90 ? "within" : "beyond"} 90 days)` : (gap.within_90 ? "Previous policy expired within the last 90 days" : "Previous policy expired more than 90 days ago")} — vehicle NOT insured during the gap; insurer may require inspection.</span>}</p>}
           {hasOD && inspectionNote && (
             <div data-testid="calc-inspection-warning" role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-[#FDBA74] bg-[#FFF7ED] px-3 py-2 text-[12px] text-[#9A3412]">
               <span className="font-bold">Inspection may be required:</span><span>{inspectionNote} Vehicle is not insured from the day after expiry until the new policy starts.</span>

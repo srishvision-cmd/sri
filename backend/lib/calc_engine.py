@@ -270,6 +270,8 @@ def renewal_gap(v: VehicleDetails, today: Optional[date] = None) -> Optional[dic
     """Calendar days from the previous policy expiry to the proposed policy start (blank start = today). None when no expiry is entered.
     Day 1–90 after expiry = within the grace period; day 91+ = lapsed. The gap days are NOT insured."""
     if not v.previous_policy_expiry:
+        if getattr(v, "policy_expired", None):  # Yes/No only (no dates): break-in; "more than 90 days?" decides the NCB lapse
+            return {"previous_expiry": None, "policy_start": None, "days": None, "expired": True, "within_90": not getattr(v, "expired_over_90", None), "uninsured_days": None}
         return None
     try:
         exp = date.fromisoformat(v.previous_policy_expiry[:10])
@@ -296,7 +298,7 @@ def ncb_check(v: VehicleDetails, s: CalcSettings, age: float, today: Optional[da
         return 0, f"Previous NCB {v.previous_ncb:g}% is not an approved slab ({', '.join(f'{x:g}' for x in slabs)}) — review", True
     # Vehicle age is NOT an NCB reason: a valid previous-policy NCB progresses even when the vehicle is under 1 year old.
     # Legacy quotes without a Vehicle Type only: under 1 year, 0% previous NCB, no previous policy entered → treated as new.
-    if status is None and age < 1 and not v.previous_ncb and not v.previous_policy_expiry:
+    if status is None and age < 1 and not v.previous_ncb and not v.previous_policy_expiry and getattr(v, "policy_expired", None) is None:
         return 0, "New vehicle — no NCB", False
     if v.claim_last_year:
         return 0, NCB_CLAIM, False
