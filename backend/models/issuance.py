@@ -3,9 +3,10 @@ from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-InspMethod = Literal["self", "app"]
+InspMethod = Literal["self", "app", "vendor", "waiver"]  # self photos · insurer link (Backoffice shares in app) · vendor arranged by Backoffice · waiver (auto)
 InspCondition = Literal["always", "break_in", "never"]
-InspStatus = Literal["not_required", "undecided", "photos_pending", "photos_submitted", "link_requested", "link_sent", "completed"]
+InspStatus = Literal["not_required", "undecided", "choose", "photos_pending", "photos_submitted", "link_requested", "link_sent", "vendor_pending", "vendor_arranged",
+                     "completed", "not_recommended"]
 DEFAULT_VIEWS = ["Front", "Rear", "Left side", "Right side", "Dashboard / Odometer", "Chassis / Engine No."]
 
 
@@ -18,6 +19,8 @@ class InspectionRuleIn(BaseModel):
     max_photos: int = Field(14, ge=6, le=14)
     views: List[str] = DEFAULT_VIEWS
     notes: Optional[str] = None
+    options: List[InspMethod] = ["self", "vendor", "app"]  # inspection types partners may pick when the previous policy has expired
+    option_users: Dict[str, List[str]] = {}  # option → partner ids allowed (missing / empty = all partners)
 
 
 class InspectionRule(InspectionRuleIn):
@@ -56,6 +59,15 @@ class InspLink(BaseModel):
     at: Optional[str] = None
 
 
+class VendorInfo(BaseModel):
+    vendor_name: Optional[str] = None
+    status_text: str
+    tat_hours: Optional[float] = None
+    tat_due: Optional[str] = None
+    by_name: Optional[str] = None
+    at: Optional[str] = None
+
+
 class Inspection(BaseModel):
     method: Optional[InspMethod] = None  # None = not required / not decided
     status: InspStatus
@@ -69,12 +81,38 @@ class Inspection(BaseModel):
     completed_by_name: Optional[str] = None
     completed_at: Optional[str] = None
     remarks: Optional[str] = None
+    vendor: Optional[VendorInfo] = None
+    outcome: Optional[Literal["recommended", "not_recommended"]] = None  # Backoffice verdict (waiver = recommended automatically)
+    outcome_reason: Optional[str] = None
+    outcome_by_name: Optional[str] = None
+    outcome_at: Optional[str] = None
+    history: List[Dict[str, object]] = []  # earlier attempts (re-inspection after Not Recommended)
 
 
 class Payment(BaseModel):
-    mode: Optional[str] = None  # Online / Cheque / Cash / Customer pays insurer link …
+    mode: Optional[str] = None  # Cheque / On-spot / Cash (older: Online / Bank transfer …)
     reference: Optional[str] = None
     amount: Optional[float] = None
+    date: Optional[str] = None
+    received_by: Optional[str] = None
+    proof_name: Optional[str] = None  # cheque copy / on-spot screenshot
+    recorded_by_name: Optional[str] = None
+    recorded_at: Optional[str] = None
+
+
+class InspChooseIn(BaseModel):
+    method: InspMethod
+
+
+class VendorIn(BaseModel):
+    vendor_name: Optional[str] = None
+    status_text: str = Field(min_length=2, max_length=200)
+    tat_hours: Optional[float] = Field(None, ge=0, le=720)
+
+
+class OutcomeIn(BaseModel):
+    recommended: bool
+    reason: Optional[str] = None
 
 
 class ConfirmIn(BaseModel):
@@ -140,7 +178,7 @@ class CustomerIn(BaseModel):
 class LinkIn(BaseModel):
     link_url: Optional[str] = None
     reference: Optional[str] = None
-    sent_via: Literal["WhatsApp", "SMS", "Email", "Phone call", "Insurer sent directly"]
+    sent_via: Literal["In app", "WhatsApp", "SMS", "Email", "Phone call", "Insurer sent directly"]
     sent_to: Optional[str] = None
 
 

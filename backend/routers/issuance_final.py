@@ -34,7 +34,7 @@ router = APIRouter(tags=["issuance-final"])
 staff = require_roles("admin", "backoffice")
 MIME = {"application/pdf": ".pdf", "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
 EXT = {".pdf": "application/pdf", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
-SLOT = {"rc_front": "RC Front", "rc_back": "RC Back", "previous_policy": "Previous Insurance Policy", "invoice": "Vehicle Invoice", "fitness": "Fitness Certificate",
+SLOT = {"rc_front": "RC Front", "rc_back": "RC Back", "previous_policy": "Previous Insurance Policy", "kyc": "KYC", "invoice": "Vehicle Invoice", "fitness": "Fitness Certificate",
         "permit": "Permit", "puc": "PUC", "inspection": "Inspection document", "other": "Other Supporting Document"}
 _TASKS: set = set()
 

@@ -23,7 +23,7 @@ export default function QuoteRequestDetail() {
   const { id = "" } = useParams();
   const me = useOutletContext<User>();
   const qc = useQueryClient();
-  const qr = useQuery({ queryKey: ["quote-request", id], queryFn: () => apiGet<QuoteRequest>(`/quote-requests/${id}`) });
+  const qr = useQuery({ queryKey: ["quote-request", id], queryFn: () => apiGet<QuoteRequest>(`/quote-requests/${id}`), refetchInterval: 20_000 });  // new insurer quotes appear without a reload
   const d = qr.data;
   const docs = useQuery({ queryKey: ["quote-docs", d?.bundle_id], queryFn: () => apiGet<DocBundle>(`/quote-docs/${d?.bundle_id}`), enabled: !!d?.bundle_id });
   const done = (r: QuoteRequest) => { qc.setQueryData(["quote-request", id], r); qc.invalidateQueries({ queryKey: ["quote-requests"] }); qc.invalidateQueries({ queryKey: ["notifications"] }); };
@@ -125,7 +125,7 @@ export default function QuoteRequestDetail() {
                         <td className="whitespace-nowrap px-2 py-1.5">
                           {q.has_file && <button type="button" className="mr-2 text-[#1D4ED8]" aria-label="View PDF" data-testid={`qr-quote-file-${q.id}`} onClick={() => apiGetOpen(`/quote-requests/${id}/quotes/${q.id}/file`, q.file_name ?? "quote.pdf").catch((e) => toast.error(errorMessage(e)))}><Eye className="inline size-4" /></button>}
                           {staff && !closed && <button type="button" className="text-red-600" aria-label="Remove" data-testid={`qr-quote-remove-${q.id}`} onClick={() => remove.mutate(q.id)}><Trash2 className="inline size-4" /></button>}
-                          {isRequester && d.status === "completed" && d.selected_quote_id !== q.id && <Button size="sm" className="h-7 bg-[#16A34A] text-white hover:bg-[#15803D]" data-testid={`qr-select-${q.id}`} disabled={select.isPending} onClick={() => select.mutate({ quote_id: q.id })}>Select</Button>}
+                          {isRequester && d.status !== "cancelled" && d.selected_quote_id !== q.id && <Button size="sm" className="h-7 bg-[#16A34A] text-white hover:bg-[#15803D]" data-testid={`qr-select-${q.id}`} disabled={select.isPending} onClick={() => select.mutate({ quote_id: q.id })}>Select</Button>}
                         </td>
                       </tr>
                     ))}

@@ -4,9 +4,9 @@ Inspection comes ONLY from the admin Inspection Rules (insurer + product): alway
 self photos (6–14) or the insurer's own app link. No rule, or a break-in rule without the previous expiry → Backoffice decides (never assumed).
 Submitting a PIR does not issue a policy (Phase 3: queue, insurer approval, policy upload)."""
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
@@ -15,7 +15,9 @@ from lib.auth import current_user, require_roles
 from lib.db import db
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
-from models.issuance import (ConfirmIn, CustomerIn, InspDecideIn, InspectionRule, InspectionRuleIn, IssuanceRequest, IssuanceRow, LinkIn, Payment, RemarksIn)
+from models.issuance import (ConfirmIn, CustomerIn, InspChooseIn, InspDecideIn, InspectionRule, InspectionRuleIn, IssuanceRequest, IssuanceRow, LinkIn, OutcomeIn, Payment,
+                             RemarksIn, VendorIn)
+from models.common import now_utc
 from models.user import User
 from routers.quote_flow import _backoffice_for, _ev, _load_qr, _now, qr_scope
 
@@ -40,7 +42,9 @@ async def save_rule(body: InspectionRuleIn, id: str = "", user: User = Depends(a
     clash = await db.inspection_rules.find_one({"insurer": body.insurer, "product_type": body.product_type, "id": {"$ne": id}, "deleted": {"$ne": True}}, {"_id": 0, "id": 1})
     if clash:
         raise HTTPException(status_code=409, detail=f"A rule for {body.insurer} · {body.product_type} already exists — edit that one")
-    doc = {**body.model_dump(), "views": [v.strip() for v in body.views if v.strip()][:14] or ["Front"], "updated_by_name": user.full_name, "updated_at": _now()}
+    opts = list(dict.fromkeys(body.options))
+    doc = {**body.model_dump(), "options": opts, "option_users": {k: list(dict.fromkeys(v)) for k, v in body.option_users.items() if k in opts and v},
+           "views": [v.strip() for v in body.views if v.strip()][:14] or ["Front"], "updated_by_name": user.full_name, "updated_at": _now()}
     if id:
         if not (await db.inspection_rules.update_one({"id": id, "deleted": {"$ne": True}}, {"$set": doc})).matched_count:
             raise HTTPException(status_code=404, detail="Rule not found")
@@ -61,12 +65,33 @@ async def delete_rule(id: str, user: User = Depends(admin)):
     return {"ok": True}
 
 
+async def _rule_for(insurer: str, vehicle: dict):
+    live = {"deleted": {"$ne": True}}
+    return await db.inspection_rules.find_one({"insurer": insurer, "product_type": vehicle.get("product_type") or "All", **live}, {"_id": 0}) or \
+        await db.inspection_rules.find_one({"insurer": insurer, "product_type": "All", **live}, {"_id": 0})
+
+
+DEFAULT_OPTIONS = ["self", "vendor", "app"]
+OPT_LABEL = {"self": "Self Inspection", "vendor": "Vendor Inspection", "app": "Inspection Link", "waiver": "Inspection Waiver"}
+
+
+def allowed_options(rule, agent_id: str) -> list:
+    """Inspection types this partner may pick: the rule's options (no rule → self / vendor / link), each limited to the partners Admin chose (none chosen = all)."""
+    if not rule:
+        return DEFAULT_OPTIONS
+    users = rule.get("option_users") or {}
+    return [o for o in (rule.get("options") or DEFAULT_OPTIONS) if not users.get(o) or agent_id in users[o]]
+
+
 async def decide_inspection(insurer: str, vehicle: dict) -> dict:
     pt = vehicle.get("product_type") or "All"
-    live = {"deleted": {"$ne": True}}
-    rule = await db.inspection_rules.find_one({"insurer": insurer, "product_type": pt, **live}, {"_id": 0}) or \
-        await db.inspection_rules.find_one({"insurer": insurer, "product_type": "All", **live}, {"_id": 0})
+    rule = await _rule_for(insurer, vehicle)
     base = {"photos": [], "link": None}
+    if vehicle.get("policy_expired") is not None and vehicle.get("vehicle_status") != "New":  # Quick Quote Request: the Policy Expired answer decides
+        keep = {"rule_id": rule["id"], "min_photos": rule["min_photos"], "max_photos": rule["max_photos"], "views": rule["views"]} if rule else {}
+        if not vehicle["policy_expired"]:
+            return {**base, **keep, "method": None, "status": "not_required", "reason": "Previous policy not expired — no inspection needed"}
+        return {**base, **keep, "method": None, "status": "choose", "reason": "Previous policy expired — partner to choose the inspection type"}
     if not rule:
         return {**base, "method": None, "status": "undecided", "reason": f"No inspection rule is set for {insurer} · {pt} — Backoffice confirms with the insurer"}
     keep = {"rule_id": rule["id"], "min_photos": rule["min_photos"], "max_photos": rule["max_photos"], "views": rule["views"]}
@@ -315,6 +340,121 @@ async def complete_inspection(id: str, body: RemarksIn, user: User = Depends(sta
     return res
 
 
+# ---------------- Quick Quote inspection types (partner chooses) · vendor · Recommended / Not Recommended ----------------
+@router.get("/issuance/{id}/inspection/options")
+async def inspection_options(id: str, user: User = Depends(current_user)):
+    d = await _load(id, user)
+    opts = allowed_options(await _rule_for(d["quote"]["insurer"], d["vehicle"]), d["agent_id"])
+    return {"options": [{"method": o, "label": OPT_LABEL[o]} for o in opts]}
+
+
+@router.post("/issuance/{id}/inspection/choose", response_model=IssuanceRequest)
+async def choose_inspection(id: str, body: InspChooseIn, user: User = Depends(workers)):
+    d = await _load(id, user)
+    _editable(d)
+    i = d["inspection"]
+    if i["status"] not in ("choose", "not_recommended"):
+        raise HTTPException(status_code=409, detail="The inspection type is already chosen")
+    rule = await _rule_for(d["quote"]["insurer"], d["vehicle"])
+    if body.method not in allowed_options(rule, d["agent_id"]):
+        raise HTTPException(status_code=403, detail=f"{OPT_LABEL[body.method]} is not available for {d['quote']['insurer']} · {d['vehicle'].get('product_type')}")
+    hist = list(i.get("history") or [])
+    if i["status"] == "not_recommended":
+        hist.append({k: i.get(k) for k in ("method", "outcome", "outcome_reason", "outcome_by_name", "outcome_at")} | {"photos": len(i.get("photos") or [])})
+    st = {"self": "photos_pending", "app": "link_requested", "vendor": "vendor_pending", "waiver": "completed"}[body.method]
+    now = _now()
+    i.update(method=body.method, status=st, photos=[], link=None, vendor=None, outcome=None, outcome_reason=None, outcome_by_name=None, outcome_at=None, history=hist,
+             reason=f"{OPT_LABEL[body.method]} chosen by {user.full_name}" + (" — approved automatically (Recommended)" if body.method == "waiver" else ""))
+    if body.method == "waiver":
+        i.update(outcome="recommended", outcome_reason="Inspection waiver — approved automatically", outcome_by_name="System", outcome_at=now, completed_by_name="System", completed_at=now)
+    res = await _save(id, user, {"inspection": i}, f"{'Re-inspection' if hist and len(hist) > len(d['inspection'].get('history') or []) else 'Inspection type'}: {OPT_LABEL[body.method]}",
+                      "Recommended automatically" if body.method == "waiver" else None)
+    if body.method != "self":
+        await notify(await _backoffice_for(d), "pir_insp_chosen", id, f"{d['number']}: {OPT_LABEL[body.method]}" + (" (auto-approved)" if body.method == "waiver" else " — action needed"),
+                     f"{d.get('agent_name')} · {d['quote']['insurer']}", f"/issuance/{id}", skip=user.id)
+    return res
+
+
+@router.post("/issuance/{id}/inspection/vendor", response_model=IssuanceRequest)
+async def vendor_update(id: str, body: VendorIn, user: User = Depends(staff)):
+    d = await _load(id, user)
+    i = d["inspection"]
+    if i.get("method") != "vendor" or i["status"] not in ("vendor_pending", "vendor_arranged"):
+        raise HTTPException(status_code=409, detail="This request is not waiting for a vendor inspection")
+    now = now_utc()
+    due = (now + timedelta(hours=body.tat_hours)).isoformat() if body.tat_hours else None
+    vendor = {**body.model_dump(), "tat_due": due, "by_name": user.full_name, "at": now.isoformat()}
+    res = await _save(id, user, {"inspection.vendor": vendor, "inspection.status": "vendor_arranged"}, f"Vendor inspection: {body.status_text}",
+                      " · ".join(x for x in [body.vendor_name, f"TAT {body.tat_hours:g} h" if body.tat_hours else None] if x) or None)
+    await notify([d["agent_id"]], "pir_vendor", id, f"{d['number']}: vendor inspection — {body.status_text}", f"TAT {body.tat_hours:g} h" if body.tat_hours else "", f"/issuance/{id}", skip=user.id)
+    return res
+
+
+@router.post("/issuance/{id}/inspection/outcome", response_model=IssuanceRequest)
+async def inspection_outcome(id: str, body: OutcomeIn, user: User = Depends(staff)):
+    d = await _load(id, user)
+    i = d["inspection"]
+    if i["status"] not in ("photos_submitted", "link_sent", "vendor_arranged", "vendor_pending"):
+        raise HTTPException(status_code=409, detail="The inspection is not done yet — nothing to recommend")
+    why = (body.reason or "").strip()
+    if not body.recommended and len(why) < 3:
+        raise HTTPException(status_code=400, detail="Enter the reason it is Not Recommended")
+    now = _now()
+    sets = {"inspection.outcome": "recommended" if body.recommended else "not_recommended", "inspection.outcome_reason": why or None, "inspection.outcome_by_name": user.full_name,
+            "inspection.outcome_at": now, "inspection.status": "completed" if body.recommended else "not_recommended"}
+    if body.recommended:
+        sets |= {"inspection.completed_by_name": user.full_name, "inspection.completed_at": now, "inspection.remarks": why or None}
+    res = await _save(id, user, sets, f"Inspection {'Recommended' if body.recommended else 'Not Recommended'}", why or None)
+    await notify([d["agent_id"]], "pir_insp_outcome", id, f"{d['number']}: inspection {'Recommended — record the payment' if body.recommended else 'Not Recommended'}",
+                 why, f"/issuance/{id}", skip=user.id)
+    return res
+
+
+PROOF = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf"}
+
+
+@router.post("/issuance/{id}/payment-proof", response_model=IssuanceRequest)
+async def record_payment(id: str, mode: str = Form(...), amount: Optional[float] = Form(None), date_: Optional[str] = Form(None, alias="date"),
+                         received_by: Optional[str] = Form(None), reference: Optional[str] = Form(None), file: Optional[UploadFile] = File(None), user: User = Depends(workers)):
+    """Partner → Backoffice payment: Cheque (cheque copy) · On-spot (payment screenshot) · Cash (amount, date, received by)."""
+    d = await _load(id, user)
+    _editable(d)
+    if mode not in ("Cheque", "On-spot", "Cash"):
+        raise HTTPException(status_code=400, detail="Payment mode must be Cheque, On-spot or Cash")
+    if amount is not None and amount <= 0:
+        raise HTTPException(status_code=400, detail="Enter a valid amount")
+    pay = {"mode": mode, "amount": amount, "date": (date_ or "")[:10] or None, "received_by": (received_by or "").strip() or None, "reference": (reference or "").strip() or None,
+           "recorded_by_name": user.full_name, "recorded_at": _now(), "proof_name": None}
+    if mode == "Cash":
+        if not (amount and pay["date"] and pay["received_by"]):
+            raise HTTPException(status_code=400, detail="For Cash enter the amount, date and who received it")
+    else:
+        if not file:
+            raise HTTPException(status_code=400, detail="Upload the cheque copy" if mode == "Cheque" else "Upload the on-spot payment screenshot")
+        mime = file.content_type if file.content_type in PROOF else {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".pdf": "application/pdf"}.get(Path(file.filename or "").suffix.lower())
+        if mime not in PROOF:
+            raise HTTPException(status_code=415, detail="Upload a PDF, JPG or PNG")
+        data = await file.read()
+        if not data or len(data) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="File is empty or larger than 15 MB")
+        path = object_path(d["agent_id"], f"payment/{uuid.uuid4()}", PROOF[mime])
+        await put_object(path, data, mime)
+        pay |= {"proof_name": (file.filename or "proof")[:120], "proof_path": path, "proof_mime": mime}
+    res = await _save(id, user, {"payment": pay}, f"Payment recorded · {mode}", " · ".join(x for x in [f"₹{amount:,.0f}" if amount else None, pay["date"], pay["received_by"], pay["proof_name"]] if x) or None)
+    await notify(await _backoffice_for(d), "pir_payment", id, f"{d['number']}: payment recorded ({mode})", f"{d.get('agent_name')} · {d['quote']['insurer']}", f"/issuance/{id}", skip=user.id)
+    return res
+
+
+@router.get("/issuance/{id}/payment-proof")
+async def payment_proof(id: str, user: User = Depends(current_user)):
+    p = (await _load(id, user)).get("payment") or {}
+    if not p.get("proof_path"):
+        raise HTTPException(status_code=404, detail="No payment proof uploaded")
+    data, _ = await get_object(p["proof_path"])
+    return Response(content=data, media_type=p.get("proof_mime") or "application/octet-stream",
+                    headers={"Content-Disposition": f'inline; filename="{"".join(c for c in p.get("proof_name") or "proof" if c.isalnum() or c in "._- ")}"'})
+
+
 # ---------------- submit ----------------
 @router.post("/issuance/{id}/submit", response_model=IssuanceRequest)
 async def submit(id: str, user: User = Depends(workers)):
@@ -326,9 +466,17 @@ async def submit(id: str, user: User = Depends(workers)):
         miss.append("customer name")
     if not (c.get("mobile") or "").strip():
         miss.append("customer mobile")
-    if not (v.get("reg_no") or v.get("rto_code")):
+    if not (v.get("reg_no") or v.get("rto_code") or v.get("source") == "quick"):  # Quick Quote: Backoffice reads the vehicle from the RC / final policy
         miss.append("registration no. / RTO")
-    if i["status"] == "undecided":
+    if i["status"] in ("choose", "not_recommended"):
+        miss.append("inspection type (choose one)" if i["status"] == "choose" else "re-inspection (inspection was Not Recommended)")
+    elif i["status"] in ("vendor_pending", "vendor_arranged"):
+        miss.append("vendor inspection result from Backoffice")
+    elif i["status"] in ("photos_submitted", "link_sent") and v.get("policy_expired") is not None:
+        miss.append("inspection result (Recommended) from Backoffice")
+    elif i.get("outcome") == "recommended" and not (d.get("payment") or {}).get("mode"):
+        miss.append("payment to Backoffice (Cheque copy / On-spot screenshot / Cash)")
+    elif i["status"] == "undecided":
         miss.append("inspection decision (Backoffice to confirm with the insurer)")
     elif i["status"] not in INSP_OK and i["status"] != "photos_submitted":
         miss.append({"photos_pending": f"inspection photos ({i['min_photos']}–{i['max_photos']})", "link_requested": "insurer inspection (link not sent yet)",

@@ -57,7 +57,7 @@ const OTHER: { slot: DocSlot; label: string }[] = [
   { slot: "fitness", label: "Fitness Certificate" }, { slot: "permit", label: "Permit" }, { slot: "puc", label: "PUC" },
   { slot: "invoice", label: "Invoice" }, { slot: "other", label: "Other Supporting Documents" },
 ];
-export const SLOT_LABEL: Record<DocSlot, string> = { rc_front: "RC Front", rc_back: "RC Back", previous_policy: "Previous Insurance", fitness: "Fitness Certificate", permit: "Permit",
+export const SLOT_LABEL: Record<DocSlot, string> = { rc_front: "RC Front", rc_back: "RC Back", previous_policy: "Previous Insurance", kyc: "KYC", fitness: "Fitness Certificate", permit: "Permit",
   puc: "PUC", invoice: "Invoice", inspection: "Inspection", other: "Other Supporting Document" };
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png";
 const OK_TYPES = ["application/pdf", "image/jpeg", "image/png"];
@@ -116,7 +116,7 @@ export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicl
 
   return (
     <div className="space-y-2" data-testid="quote-docs-panel">
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Drop testId="docs-rc" title="A. RC Documents" hint="RC Front · RC Back" onFiles={(f) => upload("rc_front", f)}>
           <div className="mt-1 flex gap-1">
             {(["rc_front", "rc_back"] as DocSlot[]).map((s) => (
@@ -127,7 +127,8 @@ export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicl
           </div>
         </Drop>
         <Drop testId="docs-previous" title="B. Previous Insurance" hint="Previous Insurance Policy PDF / Image" onFiles={(f) => upload("previous_policy", f)} />
-        <Drop testId="docs-other" title="C. Other Documents" hint="Fitness / Permit / PUC / Invoice / Other" onFiles={(f) => upload(otherSlot, f)}>
+        <Drop testId="docs-kyc" title="C. KYC" hint="PAN / Aadhaar / GST — PDF / Image" onFiles={(f) => upload("kyc", f)} />
+        <Drop testId="docs-other" title="D. Other Documents" hint="Fitness / Permit / PUC / Invoice / Other" onFiles={(f) => upload(otherSlot, f)}>
           <div className="mt-1 flex items-center gap-1">
             <select data-testid="docs-other-type" value={otherSlot} onChange={(e) => setOtherSlot(e.target.value as DocSlot)} className="h-7 rounded border border-[#BFD3F2] bg-white px-1 text-[11px]">
               {OTHER.map((o) => <option key={o.slot} value={o.slot}>{o.label}</option>)}

@@ -10,6 +10,7 @@ import { apiGetBlob, apiPost, apiPut, apiDelete, apiUpload, apiGet } from "@/lib
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { PirDocuments, PirFinalPolicy } from "@/components/PirFinalPolicy";
+import { InspectionChooser, InspectionOutcome, PaymentToBackoffice, VendorInspection } from "@/components/PirInspectionFlow";
 import type { CustomerIn, InspDecideIn, InspPhoto, InspStatus, IssuanceRequest, LinkIn, Payment, RemarksIn, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -18,6 +19,8 @@ export const INSP: Record<InspStatus, { label: string; cls: string }> = {
   photos_pending: { label: "Photos pending", cls: "bg-amber-100 text-amber-800" }, photos_submitted: { label: "Photos submitted", cls: "bg-blue-100 text-blue-700" },
   link_requested: { label: "Insurer link requested", cls: "bg-amber-100 text-amber-800" }, link_sent: { label: "Insurer link sent", cls: "bg-blue-100 text-blue-700" },
   completed: { label: "Inspection completed", cls: "bg-green-100 text-green-700" },
+  choose: { label: "Choose inspection type", cls: "bg-orange-100 text-orange-800" }, vendor_pending: { label: "Vendor to be arranged", cls: "bg-amber-100 text-amber-800" },
+  vendor_arranged: { label: "Vendor inspection in progress", cls: "bg-blue-100 text-blue-700" }, not_recommended: { label: "Not Recommended", cls: "bg-red-100 text-red-700" },
 };
 
 function Thumb({ pirId, p, onRemove }: { pirId: string; p: InspPhoto; onRemove?: () => void }) {
@@ -40,7 +43,7 @@ export default function IssuanceDetail() {
   const { id = "" } = useParams();
   const me = useOutletContext<User>();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["issuance", id], queryFn: () => apiGet<IssuanceRequest>(`/issuance/${id}`) });
+  const q = useQuery({ queryKey: ["issuance", id], queryFn: () => apiGet<IssuanceRequest>(`/issuance/${id}`), refetchInterval: 20_000 });  // Backoffice updates appear without a reload
   const done = (r: IssuanceRequest) => { qc.setQueryData(["issuance", id], r); qc.invalidateQueries({ queryKey: ["notifications"] }); };
   const err = (e: unknown) => toast.error(errorMessage(e));
   const staff = me.role === "admin" || me.role === "backoffice";
@@ -87,7 +90,8 @@ export default function IssuanceDetail() {
   const i = d.inspection;
   const editable = d.status === "confirmed";
   const n = i.photos.length;
-  const v = d.vehicle as Record<string, string | number | null>;
+  const v = d.vehicle as Record<string, string | number | boolean | null>;
+  const quick = v.policy_expired != null;  // Quick Quote flow: partner chooses the type; Backoffice marks Recommended / Not Recommended
   const waText = encodeURIComponent(`Dear ${d.customer.name ?? "Customer"}, please complete the vehicle inspection for ${v.reg_no ?? ""} using the ${d.quote.insurer} link: ${link.link_url ?? ""}`);
   const waNo = (link.sent_to ?? "").replace(/\D/g, "").replace(/^(\d{10})$/, "91$1");
 
@@ -108,7 +112,7 @@ export default function IssuanceDetail() {
             <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px] sm:grid-cols-4">
               {([["Policy type", d.quote.policy_type], ["IDV", inr(d.quote.idv)], ["OD premium", inr(d.quote.od_premium)], ["TP premium", inr(d.quote.tp_premium)], ["Add-ons", inr(d.quote.addon_premium)],
                 ["GST", inr(d.quote.gst)], ["Total premium", inr(d.quote.total_premium)], ["Covers", d.quote.covers.join(", ") || "—"], ["Customer", d.customer.name], ["Reg. No.", v.reg_no ?? v.rto_code],
-                ["Product", v.product_code ?? v.product_type], ["Previous expiry", v.previous_policy_expiry ?? "—"]] as [string, unknown][]).map(([k, x]) => (
+                ["Product", v.product_code ?? v.product_type], quick ? ["Policy expired", v.policy_expired ? "Yes" : "No"] : ["Previous expiry", v.previous_policy_expiry ?? "—"]] as [string, unknown][]).map(([k, x]) => (
                 <div key={k}><dt className="text-[11px] text-muted-foreground">{k}</dt><dd className={cn("font-medium", k === "Total premium" && "font-mono text-base font-bold")}>{String(x ?? "—")}</dd></div>))}
             </dl>
           </section>
@@ -117,6 +121,13 @@ export default function IssuanceDetail() {
             <h3 className="mb-1 flex items-center gap-2 font-semibold"><ShieldCheck className="size-4 text-[#1D4ED8]" /> Inspection requirement</h3>
             <p className="mb-3 text-[13px] text-[#475569]" data-testid="pir-inspection-reason">{i.reason}</p>
 
+            {(i.status === "choose" || i.status === "not_recommended") && (editable && !(staff && me.id !== d.agent_id && me.role !== "admin")
+              ? <InspectionChooser pir={d} onChange={done} />
+              : <p className="rounded-lg bg-orange-50 p-3 text-[13px] text-orange-800" data-testid="pir-insp-waiting-partner">{i.status === "not_recommended" ? `Not Recommended: ${i.outcome_reason} — waiting for the partner to ask for a re-inspection.` : "Waiting for the partner to choose the inspection type."}</p>)}
+            {i.outcome && <p data-testid="pir-insp-outcome-badge" className={cn("mb-2 inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold", i.outcome === "recommended" ? "bg-green-100 text-green-700" : "bg-red-100 text-red-700")}>
+              {i.outcome === "recommended" ? "Recommended" : "Not Recommended"}{i.outcome_by_name ? ` · ${i.outcome_by_name}` : ""}{i.outcome_reason ? ` · ${i.outcome_reason}` : ""}</p>}
+            {i.method === "vendor" && i.status !== "not_recommended" && <VendorInspection pir={d} staff={staff} onChange={done} />}
+            {i.method === "waiver" && <p className="text-[13px] text-green-700" data-testid="pir-insp-waiver"><CheckCircle2 className="mr-1 inline size-4" />Inspection waiver — approved automatically.</p>}
             {i.status === "undecided" && (staff ? (
               <div className="flex flex-wrap items-end gap-2 rounded-lg bg-amber-50 p-3" data-testid="pir-decide">
                 <div className="min-w-56 flex-1 space-y-1"><Label className="text-xs">What did the insurer confirm?</Label><Input data-testid="pir-decide-reason" value={decideWhy} onChange={(e) => setDecideWhy(e.target.value)} placeholder="e.g. Insurer UW confirmed by phone" /></div>
@@ -124,7 +135,7 @@ export default function IssuanceDetail() {
                   <Button key={l} size="sm" variant="outline" data-testid={`pir-decide-${m ?? "none"}`} disabled={decideWhy.trim().length < 3 || decide.isPending} onClick={() => decide.mutate({ method: m, reason: decideWhy })}>{l}</Button>))}
               </div>) : <p className="rounded-lg bg-amber-50 p-3 text-[13px] text-amber-800">Backoffice is confirming the inspection requirement with {d.quote.insurer}.</p>)}
 
-            {i.method === "self" && (
+            {i.method === "self" && i.status !== "not_recommended" && (
               <div data-testid="pir-self-inspection">
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <b className="text-sm">Inspection photos</b><span className="text-xs text-muted-foreground">(min {i.min_photos} – max {i.max_photos})</span>
@@ -157,7 +168,7 @@ export default function IssuanceDetail() {
               </div>
             )}
 
-            {i.method === "app" && (
+            {i.method === "app" && i.status !== "not_recommended" && (
               <div className="space-y-2" data-testid="pir-app-inspection">
                 <p className="rounded-lg bg-[#EFF6FF] p-2 text-[13px] text-[#1E40AF]">{d.quote.insurer} inspects only through its own app / link — self-inspection photos are not accepted.</p>
                 {i.link && <p className="text-[13px]" data-testid="pir-link-info"><Link2 className="mr-1 inline size-3.5" />{i.link.link_url && <a href={i.link.link_url} target="_blank" rel="noreferrer" className="text-[#1D4ED8] underline">{i.link.link_url}</a>} {i.link.reference && `· ref ${i.link.reference}`} · {i.link.delivery} · {i.link.by_name}</p>}
@@ -167,7 +178,7 @@ export default function IssuanceDetail() {
                     <div className="space-y-1"><Label className="text-xs">Insurer reference no.</Label><Input data-testid="pir-link-ref" value={link.reference ?? ""} onChange={(e) => setLink({ ...link, reference: e.target.value })} /></div>
                     <div className="space-y-1"><Label className="text-xs">Sent via</Label>
                       <select data-testid="pir-link-via" value={link.sent_via} onChange={(e) => setLink({ ...link, sent_via: e.target.value as LinkIn["sent_via"] })} className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
-                        {["WhatsApp", "SMS", "Email", "Phone call", "Insurer sent directly"].map((x) => <option key={x}>{x}</option>)}
+                        {["In app", "WhatsApp", "SMS", "Email", "Phone call", "Insurer sent directly"].map((x) => <option key={x}>{x}</option>)}
                       </select></div>
                     <div className="space-y-1"><Label className="text-xs">Sent to (customer)</Label><Input data-testid="pir-link-to" value={link.sent_to ?? ""} onChange={(e) => setLink({ ...link, sent_to: e.target.value })} /></div>
                     <div className="flex flex-wrap justify-end gap-2 sm:col-span-2">
@@ -179,7 +190,8 @@ export default function IssuanceDetail() {
               </div>
             )}
 
-            {staff && (i.status === "link_sent" || i.status === "photos_submitted") && (
+            {staff && quick && (["link_sent", "photos_submitted", "vendor_arranged", "vendor_pending"] as InspStatus[]).includes(i.status) && <InspectionOutcome pir={d} onChange={done} />}
+            {staff && !quick && (i.status === "link_sent" || i.status === "photos_submitted") && (
               <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-green-50 p-3" data-testid="pir-insp-complete">
                 <div className="min-w-56 flex-1 space-y-1"><Label className="text-xs">Insurer confirmation remarks</Label><Input data-testid="pir-insp-remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} /></div>
                 <Button data-testid="pir-insp-complete-button" disabled={complete.isPending} onClick={() => complete.mutate({ remarks: remarks || null })} className="bg-[#16A34A] text-white hover:bg-[#15803D]">Mark inspection completed</Button>
@@ -195,7 +207,8 @@ export default function IssuanceDetail() {
               <Input data-testid="pir-email" placeholder="Email" disabled={!editable} value={cust.email ?? ""} onChange={(e) => setCust({ ...cust, email: e.target.value })} />
               {editable && <Button size="sm" variant="outline" data-testid="pir-contact-save" onClick={() => saveCust.mutate(cust)}>Save contact</Button>}
             </div>
-            <div className="space-y-2">
+            {quick ? <PaymentToBackoffice pir={d} editable={editable && (i.outcome === "recommended" || i.status === "not_required")} onChange={done} />
+              : <div className="space-y-2">
               <h3 className="font-semibold">Payment details (if applicable)</h3>
               <select data-testid="pir-pay-mode" disabled={!editable} value={pay.mode ?? ""} onChange={(e) => setPay({ ...pay, mode: e.target.value || null })} className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
                 <option value="">Not yet / not applicable</option>{["Online (insurer payment link)", "Cheque", "Bank transfer / UPI", "Cash", "Float / CD account"].map((x) => <option key={x}>{x}</option>)}
@@ -203,7 +216,7 @@ export default function IssuanceDetail() {
               <Input data-testid="pir-pay-ref" placeholder="Reference / UTR / cheque no." disabled={!editable} value={pay.reference ?? ""} onChange={(e) => setPay({ ...pay, reference: e.target.value || null })} />
               <Input data-testid="pir-pay-amount" type="number" placeholder="Amount" disabled={!editable} value={pay.amount ?? ""} onChange={(e) => setPay({ ...pay, amount: e.target.value ? Number(e.target.value) : null })} />
               {editable && <Button size="sm" variant="outline" data-testid="pir-pay-save" onClick={() => savePay.mutate(pay)}>Save payment</Button>}
-            </div>
+            </div>}
           </section>
 
           <PirDocuments pir={d} />

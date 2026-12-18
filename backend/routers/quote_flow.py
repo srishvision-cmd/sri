@@ -195,7 +195,7 @@ async def get_bundle(id: str, user: User = Depends(current_user)):
 async def add_file(id: str, slot: str = Form(...), replace_id: str = Form(""), file: UploadFile = File(...),
                    user: User = Depends(workers)):
     b = await _load_bundle(id, user)
-    if slot not in ("rc_front", "rc_back", "previous_policy", "fitness", "permit", "puc", "invoice", "inspection", "other"):
+    if slot not in ("rc_front", "rc_back", "previous_policy", "kyc", "fitness", "permit", "puc", "invoice", "inspection", "other"):
         raise HTTPException(status_code=400, detail="Unknown document type")
     if len(b.get("files", [])) >= 20 and not replace_id:
         raise HTTPException(status_code=400, detail="Up to 20 documents per quotation")
@@ -286,11 +286,13 @@ async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
     v = body.vehicle or {}
     if not v.get("product_type"):
         raise HTTPException(status_code=400, detail="Select the Product Category")
-    if not (v.get("reg_no") or v.get("rto_code")):
+    if not (v.get("reg_no") or v.get("rto_code") or v.get("source") == "quick"):  # Quick Quote Request: Backoffice reads the vehicle from the RC
         raise HTTPException(status_code=400, detail="Enter the Registration No. or RTO Code")
+    if v.get("source") == "quick" and not body.preferred_insurers:
+        raise HTTPException(status_code=400, detail="Select at least one insurance company")
     nb = len((await _load_bundle(body.bundle_id, user)).get("files") or []) if body.bundle_id else 0
     if not nb:
-        raise HTTPException(status_code=400, detail="Please upload at least one supporting document (RC / Previous Insurance / Other Documents) before submitting the Quote Request.")
+        raise HTTPException(status_code=400, detail="Please upload at least one supporting document (RC / Previous Insurance / KYC / Other Documents) before submitting the Quote Request.")
     now = _now()
     doc = {"id": str(uuid.uuid4()), "number": await _number(), "agent_id": agent_id, "agent_name": agent["full_name"], "branch": agent.get("branch"),
            "created_by_id": user.id, "created_by_name": user.full_name, "bundle_id": body.bundle_id, "customer": body.customer.model_dump(), "vehicle": v,
@@ -365,7 +367,7 @@ async def edit_qr(id: str, body: QRDetailsIn, user: User = Depends(workers)):
     return _qr_out(await _load_qr(id, user))
 
 
-DOC_LABEL = {"rc_front": "RC Front", "rc_back": "RC Back", "previous_policy": "Previous Insurance Policy", "invoice": "Vehicle Invoice", "fitness": "Fitness Certificate",
+DOC_LABEL = {"rc_front": "RC Front", "rc_back": "RC Back", "previous_policy": "Previous Insurance Policy", "kyc": "KYC", "invoice": "Vehicle Invoice", "fitness": "Fitness Certificate",
              "permit": "Permit", "puc": "PUC", "inspection": "Inspection document", "other": "Other Supporting Document"}
 
 
@@ -499,6 +501,8 @@ async def add_quote(id: str, insurer: str = Form(...), total_premium: str = Form
         sets["status"] = "working"
     await db.quote_requests.update_one({"id": id}, {"$set": sets, "$push": {"quotes": row, "timeline": _ev(user, f"Insurer quotation added · {row['insurer']}",
                                                                                                           remarks=f"Total ₹{total:,.0f}", ref=row["file_name"])}})
+    await notify([d["agent_id"], d["created_by_id"]], "qr_quote_added", f"{id}:{qid}", f"{d['number']}: {row['insurer']} quotation ₹{total:,.0f}",
+                 f"For {d['customer']['name']} — open to compare and finalise", f"/quote-requests/{id}", skip=user.id)
     return _qr_out(await _load_qr(id, user))
 
 
@@ -561,8 +565,8 @@ async def select_quote(id: str, body: QRSelectIn, user: User = Depends(workers))
     d = await _load_qr(id, user)
     if user.role != "agent" and user.id != d["created_by_id"] and user.role != "admin":
         raise HTTPException(status_code=403, detail="Only the requesting partner can select the quotation")
-    if d["status"] != "completed":
-        raise HTTPException(status_code=409, detail="Quotations can be selected once Backoffice marks the request completed")
+    if d["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="This request is cancelled")
     q = next((x for x in d.get("quotes", []) if x["id"] == body.quote_id), None)
     if not q:
         raise HTTPException(status_code=404, detail="Quotation not found")

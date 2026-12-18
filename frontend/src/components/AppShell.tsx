@@ -39,7 +39,7 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/portals", label: "Insurer Portals & OTP", icon: Globe, roles: ["admin", "agent", "backoffice"], testId: "nav-portals" },
   { to: "/outstanding", label: "Partner Outstanding", icon: Wallet, roles: ["admin", "agent", "backoffice"], testId: "nav-outstanding" },
   { to: "/cheques", label: "Cheque Status", icon: Wallet, roles: ["admin", "agent", "backoffice", "accounts"], testId: "nav-cheques" },
-  { to: "/calculator", label: "New Quotation", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
+  { to: "/calculator", label: "Quick Quote Request", icon: CalcIcon, roles: ["admin", "agent", "backoffice"], testId: "nav-calculator" },
   { to: "/quote-requests", label: "Quote Requests", icon: Inbox, roles: ["admin", "agent", "backoffice"], testId: "nav-quote-requests" },
   { to: "/policy-queue", label: "Policy Queue", icon: ListChecks, roles: ["admin", "agent", "backoffice"], testId: "nav-policy-queue" },
   { to: "/inspection-rules", label: "Inspection Rules", icon: ShieldCheck, roles: ["admin"], testId: "nav-inspection-rules" },
@@ -82,6 +82,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/calculator\/quotes/, "Quote List"],
   [/^\/calculator\/masters/, "Calculator Masters"],
   [/^\/calculator\/analysis/, "Quote Analysis"],
+  [/^\/calculator$/, "Quick Quote Request"],
   [/^\/calculator/, "Motor Insurance Calculator"],
   [/^\/my-rates/, "Commission Rates"],
 ];

@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-DocSlot = Literal["rc_front", "rc_back", "previous_policy", "fitness", "permit", "puc", "invoice", "inspection", "other"]
+DocSlot = Literal["rc_front", "rc_back", "previous_policy", "kyc", "fitness", "permit", "puc", "invoice", "inspection", "other"]
 QRStatus = Literal["open", "working", "info_needed", "completed", "cancelled"]
 
 
