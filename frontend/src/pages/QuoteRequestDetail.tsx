@@ -88,7 +88,8 @@ export default function QuoteRequestDetail() {
               <div><span className="text-[11px] text-muted-foreground">Preferred companies</span><div>{d.preferred_insurers.join(", ") || "Any"}</div></div>
               <div><span className="text-[11px] text-muted-foreground">Add-ons needed</span><div>{d.addons.join(", ") || "—"}</div></div>
             </div>
-            {d.remarks && <p className="mt-2 rounded bg-[#F8FAFC] p-2 text-[13px]"><span className="text-[11px] text-muted-foreground">Requirements: </span>{d.remarks}</p>}
+            {d.remarks && <p className="mt-2 rounded bg-[#F8FAFC] p-2 text-[13px]"><span className="text-[11px] text-muted-foreground">Remarks: </span>{d.remarks}</p>}
+            {!!d.missing_docs?.length && <p className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-[12px] text-amber-800" data-testid="qr-missing-docs"><b>Not uploaded (optional for this product):</b> {d.missing_docs.join(", ")}</p>}
           </section>
 
           {d.bundle_id && (

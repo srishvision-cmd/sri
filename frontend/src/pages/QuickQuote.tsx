@@ -15,7 +15,7 @@ import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { eligibleList } from "@/lib/types";
 import { QR_STATUS } from "@/pages/QuoteRequests";
-import type { CalcMeta, CalcProduct, DocBundle, QRPage, QuoteRequest, QuoteRequestIn, User } from "@/lib/types";
+import type { CalcMeta, CalcProduct, DocBundle, QRPage, QuoteRequest, QuoteRequestIn, User, DocRules, DocSlot } from "@/lib/types";
 
 const BADGE: Record<string, string> = { open: "bg-[#DBEAFE] text-[#1D4ED8]", working: "bg-[#EDE9FE] text-[#5B21B6]", info_needed: "bg-[#FEF3C7] text-[#92400E]",
   completed: "bg-[#DCFCE7] text-[#15803D]", cancelled: "bg-[#E2E8F0] text-[#475569]" };
@@ -35,6 +35,11 @@ export default function QuickQuote() {
   const [sub, setSub] = useState("");
   const [insurers, setInsurers] = useState<string[]>([]);
   const [expired, setExpired] = useState(false);
+  const [mobile, setMobile] = useState("");
+  const [email, setEmail] = useState("");
+  const [regNo, setRegNo] = useState("");
+  const [remarks, setRemarks] = useState("");
+  const rulesQ = useQuery({ queryKey: ["doc-rules"], queryFn: () => apiGet<DocRules>("/doc-rules") });
   const [bundleId, setBundleId] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
   const docs = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId });
@@ -50,10 +55,17 @@ export default function QuickQuote() {
   };
   const insurerOpts = product ? (meta.data?.insurers ?? []).map((i) => i.name).filter((n) => okFor(n, sub)) : [];
   const nDocs = docs.data?.files.length ?? 0;
-  const err = staff && !agentId ? "Select the partner" : name.trim().length < 2 ? "Enter the customer name" : !product ? "Select the product"
-    : subs.length && !sub ? "Select the product type" : !insurers.length ? "Select at least one insurance company" : !nDocs ? DOC_ERR : null;
+  const have = new Set((docs.data?.files ?? []).map((f) => f.slot));
+  const rule = product ? rulesQ.data?.rules[sub] ?? rulesQ.data?.rules[product] : undefined;  // product-wise document requirements (Admin)
+  const hasSlot = (s: string) => (s === "rc" ? have.has("rc_front") || have.has("rc_back") : have.has(s as DocSlot));
+  const reqMissing = (rule?.required ?? []).filter((s) => !hasSlot(s)).map((s) => rulesQ.data?.slots[s] ?? s);
+  const badMobile = mobile.trim() !== "" && !/^[6-9]\d{9}$/.test(mobile.replace(/\D/g, "").slice(-10));
+  const badEmail = email.trim() !== "" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const err = staff && !agentId ? "Select the partner" : name.trim().length < 2 ? "Enter the customer name" : badMobile ? "Enter a valid 10-digit mobile number" : badEmail ? "Enter a valid email address"
+    : !product ? "Select the product" : subs.length && !sub ? "Select the product type" : !insurers.length ? "Select at least one insurance company" : !nDocs ? DOC_ERR
+    : reqMissing.length ? `Upload the required document(s): ${reqMissing.join(", ")}` : null;
 
-  const reset = () => { setName(""); setProduct(""); setSub(""); setInsurers([]); setExpired(false); setBundleId(null); setTried(false); };
+  const reset = () => { setName(""); setMobile(""); setEmail(""); setRegNo(""); setRemarks(""); setProduct(""); setSub(""); setInsurers([]); setExpired(false); setBundleId(null); setTried(false); };
   const send = useMutation({
     mutationFn: (b: QuoteRequestIn) => apiPost<QuoteRequest>("/quote-requests", b),
     onSuccess: (r) => { toast.success(`Quote Request ${r.number} sent to Backoffice`); reset(); qc.invalidateQueries({ queryKey: ["quote-requests"] }); qc.invalidateQueries({ queryKey: ["notifications"] }); },
@@ -62,8 +74,9 @@ export default function QuickQuote() {
   const submit = () => {
     setTried(true);
     if (err) { toast.error(err); return; }
-    send.mutate({ agent_id: staff ? agentId : null, bundle_id: bundleId, customer: { name: name.trim(), mobile: null, email: null, customer_type: "Individual" },
-      vehicle: { source: "quick", product_type: product, product_code: sub || null, vehicle_status: "Registered", policy_expired: expired }, preferred_insurers: insurers, addons: [], remarks: null, priority: "Normal" });
+    send.mutate({ agent_id: staff ? agentId : null, bundle_id: bundleId, customer: { name: name.trim(), mobile: mobile.replace(/\D/g, "").slice(-10) || null, email: email.trim() || null, customer_type: "Individual" },
+      vehicle: { source: "quick", product_type: product, product_code: sub || null, vehicle_status: "Registered", policy_expired: expired, reg_no: regNo.replace(/[^A-Za-z0-9]/g, "").toUpperCase() || null },
+      preferred_insurers: insurers, addons: [], remarks: remarks.trim() || null, priority: "Normal" });
   };
   const box = "nx-card p-5";
 
@@ -84,6 +97,12 @@ export default function QuickQuote() {
               options={(agents.data ?? []).map((a) => ({ value: a.id, label: `${a.full_name} (${a.username})` }))} /></div>}
           <div className="space-y-1"><Label htmlFor="qq-name">Customer name *</Label>
             <Input id="qq-name" data-testid="qq-customer-name" className={cn(tried && name.trim().length < 2 && "border-red-500")} value={name} onChange={(e) => setName(e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="qq-mobile">Customer mobile</Label>
+            <Input id="qq-mobile" inputMode="tel" data-testid="qq-customer-mobile" placeholder="10-digit mobile" className={cn(tried && badMobile && "border-red-500")} value={mobile} onChange={(e) => setMobile(e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="qq-email">Customer email</Label>
+            <Input id="qq-email" type="email" data-testid="qq-customer-email" placeholder="name@example.com" className={cn(tried && badEmail && "border-red-500")} value={email} onChange={(e) => setEmail(e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="qq-reg">Registration No. (if available)</Label>
+            <Input id="qq-reg" data-testid="qq-reg-no" placeholder="TN09AB1234" className="uppercase" value={regNo} onChange={(e) => setRegNo(e.target.value)} /></div>
           <div className="space-y-1"><Label>Product *</Label>
             <SimpleSelect testId="qq-product" className="w-full" value={product} onChange={(x) => { setProduct(x as CalcProduct); setSub(""); setInsurers([]); }} placeholder="Select product"
               options={(meta.data?.products ?? []).map((p) => ({ value: p, label: p }))} /></div>
@@ -99,12 +118,19 @@ export default function QuickQuote() {
                   className={cn("flex-1 transition-colors duration-150", expired === b ? "bg-[#1D3FD1] font-semibold text-white" : "bg-white text-[#334155] hover:bg-[#F1F5F9]")}>{b ? "Yes" : "No"}</button>))}
             </div>
             {expired && <span className="block text-[11px] text-[#B45309]" data-testid="qq-expired-note">Inspection type is chosen after you finalise a quote.</span>}</div>
+          <div className="space-y-1 sm:col-span-2"><Label htmlFor="qq-remarks">Remarks</Label>
+            <Input id="qq-remarks" data-testid="qq-remarks" placeholder="Anything Backoffice should know (optional)" value={remarks} onChange={(e) => setRemarks(e.target.value)} /></div>
         </div>
       </section>
 
       <section className={box} data-testid="qq-docs">
         <h3 className="mb-3 flex items-center gap-2 font-semibold text-[#0F2747]"><span className="grid size-6 place-items-center rounded-full bg-[#1D3FD1] text-xs text-white">2</span> Upload documents — RC / Previous Insurance / KYC / Other</h3>
-        <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={staff ? agentId : me.id} product={product || null} vehicleStatus="Registered" />
+        {rule && <div className="mb-3 flex flex-wrap items-center gap-1.5 text-[12px]" data-testid="qq-doc-rules">
+          <span className="font-semibold text-[#0B1B3F]">Documents for {sub || product}:</span>
+          {rule.required.map((s) => <span key={s} data-testid={`qq-doc-req-${s}`} className={cn("rounded-full px-2 py-0.5 font-medium", hasSlot(s) ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700")}>{hasSlot(s) ? "✓" : "•"} {rulesQ.data?.slots[s] ?? s} · required</span>)}
+          {rule.optional.map((s) => <span key={s} data-testid={`qq-doc-opt-${s}`} className={cn("rounded-full px-2 py-0.5", hasSlot(s) ? "bg-emerald-50 text-emerald-700" : "bg-[#F1F5F9] text-[#475569]")}>{hasSlot(s) ? "✓" : "○"} {rulesQ.data?.slots[s] ?? s} · optional</span>)}
+        </div>}
+        <QuoteDocsPanel bundleId={bundleId} setBundleId={setBundleId} agentId={staff ? agentId : me.id} product={product || null} vehicleStatus="Registered" hideChecklist={!!rule} maxMb={rulesQ.data?.max_upload_mb ?? 15} />
         <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
           {tried && err && <span className="text-xs text-red-600" data-testid="qq-error">{err}</span>}
           <span className="text-xs text-muted-foreground" data-testid="qq-doc-count">{nDocs} document(s) uploaded</span>

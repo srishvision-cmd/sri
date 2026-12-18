@@ -2620,7 +2620,7 @@ export interface RateChangeAlert {
 export interface AlertReadIn { ids: string[] }
 
 // ---- Quotation workflow Phase 1 — mirrors backend/models/quote_flow.py ----
-export type DocSlot = "rc_front" | "rc_back" | "previous_policy" | "kyc" | "fitness" | "permit" | "puc" | "invoice" | "inspection" | "other";
+export type DocSlot = "rc_front" | "rc_back" | "previous_policy" | "kyc" | "pan" | "aadhaar" | "staff_bus_permit" | "fitness" | "permit" | "puc" | "invoice" | "inspection" | "other";
 export type QRStatus = "open" | "working" | "info_needed" | "completed" | "cancelled";
 export interface DocFile { id: string; slot: DocSlot; file_name: string; size: number; mime: string; ocr_status: "none" | "pending" | "done" | "failed"; ocr_error: string | null; doc_type: string | null; uploaded_at: string; uploaded_by_name: string | null }
 export interface OcrField { key: string; label: string; group: "vehicle" | "previous" | "other"; value: string | null; original: string | null; confidence: number | null; source: string | null; corrected: boolean; missing: boolean; uncertain: boolean }
@@ -2638,7 +2638,7 @@ export interface QRSelectIn { quote_id: string }
 export interface QRStatusIn { remarks?: string | null }
 export interface DocsRequestIn { slots: DocSlot[]; note?: string | null }
 export interface QuoteRequest {
-  id: string; number: string; requested_docs: DocSlot[]; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
+  id: string; number: string; requested_docs: DocSlot[]; missing_docs: string[]; agent_id: string; agent_name: string | null; branch: string | null; created_by_id: string; created_by_name: string; bundle_id: string | null;
   customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks: string | null; priority: "Normal" | "High"; status: QRStatus;
   assigned_to_id: string | null; assigned_to_name: string | null; assigned_at: string | null; quotes: InsurerQuoteFile[]; selected_quote_id: string | null; selected_at: string | null;
   selected_by_name: string | null; messages: QRMessage[]; timeline: TimelineEvent[]; created_at: string; updated_at: string;
@@ -2714,3 +2714,6 @@ export interface QueuePage { items: QueueRow[]; total: number; page: number; pag
 export interface Handlers { names: string[]; can_process: boolean }
 export interface BrokerDefault { broker_id: string | null; broker_name: string | null; required: boolean }
 export interface ManualMoveIn { policy_numbers: string[]; month: string; reason: string }
+
+export interface DocRule { required: string[]; optional: string[] }
+export interface DocRules { rules: Record<string, DocRule>; slots: Record<string, string>; max_upload_mb: number }

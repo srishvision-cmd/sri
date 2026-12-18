@@ -18,12 +18,13 @@ from fastapi.responses import Response
 
 from lib.auth import current_user, require_roles
 from lib.dates import today_iso
+from lib import doc_rules
 from lib.db import db
 from lib.notify import notify
 from lib.ocr import extract_motor_doc, extract_vehicle_doc
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
-from models.quote_flow import (DocsRequestIn, BundleIn, DocBundle, FieldsIn, InsurerQuoteFile, Notification, NotificationList, NotifReadIn, QRDetailsIn, QRMessageIn,
+from models.quote_flow import (DocsRequestIn, BundleIn, DocRule, DocRules, DocBundle, FieldsIn, InsurerQuoteFile, Notification, NotificationList, NotifReadIn, QRDetailsIn, QRMessageIn,
                                QRPage, QRRow, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, QuoteRequestIn)
 from models.user import User
 
@@ -60,13 +61,27 @@ def _ev(user: User, event: str, frm: Optional[str] = None, to: Optional[str] = N
     return {"at": _now(), "by_name": user.full_name, "role": user.role, "event": event, "from_status": frm, "to_status": to, "remarks": remarks, "ref": ref}
 
 
-async def _read_upload(f: UploadFile) -> tuple[bytes, str]:
-    mime = f.content_type if f.content_type in MIME else EXT.get(Path(f.filename or "").suffix.lower())
-    if mime not in MIME:
-        raise HTTPException(status_code=415, detail="Upload a PDF, JPG, JPEG, PNG or WEBP file")
+SIGNATURE = {"application/pdf": (b"%PDF",), "image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",), "image/webp": (b"RIFF",)}
+
+
+def _sniff(data: bytes) -> Optional[str]:
+    """Real file type from its first bytes (any file name is accepted; the category picked + this check decide)."""
+    head = data[:1024].lstrip()
+    for mime, sigs in SIGNATURE.items():
+        if any(head.startswith(s) for s in sigs) and (mime != "image/webp" or data[8:12] == b"WEBP"):
+            return mime
+    return None
+
+
+async def _read_upload(f: UploadFile, max_bytes: int = MAX) -> tuple[bytes, str]:
     data = await f.read()
-    if not data or len(data) > MAX:
-        raise HTTPException(status_code=400, detail="File is empty or larger than 15 MB")
+    if not data:
+        raise HTTPException(status_code=400, detail="The file is empty")
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=400, detail=f"File is larger than {max_bytes // (1024 * 1024)} MB")
+    mime = _sniff(data)  # content decides, not the file name or the browser's claim
+    if mime not in MIME:
+        raise HTTPException(status_code=415, detail="This file is not a real PDF, JPG, JPEG or PNG — please upload the original document")
     return data, mime
 
 
@@ -196,11 +211,11 @@ async def get_bundle(id: str, user: User = Depends(current_user)):
 async def add_file(id: str, slot: str = Form(...), replace_id: str = Form(""), file: UploadFile = File(...),
                    user: User = Depends(workers)):
     b = await _load_bundle(id, user)
-    if slot not in ("rc_front", "rc_back", "previous_policy", "kyc", "fitness", "permit", "puc", "invoice", "inspection", "other"):
+    if slot not in ("rc_front", "rc_back", "previous_policy", "kyc", "pan", "aadhaar", "staff_bus_permit", "fitness", "permit", "puc", "invoice", "inspection", "other"):
         raise HTTPException(status_code=400, detail="Unknown document type")
     if len(b.get("files", [])) >= 20 and not replace_id:
         raise HTTPException(status_code=400, detail="Up to 20 documents per quotation")
-    data, mime = await _read_upload(file)
+    data, mime = await _read_upload(file, (await doc_rules.load())["max_upload_mb"] * 1024 * 1024)
     if mime not in ("application/pdf", "image/jpeg", "image/png"):
         raise HTTPException(status_code=415, detail="Upload a PDF, JPG, JPEG or PNG file")
     fid = str(uuid.uuid4())
@@ -291,13 +306,19 @@ async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
         raise HTTPException(status_code=400, detail="Enter the Registration No. or RTO Code")
     if v.get("source") == "quick" and not body.preferred_insurers:
         raise HTTPException(status_code=400, detail="Select at least one insurance company")
-    nb = len((await _load_bundle(body.bundle_id, user)).get("files") or []) if body.bundle_id else 0
-    if not nb:
+    files = (await _load_bundle(body.bundle_id, user)).get("files") or [] if body.bundle_id else []
+    if not files:
         raise HTTPException(status_code=400, detail="Please upload at least one supporting document (RC / Previous Insurance / KYC / Other Documents) before submitting the Quote Request.")
+    missing_optional: list[str] = []
+    if v.get("source") == "quick":  # product-wise required documents (Admin settings); optional ones never block
+        req_missing, missing_optional = doc_rules.check(doc_rules.rule_for((await doc_rules.load())["rules"], v.get("product_type"), v.get("product_code")),
+                                                        {f["slot"] for f in files})
+        if req_missing:
+            raise HTTPException(status_code=400, detail=f"Upload the required document(s) for this product: {', '.join(req_missing)}")
     now = _now()
     doc = {"id": str(uuid.uuid4()), "number": await _number(), "agent_id": agent_id, "agent_name": agent["full_name"], "branch": agent.get("branch"),
            "created_by_id": user.id, "created_by_name": user.full_name, "bundle_id": body.bundle_id, "customer": body.customer.model_dump(), "vehicle": v,
-           "preferred_insurers": body.preferred_insurers, "addons": body.addons, "remarks": (body.remarks or "").strip() or None, "priority": body.priority,
+           "preferred_insurers": body.preferred_insurers, "addons": body.addons, "remarks": (body.remarks or "").strip() or None, "priority": body.priority, "missing_docs": missing_optional,
            "status": "open", "assigned_to_id": None, "assigned_to_name": None, "assigned_at": None, "quotes": [], "selected_quote_id": None,
            "selected_at": None, "selected_by_name": None, "messages": [], "timeline": [_ev(user, "Quote request submitted", None, "open", body.remarks)],
            "created_at": now, "updated_at": now}
@@ -621,3 +642,20 @@ async def vehicle_image(make: str, model: str, product_type: str = "", user: Use
     if not data:
         raise HTTPException(status_code=404, detail="Vehicle picture is not available right now")
     return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ---------------- product-wise document requirements (Admin settings) ----------------
+@router.get("/doc-rules", response_model=DocRules)
+async def get_doc_rules(_: User = Depends(current_user)):
+    d = await doc_rules.load()
+    return DocRules(rules=d["rules"], slots=doc_rules.SLOTS, max_upload_mb=d["max_upload_mb"])
+
+
+@router.put("/doc-rules", response_model=DocRules)
+async def put_doc_rules(body: DocRules, user: User = Depends(require_roles("admin"))):
+    bad = {s for r in body.rules.values() for s in [*r.required, *r.optional] if s not in doc_rules.SLOTS}
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Unknown document type: {', '.join(sorted(bad))}")
+    await db.settings.update_one({"id": "doc_rules"}, {"$set": {"id": "doc_rules", "rules": {k: r.model_dump() for k, r in body.rules.items()},
+                                                               "max_upload_mb": body.max_upload_mb, "updated_by": user.full_name, "updated_at": _now()}}, upsert=True)
+    return await get_doc_rules(user)

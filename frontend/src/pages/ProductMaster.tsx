@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SimpleSelect } from "@/components/SimpleSelect";
+import { DocRulesEditor } from "@/components/DocRulesEditor";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
@@ -109,6 +110,7 @@ export default function ProductMaster() {
           </tbody>
         </table>
       </div>
+      <DocRulesEditor />
       {edit && <EditDialog row={edit === "new" ? null : edit} types={list.data?.types ?? []} onClose={() => setEdit(null)} onDone={done} />}
       {merge && <MergeDialog row={merge} rows={(list.data?.rows ?? []).filter((r) => r.active && (r.id ?? r.name) !== merge.id)} onClose={() => setMerge(null)} onDone={done} />}
     </div>

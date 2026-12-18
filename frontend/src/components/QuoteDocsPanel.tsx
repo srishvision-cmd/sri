@@ -54,10 +54,10 @@ export function DocChecklist({ product, vehicleStatus, files }: { product: CalcP
 }
 
 const OTHER: { slot: DocSlot; label: string }[] = [
-  { slot: "fitness", label: "Fitness Certificate" }, { slot: "permit", label: "Permit" }, { slot: "puc", label: "PUC" },
+  { slot: "staff_bus_permit", label: "Staff Bus Permit" }, { slot: "fitness", label: "Fitness Certificate" }, { slot: "permit", label: "Permit" }, { slot: "puc", label: "PUC" },
   { slot: "invoice", label: "Invoice" }, { slot: "other", label: "Other Supporting Documents" },
 ];
-export const SLOT_LABEL: Record<DocSlot, string> = { rc_front: "RC Front", rc_back: "RC Back", previous_policy: "Previous Insurance", kyc: "KYC", fitness: "Fitness Certificate", permit: "Permit",
+export const SLOT_LABEL: Record<DocSlot, string> = { rc_front: "RC Front", rc_back: "RC Back", previous_policy: "Previous Insurance", kyc: "KYC", pan: "PAN", aadhaar: "Aadhaar", staff_bus_permit: "Staff Bus Permit", fitness: "Fitness Certificate", permit: "Permit",
   puc: "PUC", invoice: "Invoice", inspection: "Inspection", other: "Other Supporting Document" };
 const ACCEPT = ".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png";
 const OK_TYPES = ["application/pdf", "image/jpeg", "image/png"];
@@ -80,8 +80,9 @@ function Drop({ testId, title, hint, onFiles, children }: { testId: string; titl
 }
 
 /** Upload Documents – RC / Previous Insurance / Other Documents (normal upload: stored and attached to the Quote Request — no AI reading). */
-export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicleStatus }: {
+export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicleStatus, hideChecklist = false, maxMb = 15 }: {
   bundleId: string | null; setBundleId: (id: string) => void; agentId: string; product?: CalcProduct | null; vehicleStatus?: string | null;
+  hideChecklist?: boolean; maxMb?: number;  // Quick Quote shows the Admin document rules instead of the generic checklist
 }) {
   const qc = useQueryClient();
   const bundle = useQuery({ queryKey: ["quote-docs", bundleId], queryFn: () => apiGet<DocBundle>(`/quote-docs/${bundleId}`), enabled: !!bundleId });
@@ -127,8 +128,16 @@ export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicl
           </div>
         </Drop>
         <Drop testId="docs-previous" title="B. Previous Insurance" hint="Previous Insurance Policy PDF / Image" onFiles={(f) => upload("previous_policy", f)} />
-        <Drop testId="docs-kyc" title="C. KYC" hint="PAN / Aadhaar / GST — PDF / Image" onFiles={(f) => upload("kyc", f)} />
-        <Drop testId="docs-other" title="D. Other Documents" hint="Fitness / Permit / PUC / Invoice / Other" onFiles={(f) => upload(otherSlot, f)}>
+        <Drop testId="docs-kyc" title="C. KYC" hint="PAN · Aadhaar (drop = PAN)" onFiles={(f) => upload("pan", f)}>
+          <div className="mt-1 flex gap-1">
+            {(["pan", "aadhaar"] as DocSlot[]).map((s) => (
+              <label key={s} className="cursor-pointer rounded border border-[#BFD3F2] bg-white px-2 py-0.5 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#EFF6FF]" data-testid={`docs-${s}-browse`}>
+                {SLOT_LABEL[s]}<input type="file" multiple accept={ACCEPT} hidden data-testid={`docs-${s}-input`} onChange={(e) => { upload(s, [...(e.target.files ?? [])]); e.target.value = ""; }} />
+              </label>
+            ))}
+          </div>
+        </Drop>
+        <Drop testId="docs-other" title="D. Other Documents" hint="Staff Bus Permit / Fitness / Permit / PUC / Invoice / Other" onFiles={(f) => upload(otherSlot, f)}>
           <div className="mt-1 flex items-center gap-1">
             <select data-testid="docs-other-type" value={otherSlot} onChange={(e) => setOtherSlot(e.target.value as DocSlot)} className="h-7 rounded border border-[#BFD3F2] bg-white px-1 text-[11px]">
               {OTHER.map((o) => <option key={o.slot} value={o.slot}>{o.label}</option>)}
@@ -139,8 +148,8 @@ export function QuoteDocsPanel({ bundleId, setBundleId, agentId, product, vehicl
           </div>
         </Drop>
       </div>
-      <DocChecklist product={product} vehicleStatus={vehicleStatus} files={(b?.files ?? []).map((f) => f.slot)} />
-      <p className="text-[11px] text-[#64748B]">PDF, JPG, JPEG or PNG · up to 15 MB each. Drag files onto a box or browse — RC drops go to RC Front; use the buttons for the back.</p>
+      {!hideChecklist && <DocChecklist product={product} vehicleStatus={vehicleStatus} files={(b?.files ?? []).map((f) => f.slot)} />}
+      <p className="text-[11px] text-[#64748B]">PDF, JPG, JPEG or PNG · up to {maxMb} MB each. Drag files onto a box or browse — RC drops go to RC Front; use the buttons for the back.</p>
       {(b?.files.length || busy > 0) ? (
         <ul className="divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0] bg-white" data-testid="docs-file-list">
           {b?.files.map((f) => (

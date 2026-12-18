@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
-DocSlot = Literal["rc_front", "rc_back", "previous_policy", "kyc", "fitness", "permit", "puc", "invoice", "inspection", "other"]
+DocSlot = Literal["rc_front", "rc_back", "previous_policy", "kyc", "pan", "aadhaar", "staff_bus_permit", "fitness", "permit", "puc", "invoice", "inspection", "other"]
 QRStatus = Literal["open", "working", "info_needed", "completed", "cancelled"]
 
 
@@ -142,6 +142,7 @@ class QuoteRequest(BaseModel):
     id: str
     number: str
     requested_docs: List[DocSlot] = []  # documents Backoffice asked the partner for (cleared as each is uploaded)
+    missing_docs: List[str] = []  # optional documents for the product not uploaded at submission (shown to Backoffice)
     agent_id: str
     agent_name: Optional[str] = None
     branch: Optional[str] = None
@@ -219,3 +220,14 @@ class NotificationList(BaseModel):
 
 class NotifReadIn(BaseModel):
     ids: List[str] = []  # empty = all mine
+
+
+class DocRule(BaseModel):
+    required: List[str] = []
+    optional: List[str] = []
+
+
+class DocRules(BaseModel):
+    rules: dict[str, DocRule]
+    slots: dict[str, str] = {}
+    max_upload_mb: int = Field(15, ge=1, le=50)
