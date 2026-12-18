@@ -520,8 +520,10 @@ async def requeue_stuck_ocr() -> None:
 async def meta(_: User = Depends(current_user)):
     insurers = sorted(i for i in await db.policies.distinct("fields.insurer", NOT_DELETED) if i)
     products = [p for ps in PRODUCT_TYPES.values() for p in ps]  # Product Master names only — never raw OCR text
+    custom = [d["name"] async for d in db.product_master.find({"merged_into": None, "active": True}, {"_id": 0, "name": 1}).sort("name", 1)]
+    products += custom
     return Meta(branches=BRANCHES, lobs=LOBS, age_buckets=AGE_BUCKETS, cover_types=COVER_TYPES, vehicle_classes=VEHICLE_CLASSES, payment_modes=PAYMENT_MODES,
-                product_categories=PRODUCT_CATEGORIES, insurers=insurers, products=products)
+                product_categories=[*PRODUCT_CATEGORIES, *custom], insurers=insurers, products=products)
 
 
 @router.post("/policies/upload", response_model=Policy)

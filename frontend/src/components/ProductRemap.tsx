@@ -19,7 +19,7 @@ export function ProductRemap() {
   const apply = useMutation({
     mutationFn: () => apiPost<ProductRemapResult>("/policies/product-remap", { ids: ready.map((r) => r.id) }),
     onSuccess: (r) => {
-      for (const k of ["product-remap", "policies", "outstanding"]) qc.invalidateQueries({ queryKey: [k] });
+      for (const k of ["product-remap", "policies", "outstanding", "product-master", "meta"]) qc.invalidateQueries({ queryKey: [k] });
       toast.success(`${r.updated} polic${r.updated === 1 ? "y" : "ies"} mapped to the Product Master`);
       setOpen(false);
     },
@@ -30,14 +30,14 @@ export function ProductRemap() {
     <>
       <div data-testid="product-remap-banner" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
         <span className="flex items-center gap-2"><AlertTriangle className="size-4 shrink-0 text-amber-500" />
-          {list.length} polic{list.length === 1 ? "y has" : "ies have"} a product that is not in the Product Master{ready.length ? ` — ${ready.length} can be mapped automatically` : ""}.</span>
+          {list.length} polic{list.length === 1 ? "y has" : "ies have"} a product that is not in the Product Master{ready.length ? ` — ${ready.length} can be mapped automatically${ready.some((r) => r.new_product) ? ` (${new Set(ready.filter((r) => r.new_product).map((r) => r.suggested)).size} new product${new Set(ready.filter((r) => r.new_product).map((r) => r.suggested)).size === 1 ? "" : "s"})` : ""}` : ""}.</span>
         <Button size="sm" variant="outline" onClick={() => setOpen(true)} data-testid="product-remap-open"><Wand2 className="size-3.5" /> Review mapping</Button>
       </div>
       <Dialog open={open} onOpenChange={(o) => !apply.isPending && setOpen(o)}>
         <DialogContent data-testid="product-remap-dialog" className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle className="font-heading">Map products to the Product Master</DialogTitle>
-            <DialogDescription>Preview — nothing changes until you apply. Rows without a confident match stay flagged; open the policy and pick the product there.</DialogDescription>
+            <DialogDescription>Preview — nothing changes until you apply. A product name with no confident match is added to the Product Master (same name for case / spelling variants) and the policy is mapped to it. Duplicates can be merged later in Administration → Product Master.</DialogDescription>
           </DialogHeader>
           <div className="overflow-x-auto rounded-lg border border-border">
             <table className="w-full text-xs">
@@ -51,7 +51,9 @@ export function ProductRemap() {
                     <td className="px-2 py-1.5">{r.insurer ?? "—"}</td>
                     <td className="px-2 py-1.5">{r.raw_product ?? "—"}</td>
                     <td className="px-2 py-1.5 text-amber-700">{r.current ?? "none"}</td>
-                    <td className="px-2 py-1.5 font-semibold">{r.suggested ? <span className="text-emerald-700">{r.suggested}</span> : <span className="text-red-600">No confident match — map by hand</span>}</td>
+                    <td className="px-2 py-1.5 font-semibold">{!r.suggested ? <span className="text-red-600" data-testid={`product-remap-none-${r.id}`}>No product name on the document — open the policy</span>
+                      : r.new_product ? <span className="text-[#1D3FD1]" data-testid={`product-remap-new-${r.id}`}>{r.suggested} <span className="ml-1 rounded-full bg-[#EEF2FF] px-1.5 py-0.5 text-[10px] font-semibold">New · {r.product_type}</span></span>
+                      : <span className="text-emerald-700">{r.suggested}</span>}</td>
                   </tr>
                 ))}
               </tbody>

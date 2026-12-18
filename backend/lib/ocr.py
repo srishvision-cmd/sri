@@ -92,6 +92,15 @@ def _coerce(key: str, value):
 
 
 async def extract_policy(file_path: str, mime: str, session_id: str) -> tuple[dict, dict]:
+    """OCR + Product Master: a product name with no confident built-in match is matched to (or creates) a Product Master product."""
+    fields, confidence = await _extract_policy_raw(file_path, mime, session_id)
+    if fields.get("product_category") in (None, "", "Others") and fields.get("product_name"):
+        from lib.product_master import resolve
+        fields["product_category"] = await resolve(fields["product_name"], fields.get("lob")) or fields.get("product_category")
+    return fields, confidence
+
+
+async def _extract_policy_raw(file_path: str, mime: str, session_id: str) -> tuple[dict, dict]:
     """Run OCR on a worker thread with its own event loop.
 
     The LLM SDK does blocking work (file encoding, sync HTTP inside LiteLLM) that would otherwise

@@ -6,6 +6,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, SerializationInfo, computed_field, model_serializer, model_validator
 
 from models.commission import CommissionResult
+from lib.product_master import custom_names  # Product Master products (admin / auto-created) are valid products
 from models.common import UtcDatetime, now_utc
 
 PaymentMode = Literal["Cash", "Online", "Cheque", "Partial Payment", "Net of Commission"]
@@ -243,7 +244,7 @@ def derive_fields(f: dict) -> dict:
     f["vehicle_age_years"] = age
     f["vehicle_age_bucket"] = age_bucket(age) if age is not None else None
     f["business_type"] = normalise_business_type(f.get("business_type"))
-    if f.get("product_category") not in PRODUCT_CATEGORIES or f.get("product_category") == "PCV - Others":
+    if (f.get("product_category") not in PRODUCT_CATEGORIES and f.get("product_category") not in custom_names()) or f.get("product_category") == "PCV - Others":
         f["product_category"] = product_category(f, hint, is_motor)  # "PCV - Others" from OCR → re-check seats / usage
     return f
 

@@ -1703,8 +1703,28 @@ export interface ProductRemapRow {
   insurer: string | null;
   raw_product: string | null; // product text as printed on the document
   current: string | null;
-  suggested: string | null; // null = no confident match → map by hand on the policy
+  suggested: string | null; // null = no product name on the document to map from
+  new_product: boolean; // created in the Product Master on apply
+  product_type: string | null;
+  lob: string | null;
 }
+
+export interface ProductMasterRow {
+  id: string | null; // null = built-in commission product (read-only)
+  name: string;
+  product_type: string;
+  active: boolean;
+  builtin: boolean;
+  source: "builtin" | "auto" | "admin" | string;
+  aliases: number;
+  policies: number;
+  created_by: string | null;
+}
+export interface ProductMasterList { rows: ProductMasterRow[]; types: string[] }
+export interface ProductIn { name: string; product_type: string }
+export interface ProductPatch { name?: string | null; product_type?: string | null; active?: boolean | null }
+export interface ProductMergeIn { target: string }
+export interface ProductMergeOut { moved: number }
 
 export interface ProductRemapResult {
   updated: number;

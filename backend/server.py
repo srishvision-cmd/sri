@@ -104,6 +104,17 @@ async def _recover() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # background: index builds / network calls must never delay the server answering /health
+    from lib.product_master import refresh as refresh_product_master
+    await refresh_product_master()  # custom Product Master names → derive_fields keeps them
+
+    async def _pm_refresh_loop():  # keeps the in-memory name set current if more than one worker serves the API
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await refresh_product_master()
+            except Exception:  # noqa: BLE001
+                logger.exception("product master refresh failed")
+    app.state.pm_refresh = asyncio.create_task(_pm_refresh_loop())
     app.state.index_task = asyncio.create_task(ensure_indexes())
     app.state.warmup_task = asyncio.create_task(_warm_up())
     app.state.migrations_task = asyncio.create_task(run_migrations())
@@ -159,6 +170,8 @@ api_router.include_router(recalc_router.router)
 api_router.include_router(rule_purge_router.router)
 api_router.include_router(margin_presets_router.router)
 api_router.include_router(grid_templates_router.router)
+from routers import product_master as product_master_router  # noqa: E402
+api_router.include_router(product_master_router.router)
 api_router.include_router(product_remap_router.router)  # before policies: /policies/product-remap must not hit /policies/{id}
 api_router.include_router(payable_duplicates_router.router)
 api_router.include_router(partner_payments_router.router)

@@ -33,6 +33,7 @@ const QuoteRequests = lazy(() => import("@/pages/QuoteRequests"));
 const IssuanceDetail = lazy(() => import("@/pages/IssuanceDetail"));
 const PolicyQueue = lazy(() => import("@/pages/PolicyQueue"));
 const InspectionRules = lazy(() => import("@/pages/InspectionRules"));
+const ProductMaster = lazy(() => import("@/pages/ProductMaster"));
 const QuoteRequestDetail = lazy(() => import("@/pages/QuoteRequestDetail"));
 const CalcQuotes = lazy(() => import("@/pages/CalcQuotes"));
 const CalcMasters = lazy(() => import("@/pages/CalcMasters"));
@@ -90,6 +91,7 @@ export default function App() {
         <Route path="/policy-queue" element={<Page><PolicyQueue /></Page>} />
         <Route path="/issuance/:id" element={<Page><IssuanceDetail /></Page>} />
         <Route path="/inspection-rules" element={<AdminOnly><Page><InspectionRules /></Page></AdminOnly>} />
+        <Route path="/product-master" element={<AdminOnly><Page><ProductMaster /></Page></AdminOnly>} />
         <Route path="/quote-requests/:id" element={<Page><QuoteRequestDetail /></Page>} />
         <Route path="/calculator/quotes" element={<Page><CalcQuotes /></Page>} />
         <Route path="/calculator/analysis" element={<Page><QuoteAnalysis /></Page>} />

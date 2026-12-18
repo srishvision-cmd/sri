@@ -5,6 +5,7 @@ import re
 from typing import List, Optional
 
 from lib.dates import today_iso
+from lib.product_master import custom_names
 from models.common import now_utc
 from lib.db import db
 from models.commission import COMPONENTS, CommissionResult, RuleMiss
@@ -24,6 +25,8 @@ def _norm_rto(v) -> str:
 
 def policy_context(doc: dict, agent: Optional[dict] = None) -> dict:
     f = derive_fields(doc.get("fields") or {})
+    if f.get("product_category") in custom_names():  # Product Master (non-commission) product: rules see what they saw before mapping
+        f = {**f, "product_category": doc["product_base"] if "product_base" in doc else derive_fields({**f, "product_category": None}).get("product_category")}
     return {
         "insurer": f.get("insurer"),
         "broker_id": doc.get("broker_id"),
