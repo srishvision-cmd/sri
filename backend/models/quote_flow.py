@@ -374,6 +374,7 @@ class TrackStep(BaseModel):
 
 
 class TrackQuote(BaseModel):
+    id: str
     insurer: str
     total_premium: float
     od_premium: Optional[float] = None
@@ -396,4 +397,11 @@ class TrackOut(BaseModel):
     cancelled: bool = False
     steps: List[TrackStep]
     quotes: List[TrackQuote]
+    can_select: bool = False  # customer may pick / change until policy issuance starts
+    selected_by_customer: bool = False
     updated_at: str
+
+
+class TrackSelectIn(BaseModel):
+    quote_id: str
+    note: Optional[str] = Field(default=None, max_length=500)

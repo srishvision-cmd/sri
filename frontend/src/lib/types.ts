@@ -2745,5 +2745,6 @@ export interface DocRules { rules: Record<string, DocRule>; slots: Record<string
 
 export interface TrackLinkOut { token: string; path: string }
 export interface TrackStep { label: string; done: boolean; at: string | null }
-export interface TrackQuote { insurer: string; total_premium: number; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; idv: number | null; covers: string[]; policy_type: string | null; valid_until: string | null; selected: boolean }
-export interface TrackOut { number: string; customer_name: string; product: string | null; reg_no: string | null; status: string; cancelled: boolean; steps: TrackStep[]; quotes: TrackQuote[]; updated_at: string }
+export interface TrackQuote { id: string; insurer: string; total_premium: number; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; idv: number | null; covers: string[]; policy_type: string | null; valid_until: string | null; selected: boolean }
+export interface TrackOut { number: string; customer_name: string; product: string | null; reg_no: string | null; status: string; cancelled: boolean; steps: TrackStep[]; quotes: TrackQuote[]; can_select: boolean; selected_by_customer: boolean; updated_at: string }
+export interface TrackSelectIn { quote_id: string; note?: string | null }

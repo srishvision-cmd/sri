@@ -17,7 +17,7 @@ from lib.db import db
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
-from models.quote_flow import TrackLinkOut, TrackOut, TrackQuote, TrackStep, CalcSaveIn, CalcSaveOut, CalcSkipped, DocCheckIn, InspectionIn, QStatusIn, QuoteRequest, ShareIn, VehicleVerifyIn
+from models.quote_flow import TrackSelectIn, TrackLinkOut, TrackOut, TrackQuote, TrackStep, CalcSaveIn, CalcSaveOut, CalcSkipped, DocCheckIn, InspectionIn, QStatusIn, QuoteRequest, ShareIn, VehicleVerifyIn
 from models.user import User
 from routers.quote_flow import DOC_LABEL, MIME, OPEN_STATES, _backoffice_for, _ev, _load_qr, _now, _qr_out, _read_upload, staff, workers
 
@@ -342,14 +342,51 @@ async def revoke_track_link(id: str, user: User = Depends(workers)):
     return {"ok": True}
 
 
-@public_router.get("/track/{token}", response_model=TrackOut)
-async def track(token: str):
-    """Read-only progress for the customer: steps + quotations already shared with the partner. No documents, partner or internal data."""
+async def _by_token(token: str) -> dict:
     if len(token) < 16:
         raise HTTPException(status_code=404, detail="This tracking link is not valid")
     d = await db.quote_requests.find_one({"track_token": token}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="This tracking link is not valid or has been turned off")
+    return d
+
+
+@public_router.post("/track/{token}/select", response_model=TrackOut)
+async def track_select(token: str, body: TrackSelectIn):
+    """Customer picks one of the quotations shared with the partner (or changes the pick) until policy issuance starts.
+    Uses the same selection fields as the partner's select; the partner, creator and Backoffice are notified at once."""
+    d = await _by_token(token)
+    if d["status"] == "cancelled":
+        raise HTTPException(status_code=409, detail="This request was cancelled")
+    if await db.issuance_requests.find_one({"quote_request_id": d["id"]}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="Policy issuance has already started — please contact your advisor to change the quotation")
+    q = next((x for x in _qr_out(d).quotes if x.id == body.quote_id and x.qstatus in ("shared", "partner_selected")), None)
+    if not q:
+        raise HTTPException(status_code=404, detail="This quotation is not available")
+    if d.get("selected_quote_id") == q.id:
+        return await track(token)
+    now = _now()
+    prev = d.get("selected_quote_id")
+    if prev:
+        await db.quote_requests.update_one({"id": d["id"], "quotes.id": prev, "quotes.qstatus": "partner_selected"}, {"$set": {"quotes.$.qstatus": "shared"}})
+    await db.quote_requests.update_one({"id": d["id"], "quotes.id": q.id}, {"$set": {"quotes.$.qstatus": "partner_selected"}})
+    note = (body.note or "").strip() or None
+    ev = {"at": now, "by_name": f"Customer · {d['customer']['name']}", "role": "customer", "event": f"Customer selected quotation · {q.insurer}",
+          "from_status": None, "to_status": None, "remarks": note, "ref": None}
+    msg = {"id": str(uuid.uuid4()), "at": now, "by_id": "customer", "by_name": f"Customer · {d['customer']['name']}", "role": "agent", "kind": "note",
+           "text": f"Customer selected {q.insurer} (₹{round(q.total_premium):,}) on the tracking link." + (f" Note: {note}" if note else "")}
+    await db.quote_requests.update_one({"id": d["id"]}, {"$set": {"selected_quote_id": q.id, "selected_at": now, "selected_by_name": ev["by_name"], "selected_by_customer": True, "updated_at": now},
+                                                         "$push": {"timeline": ev, "messages": msg}})
+    to = [d["agent_id"], d["created_by_id"], *([d["assigned_to_id"]] if d.get("assigned_to_id") else await _backoffice_for(d))]
+    await notify(list(dict.fromkeys(to)), "qr_customer_selected", f"{d['id']}:{q.id}", f"{d['number']}: customer selected {q.insurer}",
+                 f"{d['customer']['name']} picked ₹{round(q.total_premium):,} — confirm and initiate policy issuance", f"/quote-requests/{d['id']}")
+    return await track(token)
+
+
+@public_router.get("/track/{token}", response_model=TrackOut)
+async def track(token: str):
+    """Read-only progress for the customer: steps + quotations already shared with the partner. No documents, partner or internal data."""
+    d = await _by_token(token)
     pir = await db.issuance_requests.find_one({"quote_request_id": d["id"]}, {"_id": 0, "created_at": 1, "stage": 1, "final.status": 1, "updated_at": 1})
     quotes = [q for q in _qr_out(d).quotes if q.qstatus in ("shared", "partner_selected")]
     ev = {t["event"]: t["at"] for t in reversed(d.get("timeline", []))}  # earliest time per event
@@ -369,7 +406,8 @@ async def track(token: str):
     reg = v.get("reg_no") or v.get("rto_code")
     return TrackOut(number=d["number"], customer_name=d["customer"]["name"], product=v.get("product_code") or v.get("product_type"),
                     reg_no=(reg[:-4] + "••••") if reg and len(reg) > 6 else reg, status=word, cancelled=cancelled, steps=steps,
-                    quotes=[TrackQuote(insurer=q.insurer, total_premium=q.total_premium, od_premium=q.od_premium, tp_premium=q.tp_premium, addon_premium=q.addon_premium,
+                    can_select=bool(quotes) and not pir and not cancelled, selected_by_customer=bool(d.get("selected_by_customer")) and bool(d.get("selected_quote_id")),
+                    quotes=[TrackQuote(id=q.id, insurer=q.insurer, total_premium=q.total_premium, od_premium=q.od_premium, tp_premium=q.tp_premium, addon_premium=q.addon_premium,
                                        gst=q.gst, idv=q.idv, covers=q.covers, policy_type=q.policy_type, valid_until=q.valid_until, selected=q.id == d.get("selected_quote_id"))
                             for q in sorted(quotes, key=lambda x: x.total_premium)],
                     updated_at=d["updated_at"])

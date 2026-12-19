@@ -1,10 +1,15 @@
+import { useState } from "react";
 import { useParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Toaster } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { CheckCircle2, Circle, ShieldCheck, XCircle } from "lucide-react";
-import { apiGet } from "@/lib/api";
+import { apiGet, apiPost } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
-import type { TrackOut } from "@/lib/types";
+import type { TrackOut, TrackSelectIn } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
 const when = (s: string | null) => (s ? new Date(s).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
@@ -14,9 +19,19 @@ export default function Track() {
   const { token = "" } = useParams();
   const q = useQuery({ queryKey: ["track", token], queryFn: () => apiGet<TrackOut>(`/track/${encodeURIComponent(token)}`), refetchInterval: 60_000, retry: false });
   const d = q.data;
+  const qc = useQueryClient();
+  const [pick, setPick] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const select = useMutation({
+    mutationFn: (b: TrackSelectIn) => apiPost<TrackOut>(`/track/${encodeURIComponent(token)}/select`, b),
+    onSuccess: (r) => { qc.setQueryData(["track", token], r); setPick(null); setNote(""); toast.success("Thank you — your advisor has been notified"); },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const chosen = d?.quotes.find((x) => x.id === pick);
 
   return (
     <div className="min-h-screen bg-[#F4F7FC]" data-testid="track-page">
+      <Toaster richColors position="top-center" />
       <header className="border-b border-[#E6ECF7] bg-white">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <span className="grid size-9 place-items-center rounded-xl bg-[#1D3FD1] text-white"><ShieldCheck className="size-5" /></span>
@@ -59,10 +74,21 @@ export default function Track() {
                   </dl>
                   {(x.policy_type || x.covers.length > 0) && <p className="mt-2 text-[12px] text-muted-foreground">{[x.policy_type, ...x.covers].filter(Boolean).join(" · ")}</p>}
                   {x.valid_until && <p className="mt-1 text-[11px] text-muted-foreground">Valid until {x.valid_until}</p>}
+                  {d.can_select && !x.selected && <Button size="sm" variant={pick === x.id ? "default" : "outline"} className="mt-3 w-full" data-testid={`track-choose-${i}`} onClick={() => setPick(x.id)}>
+                    {pick === x.id ? "Chosen — confirm below" : "Choose this quotation"}</Button>}
                 </div>
               ))}</div>
             )}
-            <p className="mt-3 text-[11px] text-muted-foreground">To choose a quotation or ask a question, please contact your insurance advisor.</p>
+            {chosen && (
+              <div className="mt-4 space-y-2 rounded-xl border border-[#93C5FD] bg-[#EFF6FF] p-4" data-testid="track-confirm">
+                <p className="text-[14px]">You are choosing <b>{chosen.insurer}</b> at <b>{inr(chosen.total_premium)}</b>. Your advisor will contact you to complete payment and policy issuance.</p>
+                <Textarea data-testid="track-note" rows={2} placeholder="Message for your advisor (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+                <div className="flex justify-end gap-2"><Button variant="outline" size="sm" data-testid="track-cancel" onClick={() => setPick(null)}>Back</Button>
+                  <Button size="sm" data-testid="track-confirm-button" disabled={select.isPending} onClick={() => select.mutate({ quote_id: chosen.id, note: note.trim() || null })}>{select.isPending ? "Sending…" : "Confirm my choice"}</Button></div>
+              </div>
+            )}
+            {d.selected_by_customer && <p className="mt-3 text-[13px] text-[#15803D]" data-testid="track-selected-note">You chose {d.quotes.find((x) => x.selected)?.insurer}. {d.can_select ? "You can still change it until your advisor starts the policy issuance." : ""}</p>}
+            <p className="mt-3 text-[11px] text-muted-foreground">{d.can_select ? "Choosing a quotation notifies your advisor straight away." : "To change the quotation or ask a question, please contact your insurance advisor."}</p>
           </section>
         </>}
       </main>

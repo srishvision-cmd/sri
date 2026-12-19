@@ -672,7 +672,7 @@ async def select_quote(id: str, body: QRSelectIn, user: User = Depends(workers))
     if prev and prev != q["id"]:  # the previously selected quote goes back to Shared
         await db.quote_requests.update_one({"id": id, "quotes.id": prev, "quotes.qstatus": "partner_selected"}, {"$set": {"quotes.$.qstatus": "shared"}})
     await db.quote_requests.update_one({"id": id, "quotes.id": q["id"]}, {"$set": {"quotes.$.qstatus": "partner_selected"}})
-    await db.quote_requests.update_one({"id": id}, {"$set": {"selected_quote_id": q["id"], "selected_at": now, "selected_by_name": user.full_name, "updated_at": now},
+    await db.quote_requests.update_one({"id": id}, {"$set": {"selected_quote_id": q["id"], "selected_at": now, "selected_by_name": user.full_name, "selected_by_customer": False, "updated_at": now},
                                                     "$push": {"timeline": _ev(user, f"Partner selected quotation · {q['insurer']}", remarks=f"Total ₹{q['total_premium']:,.0f}")}})
     to = [d.get("assigned_to_id")] if d.get("assigned_to_id") else await _backoffice_for(d)
     await notify(to, "qr_selected", id, f"{d['number']}: partner selected {q['insurer']}", f"₹{q['total_premium']:,.0f}", f"/quote-requests/{id}", skip=user.id)

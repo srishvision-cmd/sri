@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/fields";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { EligibilityIn, EligibilityRow, GcvRuleFlag, GcvRuleImportOut, BulkRateResult, CoverageRow, RuleTestOut, VehicleDetails, CalcAuditEntry, CalcInsurer, CalcInsurerIn, CalcMeta, CalcProduct, CommissionMasters, CalcSettings, MasterIn, MasterKind, MasterRow } from "@/lib/types";
 import { productLabel } from "@/lib/productNames";
+import { PaMissing } from "@/components/PaMissing";
 
 type Src = "ages" | "fuels" | "makes" | "subcats" | "covers" | "models";
 type F = { key: string; label: string; type: "text" | "number" | "bool" | "list" | "select" | "multi"; options?: string[]; src?: Src; allowNew?: boolean; show?: (form: Record<string, unknown>) => boolean };
@@ -531,7 +532,7 @@ export default function CalcMasters() {
               <TableBody>{(meta.data?.insurers ?? []).map((i) => <InsurerRow key={`${i.name}-${i.modified_at}`} i={i} />)}</TableBody></Table>
           </div>
         </TabsContent>
-        {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}>{k === "gcv_insurer_rules" && <GcvRuleTools />}<MasterTable kind={k} insurers={names} /></TabsContent>)}
+        {(Object.keys(FIELDS) as Kind[]).map((k) => <TabsContent key={k} value={k}>{k === "gcv_insurer_rules" && <GcvRuleTools />}{k === "pa_owner_rates" && meta.data && <PaMissing meta={meta.data} />}<MasterTable kind={k} insurers={names} /></TabsContent>)}
         <TabsContent value="coverage"><RateCoverage /></TabsContent>
         <TabsContent value="product-insurers">{meta.data && <Eligibility meta={meta.data} />}</TabsContent>
         <TabsContent value="pcv-matrix"><PcvMatrix /></TabsContent>
