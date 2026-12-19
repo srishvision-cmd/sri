@@ -294,7 +294,40 @@ async def remind_pending() -> dict:
     return {"users": len(per_user), "sent": sent}
 
 
+async def remind_pir_photos() -> dict:
+    """Every hour: Self Inspection photos still pending → ONE refreshed bell per partner / policy initiator (never Backoffice).
+    After 24 h pending, the partner's 'Reports to' person is told too."""
+    from routers.issuance import _photo_owners, _with_limits, _missing_views
+    owners: dict[str, list[str]] = {}
+    esc: dict[str, list[str]] = {}
+    first: dict[str, str] = {}
+    day_ago = (now_utc() - timedelta(hours=24)).isoformat()
+    async for d in db.issuance_requests.find({"status": {"$in": ["confirmed", "open"]}, "inspection.method": "self", "inspection.status": "photos_pending"},
+                                             {"_id": 0, "id": 1, "number": 1, "agent_id": 1, "agent_name": 1, "confirmed_by_id": 1, "confirmed_at": 1, "inspection": 1}):
+        i = _with_limits(d["inspection"])
+        miss = _missing_views(i)
+        line = f"{d['number']} ({len(i['photos'])}/{i['min_photos']}+" + (f", missing {', '.join(miss[:3])}" if miss else "") + ")"
+        for u in _photo_owners(d):
+            owners.setdefault(u, []).append(line)
+            first.setdefault(u, d["id"])
+        if (i.get("photo_request_at") or d.get("confirmed_at") or "") <= day_ago:
+            a = await db.users.find_one({"id": d["agent_id"]}, {"_id": 0, "reports_to_id": 1})
+            if a and a.get("reports_to_id"):
+                esc.setdefault(a["reports_to_id"], []).append(f"{d['number']} · {d.get('agent_name')}")
+                first.setdefault(a["reports_to_id"], d["id"])
+    stamp, sent = now_utc().strftime("%Y%m%d%H"), 0
+    for kind, group, title in (("pir_photos_digest", owners, "Inspection photos pending — please upload"), ("pir_photos_escalation", esc, "Partners' inspection photos pending over 24 h")):
+        for uid, lines in group.items():
+            await db.notifications.update_many({"user_id": uid, "kind": kind, "read_at": None}, {"$set": {"read_at": now_utc().isoformat()}})  # superseded, never stacked
+            sent += await notify([uid], kind, stamp, title, " · ".join(lines[:6]) + (" …" if len(lines) > 6 else ""), f"/issuance/{first[uid]}")
+    return {"owners": len(owners), "escalations": len(esc), "sent": sent}
+
+
 async def _run_safe() -> None:
+    try:
+        log.info("pir self-inspection photo reminders: %s", await remind_pir_photos())
+    except Exception:  # noqa: BLE001
+        log.exception("pir photo reminders failed")
     try:
         log.info("quote request pending reminders: %s", await remind_pending())
     except Exception:  # noqa: BLE001

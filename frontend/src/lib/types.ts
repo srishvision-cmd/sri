@@ -2682,9 +2682,12 @@ export type InspStatus = "not_required" | "undecided" | "choose" | "photos_pendi
 export interface InspectionRuleIn { insurer: string; product_type: string; condition: InspCondition; method: InspMethod; min_photos: number; max_photos: number; views: string[]; notes?: string | null; options: InspMethod[]; option_users: Record<string, string[]> }
 export interface InspectionRule extends InspectionRuleIn { id: string; updated_by_name: string | null; updated_at: string | null }
 export interface LockedQuote { insurer: string; policy_type: string | null; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number; covers: string[]; valid_until: string | null }
-export interface InspPhoto { id: string; view: string; file_name: string; uploaded_at: string }
+export interface InspPhoto { id: string; view: string; file_name: string; uploaded_at: string; uploaded_by_id: string | null; uploaded_by_name: string | null;
+  review: "accepted" | "rejected" | null; review_reason: string | null; reviewed_by_name: string | null; reviewed_at: string | null }
+export interface PhotoReviewIn { status: "accepted" | "rejected"; reason?: string | null }
+export interface PhotoReturnIn { reason: string; views: string[] }
 export interface InspLink { link_url: string | null; reference: string | null; sent_via: string | null; sent_to: string | null; delivery: string | null; by_name: string | null; at: string | null }
-export interface Inspection { method: InspMethod | null; status: InspStatus; reason: string; rule_id: string | null; min_photos: number; max_photos: number; views: string[]; photos: InspPhoto[]; link: InspLink | null; completed_by_name: string | null; completed_at: string | null; remarks: string | null;
+export interface Inspection { method: InspMethod | null; status: InspStatus; reason: string; rule_id: string | null; min_photos: number; max_photos: number; views: string[]; photos: InspPhoto[]; photo_history: Record<string, unknown>[]; photo_request: string | null; photo_request_by_name: string | null; photo_request_at: string | null; link: InspLink | null; completed_by_name: string | null; completed_at: string | null; remarks: string | null;
   vendor: VendorInfo | null; outcome: "recommended" | "not_recommended" | null; outcome_reason: string | null; outcome_by_name: string | null; outcome_at: string | null; history: Record<string, unknown>[] }
 export interface VendorInfo { vendor_name: string | null; status_text: string; tat_hours: number | null; tat_due: string | null; by_name: string | null; at: string | null }
 export interface VendorIn { vendor_name?: string | null; status_text: string; tat_hours?: number | null }
@@ -2694,7 +2697,7 @@ export interface InspOption { method: InspMethod; label: string }
 export interface Payment { mode: string | null; reference: string | null; amount: number | null; date?: string | null; received_by?: string | null; proof_name?: string | null; recorded_by_name?: string | null; recorded_at?: string | null }
 export interface ConfirmIn { source: "app" | "qr"; calc_quote_id?: string | null; insurer?: string | null; quote_request_id?: string | null; quote_id?: string | null }
 export interface IssuanceRequest {
-  id: string; number: string; source: "app" | "qr"; quote_ref: string; calc_quote_id: string | null; calc_revision: number | null; quote_request_id: string | null; agent_id: string; agent_name: string | null;
+  id: string; number: string; source: "app" | "qr"; quote_ref: string; calc_quote_id: string | null; calc_revision: number | null; quote_request_id: string | null; agent_id: string; agent_name: string | null; agent_code: string | null; confirmed_by_id: string | null;
   branch: string | null; bundle_id: string | null; customer: Record<string, string | null>; vehicle: Record<string, unknown>; quote: LockedQuote; confirmed_by_name: string; confirmed_at: string;
   inspection: Inspection; payment: Payment; status: "confirmed" | "open"; submitted_at: string | null; submitted_by_name: string | null; assigned_to_id: string | null; assigned_to_name: string | null;
   stage: PirStage | null; final: FinalPolicy;

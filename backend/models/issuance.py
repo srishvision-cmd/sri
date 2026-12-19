@@ -1,5 +1,5 @@
 """Quotation workflow Phase 2: quote confirmation → Policy Issuance Request, insurer-specific inspection (self photos 6–14 / insurer app link / none)."""
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -47,6 +47,22 @@ class InspPhoto(BaseModel):
     view: str
     file_name: str
     uploaded_at: str
+    uploaded_by_id: Optional[str] = None
+    uploaded_by_name: Optional[str] = None
+    review: Optional[Literal["accepted", "rejected"]] = None  # Backoffice verification, per photo
+    review_reason: Optional[str] = None
+    reviewed_by_name: Optional[str] = None
+    reviewed_at: Optional[str] = None
+
+
+class PhotoReviewIn(BaseModel):
+    status: Literal["accepted", "rejected"]
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+class PhotoReturnIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)  # what the partner must do (replace rejected / add more photos)
+    views: List[str] = []  # additional views requested
 
 
 class InspLink(BaseModel):
@@ -77,6 +93,10 @@ class Inspection(BaseModel):
     max_photos: int = 14
     views: List[str] = DEFAULT_VIEWS
     photos: List[InspPhoto] = []
+    photo_history: List[Dict[str, Any]] = []  # removed / replaced photos (audit; files are kept)
+    photo_request: Optional[str] = None  # Backoffice asked the partner for replacements / more photos
+    photo_request_by_name: Optional[str] = None
+    photo_request_at: Optional[str] = None
     link: Optional[InspLink] = None
     completed_by_name: Optional[str] = None
     completed_at: Optional[str] = None
@@ -133,6 +153,8 @@ class IssuanceRequest(BaseModel):
     quote_request_id: Optional[str] = None
     agent_id: str
     agent_name: Optional[str] = None
+    agent_code: Optional[str] = None  # partner login code, filled on read
+    confirmed_by_id: Optional[str] = None  # policy initiator (with the partner, the only one who uploads Self Inspection photos)
     branch: Optional[str] = None
     bundle_id: Optional[str] = None
     customer: Dict[str, Optional[str]]

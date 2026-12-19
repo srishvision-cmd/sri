@@ -15,7 +15,7 @@ from lib.auth import current_user, require_roles
 from lib.db import db
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
-from models.issuance import (DEFAULT_VIEWS, ConfirmIn, CustomerIn, InspChooseIn, InspDecideIn, InspectionRule, InspectionRuleIn, IssuanceRequest, IssuanceRow, LinkIn, OutcomeIn, Payment,
+from models.issuance import (DEFAULT_VIEWS, PhotoReturnIn, PhotoReviewIn, ConfirmIn, CustomerIn, InspChooseIn, InspDecideIn, InspectionRule, InspectionRuleIn, IssuanceRequest, IssuanceRow, LinkIn, OutcomeIn, Payment,
                              RemarksIn, VendorIn)
 from models.common import now_utc
 from models.user import User
@@ -144,7 +144,27 @@ async def _load(id: str, user: User) -> dict:
     d = await db.issuance_requests.find_one({"$and": [{"id": id}, pir_scope(user)]}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="Policy issuance request not found")
+    if not d.get("agent_code"):
+        a = await db.users.find_one({"id": d["agent_id"]}, {"_id": 0, "username": 1})
+        d["agent_code"] = (a or {}).get("username")
     return d
+
+
+def _photo_owners(d: dict) -> list[str]:
+    """Self Inspection photos belong to the partner and the user who initiated the request — never to Backoffice."""
+    return [x for x in dict.fromkeys([d["agent_id"], d.get("confirmed_by_id")]) if x]
+
+
+def _photo_owner(d: dict, user: User) -> None:
+    if user.id not in _photo_owners(d):
+        raise HTTPException(status_code=403, detail="Self Inspection photos are uploaded only by the partner / policy initiator — Backoffice verifies them")
+    if d["status"] not in ("confirmed", "open"):
+        raise HTTPException(status_code=409, detail="This request is closed")
+
+
+def _missing_views(i: dict) -> list[str]:
+    ok = {p["view"] for p in i.get("photos", []) if p.get("review") != "rejected"}
+    return [v for v in i.get("views") or [] if v not in ok]
 
 
 @router.post("/issuance", response_model=IssuanceRequest)
@@ -188,7 +208,7 @@ async def confirm_quote(body: ConfirmIn, user: User = Depends(workers)):
     insp = await decide_inspection(locked["insurer"], vehicle)
     pir = {"id": str(uuid.uuid4()), "number": await _number(), "source": body.source, "quote_ref": ref, "calc_quote_id": None, "calc_revision": None, "quote_request_id": None,
            **extra, "agent_id": agent_id, "agent_name": agent.get("full_name"), "branch": agent.get("branch"), "bundle_id": bundle_id, "customer": customer, "vehicle": vehicle,
-           "quote": locked, "confirmed_by_name": user.full_name, "confirmed_at": now, "inspection": insp, "payment": {}, "status": "confirmed", "submitted_at": None,
+           "quote": locked, "confirmed_by_id": user.id, "confirmed_by_name": user.full_name, "confirmed_at": now, "inspection": insp, "payment": {}, "status": "confirmed", "submitted_at": None,
            "submitted_by_name": None, "assigned_to_id": None, "assigned_to_name": None,
            "timeline": [_ev(user, f"Quote confirmed · {locked['insurer']} ₹{locked['total_premium']:,.0f}", None, "confirmed", f"From {ref}"),
                         _ev(user, "Inspection: " + insp["reason"])], "created_at": now, "updated_at": now}
@@ -255,15 +275,18 @@ async def decide(id: str, body: InspDecideIn, user: User = Depends(staff)):
 
 
 @router.post("/issuance/{id}/photos", response_model=IssuanceRequest)
-async def add_photo(id: str, view: str = Form(...), file: UploadFile = File(...), user: User = Depends(workers)):
+async def add_photo(id: str, view: str = Form(...), file: UploadFile = File(...), replace_id: str = Form(""), user: User = Depends(workers)):
     d = await _load(id, user)
-    _editable(d)
+    _photo_owner(d, user)
     i = _with_limits(d["inspection"])
+    old = next((p for p in i["photos"] if p["id"] == replace_id), None) if replace_id else None
+    if replace_id and not old:
+        raise HTTPException(status_code=404, detail="The photo to replace was not found")
     if i.get("method") != "self":
         raise HTTPException(status_code=400, detail="This insurer does not allow self-inspection photos")
     if i["status"] != "photos_pending":
         raise HTTPException(status_code=409, detail="Inspection photos are already submitted")
-    if len(i["photos"]) >= i["max_photos"]:
+    if not old and len(i["photos"]) >= i["max_photos"]:
         raise HTTPException(status_code=400, detail=f"Maximum {i['max_photos']} photos — remove one to add another")
     mime = file.content_type if file.content_type in IMG else {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}.get(Path(file.filename or "").suffix.lower())
     if mime not in IMG:
@@ -276,7 +299,12 @@ async def add_photo(id: str, view: str = Form(...), file: UploadFile = File(...)
     pid = str(uuid.uuid4())
     path = object_path(d["agent_id"], f"inspection/{pid}", IMG[mime])
     await put_object(path, data, mime)
-    row = {"id": pid, "view": view.strip()[:40] or "Other", "file_name": (file.filename or "photo")[:120], "uploaded_at": _now(), "storage_path": path, "mime": mime}
+    row = {"id": pid, "view": (old["view"] if old else view.strip()[:40]) or "Other", "file_name": (file.filename or "photo")[:120], "uploaded_at": _now(), "storage_path": path, "mime": mime,
+           "uploaded_by_id": user.id, "uploaded_by_name": user.full_name}
+    if old:  # replacement: the old photo goes to the audit history (file kept), the new one takes its place
+        await db.issuance_requests.update_one({"id": id}, {"$pull": {"inspection.photos": {"id": old["id"]}},
+                                                           "$push": {"inspection.photo_history": {**old, "action": "replaced", "replaced_by": pid, "at": row["uploaded_at"], "by_name": user.full_name},
+                                                                     "timeline": _ev(user, f"Inspection photo replaced · {old['view']}", None, None, old.get("review_reason"))}})
     res = await db.issuance_requests.update_one({"id": id, f"inspection.photos.{i['max_photos'] - 1}": {"$exists": False}, "inspection.status": "photos_pending"},
                                                 {"$push": {"inspection.photos": row}, "$set": {"updated_at": _now()}})
     if not res.modified_count:
@@ -287,9 +315,14 @@ async def add_photo(id: str, view: str = Form(...), file: UploadFile = File(...)
 @router.delete("/issuance/{id}/photos/{pid}", response_model=IssuanceRequest)
 async def remove_photo(id: str, pid: str, user: User = Depends(workers)):
     d = await _load(id, user)
+    _photo_owner(d, user)
     if d["inspection"]["status"] != "photos_pending":
         raise HTTPException(status_code=409, detail="Photos are already submitted")
-    await db.issuance_requests.update_one({"id": id}, {"$pull": {"inspection.photos": {"id": pid}}, "$set": {"updated_at": _now()}})
+    old = next((p for p in d["inspection"]["photos"] if p["id"] == pid), None)
+    if not old:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    await db.issuance_requests.update_one({"id": id}, {"$pull": {"inspection.photos": {"id": pid}}, "$set": {"updated_at": _now()},
+                                                       "$push": {"inspection.photo_history": {**old, "action": "removed", "at": _now(), "by_name": user.full_name}}})
     return IssuanceRequest(**await _load(id, user))
 
 
@@ -306,6 +339,7 @@ async def photo(id: str, pid: str, user: User = Depends(current_user)):
 @router.post("/issuance/{id}/photos/submit", response_model=IssuanceRequest)
 async def submit_photos(id: str, user: User = Depends(workers)):
     d = await _load(id, user)
+    _photo_owner(d, user)
     i = _with_limits(d["inspection"])
     if i.get("method") != "self" or i["status"] != "photos_pending":
         raise HTTPException(status_code=409, detail="No self-inspection photos are pending")
@@ -314,9 +348,78 @@ async def submit_photos(id: str, user: User = Depends(workers)):
         raise HTTPException(status_code=400, detail=f"Upload at least {i['min_photos']} photos ({n} uploaded)")
     if n > i["max_photos"]:
         raise HTTPException(status_code=400, detail=f"No more than {i['max_photos']} photos ({n} uploaded)")
-    res = await _save(id, user, {"inspection.status": "photos_submitted"}, f"Inspection photos submitted ({n})")
-    await notify(await _backoffice_for(d), "pir_photos", id, f"{d['number']}: inspection photos submitted", f"{n} photos · {d['quote']['insurer']}", f"/issuance/{id}", skip=user.id)
+    rej = [p["view"] for p in i["photos"] if p.get("review") == "rejected"]
+    if rej:
+        raise HTTPException(status_code=400, detail=f"Replace the rejected photo(s) first: {', '.join(rej)}")
+    miss = _missing_views(i)
+    if miss:
+        raise HTTPException(status_code=400, detail=f"Missing photo categories: {', '.join(miss)}")
+    res = await _save(id, user, {"inspection.status": "photos_submitted", "inspection.photo_request": None}, f"Inspection photos submitted ({n})")
+    await notify(list(dict.fromkeys([*([d["assigned_to_id"]] if d.get("assigned_to_id") else []), *await _backoffice_for(d)])), "pir_photos", id, f"{d['number']}: inspection photos submitted", f"{n} photos · {d['quote']['insurer']}", f"/issuance/{id}", skip=user.id)
     return res
+
+
+def _reviewable(d: dict) -> dict:
+    i = _with_limits(d["inspection"])
+    if i.get("method") != "self" or i["status"] != "photos_submitted":
+        raise HTTPException(status_code=409, detail="Photos can be verified only after the partner submits them")
+    return i
+
+
+@router.post("/issuance/{id}/photos/{pid}/review", response_model=IssuanceRequest)
+async def review_photo(id: str, pid: str, body: PhotoReviewIn, user: User = Depends(staff)):
+    d = await _load(id, user)
+    i = _reviewable(d)
+    p = next((x for x in i["photos"] if x["id"] == pid), None)
+    if not p:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    why = (body.reason or "").strip()
+    if body.status == "rejected" and len(why) < 3:
+        raise HTTPException(status_code=400, detail="Enter the rejection reason")
+    now = _now()
+    await db.issuance_requests.update_one({"id": id, "inspection.photos.id": pid}, {"$set": {"inspection.photos.$.review": body.status, "inspection.photos.$.review_reason": why or None,
+                                                                                          "inspection.photos.$.reviewed_by_name": user.full_name, "inspection.photos.$.reviewed_at": now}})
+    return IssuanceRequest(**await _load(id, user)) if body.status == "accepted" else await _save(id, user, {"updated_at": now}, f"Inspection photo rejected · {p['view']}", why)
+
+
+@router.post("/issuance/{id}/photos/review-all", response_model=IssuanceRequest)
+async def review_all(id: str, body: PhotoReviewIn, user: User = Depends(staff)):
+    """Whole set at once: Accept all, or Reject all (reason) — a rejected set goes straight back to the partner for replacement."""
+    d = await _load(id, user)
+    i = _reviewable(d)
+    why = (body.reason or "").strip()
+    if body.status == "rejected" and len(why) < 3:
+        raise HTTPException(status_code=400, detail="Enter the rejection reason")
+    now = _now()
+    photos = [{**p, "review": body.status, "review_reason": why or None, "reviewed_by_name": user.full_name, "reviewed_at": now} for p in i["photos"]]
+    if body.status == "accepted":
+        return await _save(id, user, {"inspection.photos": photos}, f"Inspection photos accepted ({len(photos)})")
+    return await _return_photos(d, user, {"inspection.photos": photos}, f"All inspection photos rejected — {why}")
+
+
+async def _return_photos(d: dict, user: User, sets: dict, text: str) -> IssuanceRequest:
+    now = _now()
+    res = await _save(d["id"], user, {**sets, "inspection.status": "photos_pending", "inspection.photo_request": text, "inspection.photo_request_by_name": user.full_name,
+                                      "inspection.photo_request_at": now}, "Inspection photos sent back to partner", text)
+    await notify(_photo_owners(d), "pir_photos_returned", f"{d['id']}:{now}", f"{d['number']}: inspection photos needed again", text[:200], f"/issuance/{d['id']}", skip=user.id)
+    return res
+
+
+@router.post("/issuance/{id}/photos/return", response_model=IssuanceRequest)
+async def return_photos(id: str, body: PhotoReturnIn, user: User = Depends(staff)):
+    """Send rejected photos back for replacement and/or request additional photo categories from the partner / initiator."""
+    d = await _load(id, user)
+    i = _reviewable(d)
+    rej = [p["view"] for p in i["photos"] if p.get("review") == "rejected"]
+    extra = [v.strip()[:40] for v in body.views if v.strip() and v.strip() not in (i.get("views") or [])]
+    if not rej and not extra and not body.reason.strip():
+        raise HTTPException(status_code=400, detail="Reject a photo or name the additional photos needed")
+    sets: dict = {}
+    if extra:
+        sets["inspection.views"] = [*(i.get("views") or []), *extra]
+        sets["inspection.max_photos"] = max(i["max_photos"], len(i["photos"]) + len(extra))
+    text = body.reason.strip() + (f" · Replace: {', '.join(rej)}" if rej else "") + (f" · Additional: {', '.join(extra)}" if extra else "")
+    return await _return_photos(d, user, sets, text)
 
 
 @router.post("/issuance/{id}/inspection/link", response_model=IssuanceRequest)
@@ -342,6 +445,8 @@ async def complete_inspection(id: str, body: RemarksIn, user: User = Depends(sta
     d = await _load(id, user)
     if d["inspection"]["status"] not in ("link_sent", "photos_submitted"):
         raise HTTPException(status_code=409, detail="Nothing to complete — the inspection link is not sent / photos are not submitted")
+    if d["inspection"].get("method") == "self" and any(p.get("review") != "accepted" for p in d["inspection"].get("photos", [])):
+        raise HTTPException(status_code=409, detail="Accept every inspection photo first (or send the rejected ones back to the partner)")
     res = await _save(id, user, {"inspection.status": "completed", "inspection.completed_by_name": user.full_name, "inspection.completed_at": _now(),
                                  "inspection.remarks": body.remarks}, "Inspection completed (insurer confirmed)", body.remarks)
     await notify([d["agent_id"]], "pir_insp_done", id, f"{d['number']}: inspection completed", body.remarks or "", f"/issuance/{id}", skip=user.id)
@@ -404,6 +509,8 @@ async def inspection_outcome(id: str, body: OutcomeIn, user: User = Depends(staf
     i = _with_limits(d["inspection"])
     if i["status"] not in ("photos_submitted", "link_sent", "vendor_arranged", "vendor_pending"):
         raise HTTPException(status_code=409, detail="The inspection is not done yet — nothing to recommend")
+    if body.recommended and i.get("method") == "self" and any(p.get("review") != "accepted" for p in i["photos"]):
+        raise HTTPException(status_code=409, detail="Accept every inspection photo first (or send the rejected ones back to the partner)")
     why = (body.reason or "").strip()
     if not body.recommended and len(why) < 3:
         raise HTTPException(status_code=400, detail="Enter the reason it is Not Recommended")
