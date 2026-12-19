@@ -35,6 +35,7 @@ const PolicyQueue = lazy(() => import("@/pages/PolicyQueue"));
 const InspectionRules = lazy(() => import("@/pages/InspectionRules"));
 const ProductMaster = lazy(() => import("@/pages/ProductMaster"));
 const QuoteRequestDetail = lazy(() => import("@/pages/QuoteRequestDetail"));
+const Track = lazy(() => import("@/pages/Track"));  // public customer tracking link (no login)
 const CalcQuotes = lazy(() => import("@/pages/CalcQuotes"));
 const CalcMasters = lazy(() => import("@/pages/CalcMasters"));
 const CalcMemory = lazy(() => import("@/pages/CalcMemory"));
@@ -64,6 +65,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/track/:token" element={<Suspense fallback={null}><Track /></Suspense>} />
       <Route element={<AppShell />}>
         <Route path="/" element={<Page><Dashboard /></Page>} />
         <Route path="/upload" element={<Page><Upload /></Page>} />

@@ -97,7 +97,10 @@ async def update_user(id: str, body: UserUpdate, admin: User = Depends(admin_onl
         raise HTTPException(status_code=400, detail="A user cannot report to themselves")
     if updates.get("reports_to_id") and not await db.users.find_one({"id": updates["reports_to_id"], "role": {"$in": ["admin", "backoffice", "accounts"]}}, {"_id": 1}):
         raise HTTPException(status_code=400, detail="'Reports to' must be an Admin / Backoffice / Accounts user")
-    for k in ("agent_group", "broker_id", "team_title", "reports_to_id"):
+    if updates.get("manager_id"):
+        if updates["manager_id"] == id or not await db.users.find_one({"id": updates["manager_id"], "role": "admin", "active": {"$ne": False}}, {"_id": 1}):
+            raise HTTPException(status_code=400, detail="Manager must be an active Admin user")
+    for k in ("agent_group", "broker_id", "team_title", "reports_to_id", "manager_id"):
         if updates.get(k) == "":
             updates[k] = None
     if "assigned_agent_ids" in updates:

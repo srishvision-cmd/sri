@@ -217,6 +217,7 @@ api_router.include_router(quote_flow_router.router)
 from routers import qr_workspace as qr_workspace_router  # noqa: E402
 api_router.include_router(qr_workspace_router.router)
 api_router.include_router(qr_workspace_router.cron_router)
+api_router.include_router(qr_workspace_router.public_router)
 api_router.include_router(issuance_router.router)
 from routers import issuance_final as issuance_final_router  # noqa: E402
 api_router.include_router(issuance_final_router.router)

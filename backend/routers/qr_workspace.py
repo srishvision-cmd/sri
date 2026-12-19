@@ -4,6 +4,7 @@ EXISTING calculator (/calculator create_quote → saved Q- quotation, same engin
 sharing selected quotations with the partner · hourly pending-work reminders (platform cron).
 No premium / commission / payment logic lives here; partner selection continues into the existing common Policy Issuance workflow."""
 import hmac
+import secrets
 import logging
 import os
 import uuid
@@ -16,12 +17,13 @@ from lib.db import db
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
 from models.common import now_utc
-from models.quote_flow import CalcSaveIn, CalcSaveOut, CalcSkipped, DocCheckIn, InspectionIn, QStatusIn, QuoteRequest, ShareIn, VehicleVerifyIn
+from models.quote_flow import TrackLinkOut, TrackOut, TrackQuote, TrackStep, CalcSaveIn, CalcSaveOut, CalcSkipped, DocCheckIn, InspectionIn, QStatusIn, QuoteRequest, ShareIn, VehicleVerifyIn
 from models.user import User
-from routers.quote_flow import DOC_LABEL, MIME, OPEN_STATES, _backoffice_for, _ev, _load_qr, _now, _qr_out, _read_upload, staff
+from routers.quote_flow import DOC_LABEL, MIME, OPEN_STATES, _backoffice_for, _ev, _load_qr, _now, _qr_out, _read_upload, staff, workers
 
 router = APIRouter(tags=["quote-workspace"])
 cron_router = APIRouter(tags=["cron"])
+public_router = APIRouter(tags=["public-tracking"])  # no login: customers open /track/<token>
 log = logging.getLogger(__name__)
 
 # vehicle fields Backoffice may verify / correct (the calculator's VehicleDetails fields)
@@ -271,6 +273,14 @@ async def remind_pending() -> dict:
             admin_pending.append(d["number"])
     sent = 0
     stamp = now_utc().strftime("%Y%m%d%H")
+    # managers (Admin, set per Backoffice user in Users & Access) get their team's pending approvals
+    team: dict[str, list[str]] = {}
+    for b in await db.users.find({"id": {"$in": list(per_user)}, "role": "backoffice", "manager_id": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "full_name": 1, "manager_id": 1}).to_list(2000):
+        if per_user[b["id"]]["approval"]:
+            team.setdefault(b["manager_id"], []).append(f"{b['full_name']} ({per_user[b['id']]['approval']})")
+    for mid, names in team.items():
+        await db.notifications.update_many({"user_id": mid, "kind": "qr_team_approval_digest", "read_at": None}, {"$set": {"read_at": now_utc().isoformat()}})  # superseded
+        sent += await notify([mid], "qr_team_approval_digest", stamp, "Your team: insurer approvals pending", " · ".join(names), "/quote-requests")
     for uid, c in per_user.items():
         parts = [f"{c['approval']} insurer approval(s) pending" if c["approval"] else "", f"{c['no_quotes']} request(s) with no quote yet" if c["no_quotes"] else "",
                  f"{c['unshared']} request(s) with quotes not shared" if c["unshared"] else ""]
@@ -311,3 +321,55 @@ async def cron_qr_pending(request: Request, background: BackgroundTasks):
     await db.cron_runs.insert_one({"id": key, "at": now_utc().isoformat()})
     background.add_task(_run_safe)
     return {"ok": True}
+
+
+# ---------------- customer tracking link (no customer login) ----------------
+@router.post("/quote-requests/{id}/track-link", response_model=TrackLinkOut)
+async def track_link(id: str, user: User = Depends(workers)):
+    """Partner / Backoffice creates (or re-reads) the request's private tracking link to send to the customer."""
+    d = await _load_qr(id, user)
+    tok = d.get("track_token")
+    if not tok:
+        tok = secrets.token_urlsafe(18)
+        await db.quote_requests.update_one({"id": id}, {"$set": {"track_token": tok}, "$push": {"timeline": _ev(user, "Customer tracking link created")}})
+    return TrackLinkOut(token=tok, path=f"/track/{tok}")
+
+
+@router.delete("/quote-requests/{id}/track-link")
+async def revoke_track_link(id: str, user: User = Depends(workers)):
+    await _load_qr(id, user)
+    await db.quote_requests.update_one({"id": id}, {"$set": {"track_token": None}, "$push": {"timeline": _ev(user, "Customer tracking link turned off")}})
+    return {"ok": True}
+
+
+@public_router.get("/track/{token}", response_model=TrackOut)
+async def track(token: str):
+    """Read-only progress for the customer: steps + quotations already shared with the partner. No documents, partner or internal data."""
+    if len(token) < 16:
+        raise HTTPException(status_code=404, detail="This tracking link is not valid")
+    d = await db.quote_requests.find_one({"track_token": token}, {"_id": 0})
+    if not d:
+        raise HTTPException(status_code=404, detail="This tracking link is not valid or has been turned off")
+    pir = await db.issuance_requests.find_one({"quote_request_id": d["id"]}, {"_id": 0, "created_at": 1, "stage": 1, "final.status": 1, "updated_at": 1})
+    quotes = [q for q in _qr_out(d).quotes if q.qstatus in ("shared", "partner_selected")]
+    ev = {t["event"]: t["at"] for t in reversed(d.get("timeline", []))}  # earliest time per event
+    first = lambda *words: next((at for e, at in sorted(ev.items(), key=lambda x: x[1]) if any(w in e for w in words)), None)  # noqa: E731
+    issued = bool(pir and (pir.get("stage") == "issued" or (pir.get("final") or {}).get("status") in ("submitted", "mis_updated", "linked")))
+    steps = [TrackStep(label="Request received", done=True, at=d["created_at"]),
+             TrackStep(label="Documents checked", done=bool(d.get("doc_checks")) or bool(d.get("vehicle_verified")), at=first("Document verified", "Vehicle data verified")),
+             TrackStep(label="Quotations being prepared", done=bool(d.get("quotes")), at=first("Premium calculated", "insurer quotation", "Insurer quotation")),
+             TrackStep(label="Quotations ready", done=bool(quotes), at=first("Quote shared with partner")),
+             TrackStep(label="Quotation selected", done=bool(d.get("selected_quote_id")), at=d.get("selected_at")),
+             TrackStep(label="Policy issuance started", done=bool(pir), at=(pir or {}).get("created_at")),
+             TrackStep(label="Policy issued", done=issued)]
+    cancelled = d["status"] == "cancelled"
+    word = "Cancelled" if cancelled else "Policy issued" if issued else "Policy issuance in progress" if pir else "Quotation selected" if d.get("selected_quote_id") \
+        else "Quotations ready" if quotes else "Preparing quotations" if d["status"] in ("working", "info_needed") or d.get("quotes") else "Request received"
+    v = d.get("vehicle_verified") or d["vehicle"]
+    reg = v.get("reg_no") or v.get("rto_code")
+    return TrackOut(number=d["number"], customer_name=d["customer"]["name"], product=v.get("product_code") or v.get("product_type"),
+                    reg_no=(reg[:-4] + "••••") if reg and len(reg) > 6 else reg, status=word, cancelled=cancelled, steps=steps,
+                    quotes=[TrackQuote(insurer=q.insurer, total_premium=q.total_premium, od_premium=q.od_premium, tp_premium=q.tp_premium, addon_premium=q.addon_premium,
+                                       gst=q.gst, idv=q.idv, covers=q.covers, policy_type=q.policy_type, valid_until=q.valid_until, selected=q.id == d.get("selected_quote_id"))
+                            for q in sorted(quotes, key=lambda x: x.total_premium)],
+                    updated_at=d["updated_at"])

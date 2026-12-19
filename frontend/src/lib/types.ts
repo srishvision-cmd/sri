@@ -8,6 +8,7 @@ export interface User {
   full_name: string;
   team_title?: string | null;
   reports_to_id?: string | null;
+  manager_id?: string | null;
   role: Role;
   branch: string | null;
   email: string | null;
@@ -47,6 +48,7 @@ export interface UserCreate {
 export interface UserUpdate {
   team_title?: string | null;
   reports_to_id?: string | null;
+  manager_id?: string | null;
   full_name?: string;
   branch?: string;
   email?: string | null;
@@ -2662,7 +2664,7 @@ export interface QuoteRequest {
   assigned_to_id: string | null; assigned_to_name: string | null; assigned_at: string | null; quotes: InsurerQuoteFile[]; selected_quote_id: string | null; selected_at: string | null;
   selected_by_name: string | null; messages: QRMessage[]; timeline: TimelineEvent[]; created_at: string; updated_at: string;
   vehicle_verified: Record<string, unknown> | null; vehicle_verified_by_name: string | null; vehicle_verified_at: string | null;
-  vehicle_history: { at: string; by_name: string; changes: Record<string, [unknown, unknown]> }[]; doc_checks: Record<string, DocCheck>; shares: QRShare[];
+  vehicle_history: { at: string; by_name: string; changes: Record<string, [unknown, unknown]> }[]; doc_checks: Record<string, DocCheck>; shares: QRShare[]; track_token: string | null;
 }
 export interface QRRow { id: string; number: string; customer_name: string; reg_no: string | null; product: string | null; agent_name: string | null; assigned_to_name: string | null; priority: string; status: QRStatus; quotes: number; selected_insurer: string | null; docs_pending: number; duplicate: boolean; created_at: string; updated_at: string }
 export interface QRPage { items: QRRow[]; total: number; counts: Record<string, number>; extra: Record<string, number> }
@@ -2740,3 +2742,8 @@ export interface ManualMoveIn { policy_numbers: string[]; month: string; reason:
 
 export interface DocRule { required: string[]; optional: string[] }
 export interface DocRules { rules: Record<string, DocRule>; slots: Record<string, string>; max_upload_mb: number }
+
+export interface TrackLinkOut { token: string; path: string }
+export interface TrackStep { label: string; done: boolean; at: string | null }
+export interface TrackQuote { insurer: string; total_premium: number; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; idv: number | null; covers: string[]; policy_type: string | null; valid_until: string | null; selected: boolean }
+export interface TrackOut { number: string; customer_name: string; product: string | null; reg_no: string | null; status: string; cancelled: boolean; steps: TrackStep[]; quotes: TrackQuote[]; updated_at: string }

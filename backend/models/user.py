@@ -26,6 +26,7 @@ class User(BaseModel):
     can_premium_recon: bool = False
     team_title: Optional[str] = None  # staff: e.g. "Motor Team Lead" (label only — no extra permissions)
     reports_to_id: Optional[str] = None  # staff: who this person reports to (gets team notifications)
+    manager_id: Optional[str] = None  # backoffice: Admin manager who also gets this user's Quote Request approval reminders
     active: bool = True
     must_change_password: bool = False  # set for temp passwords; cleared after the user picks their own
     created_at: UtcDatetime = Field(default_factory=now_utc)
@@ -60,6 +61,7 @@ class UserUpdate(BaseModel):
     can_premium_recon: Optional[bool] = None  # accounts only
     team_title: Optional[str] = None  # "" clears
     reports_to_id: Optional[str] = None  # "" clears
+    manager_id: Optional[str] = None  # "" clears; Admins only
     active: Optional[bool] = None
 
 

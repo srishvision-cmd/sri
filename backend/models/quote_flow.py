@@ -189,6 +189,7 @@ class QuoteRequest(BaseModel):
     vehicle_history: List[Dict[str, Any]] = []  # [{at, by_name, changes: {field: [old, new]}}]
     doc_checks: Dict[str, "DocCheck"] = {}  # file id → verification
     shares: List["QRShare"] = []
+    track_token: Optional[str] = None  # customer tracking link token (None = no link / turned off)
     agent_id: str
     agent_name: Optional[str] = None
     branch: Optional[str] = None
@@ -359,3 +360,40 @@ class InspectionIn(BaseModel):
 class ShareIn(BaseModel):
     quote_ids: List[str] = Field(min_length=1)
     message: Optional[str] = Field(default=None, max_length=2000)
+
+
+class TrackLinkOut(BaseModel):
+    token: str
+    path: str  # /track/<token> — the frontend builds the full URL from its own origin
+
+
+class TrackStep(BaseModel):
+    label: str
+    done: bool
+    at: Optional[str] = None
+
+
+class TrackQuote(BaseModel):
+    insurer: str
+    total_premium: float
+    od_premium: Optional[float] = None
+    tp_premium: Optional[float] = None
+    addon_premium: Optional[float] = None
+    gst: Optional[float] = None
+    idv: Optional[float] = None
+    covers: List[str] = []
+    policy_type: Optional[str] = None
+    valid_until: Optional[str] = None
+    selected: bool = False
+
+
+class TrackOut(BaseModel):
+    number: str
+    customer_name: str
+    product: Optional[str] = None
+    reg_no: Optional[str] = None
+    status: str  # customer-friendly
+    cancelled: bool = False
+    steps: List[TrackStep]
+    quotes: List[TrackQuote]
+    updated_at: str

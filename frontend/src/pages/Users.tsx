@@ -41,9 +41,10 @@ interface FormState {
   active: boolean;
   team_title: string;
   reports_to_id: string;
+  manager_id: string;
 }
 
-const BLANK: FormState = { full_name: "", role: "agent", branch: "", email: "", mobile: "", assigned_agent_ids: [], agent_group: "", broker_id: "", allowed_broker_ids: [], portal_access: true, can_partner_statements: true, can_premium_recon: false, active: true, team_title: "", reports_to_id: "" };
+const BLANK: FormState = { full_name: "", role: "agent", branch: "", email: "", mobile: "", assigned_agent_ids: [], agent_group: "", broker_id: "", allowed_broker_ids: [], portal_access: true, can_partner_statements: true, can_premium_recon: false, active: true, team_title: "", reports_to_id: "", manager_id: "" };
 
 function UserFormDialog({
   open,
@@ -80,6 +81,7 @@ function UserFormDialog({
           active: editing.active,
           team_title: editing.team_title ?? "",
           reports_to_id: editing.reports_to_id ?? "",
+          manager_id: editing.manager_id ?? "",
         }
       : BLANK,
   );
@@ -103,6 +105,7 @@ function UserFormDialog({
           active: form.active,
           team_title: form.team_title,
           reports_to_id: form.reports_to_id,
+          ...(editing.role === "backoffice" ? { manager_id: form.manager_id } : {}),
         });
         return null;
       }
@@ -191,8 +194,12 @@ function UserFormDialog({
                 <div className="space-y-1"><Label className="text-xs">Team title</Label><Input data-testid="user-form-team-title" placeholder="e.g. Motor Team Lead" value={form.team_title} onChange={(e) => set("team_title", e.target.value)} /></div>
                 <div className="space-y-1"><Label className="text-xs">Reports to</Label>
                   <select data-testid="user-form-reports-to" value={form.reports_to_id} onChange={(e) => set("reports_to_id", e.target.value)} className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
-                    <option value="">— nobody —</option>{managers.map((u) => <option key={u.id} value={u.id}>{u.full_name}{u.team_title ? ` · ${u.team_title}` : ""} ({u.role})</option>)}
+                    <option value="">— nobody —</option>{managers.map((u) => <option key={u.id} value={u.id}>{`${u.full_name}${u.team_title ? ` · ${u.team_title}` : ""} (${u.role})`}</option>)}
                   </select></div>
+                {editing.role === "backoffice" && <div className="space-y-1 sm:col-span-2"><Label className="text-xs">Manager (Admin) — also gets this user's insurer-approval reminders</Label>
+                  <select data-testid="user-form-manager" value={form.manager_id} onChange={(e) => set("manager_id", e.target.value)} className="h-9 w-full rounded-md border border-input bg-white px-2 text-sm">
+                    <option value="">— no manager —</option>{managers.filter((u) => u.role === "admin").map((u) => <option key={u.id} value={u.id}>{`${u.full_name}${u.team_title ? ` · ${u.team_title}` : ""}`}</option>)}
+                  </select></div>}
               </div>
             )}
           </div>

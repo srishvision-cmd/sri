@@ -19,6 +19,7 @@ import { DocViewer } from "@/components/DocViewer";
 import { QRWorkspace, type WsTab } from "@/components/qr/QRWorkspace";
 import { openQuoteDoc } from "@/components/qr/CompareTable";
 import { QBadge } from "@/components/qr/qrMeta";
+import { TrackLinkCard } from "@/components/qr/TrackLinkCard";
 import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
@@ -169,6 +170,8 @@ export default function QuoteRequestDetail() {
             <div className="mt-1.5 flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Assigned Backoffice</span><b data-testid="qr-status-card-assigned">{d.assigned_to_name ?? "Unassigned"}</b></div>
             <div className="mt-1.5 flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Quotations</span><b>{d.quotes.length}{d.selected_quote_id ? " · partner selected" : ""}</b></div>
           </section>
+
+          <TrackLinkCard qr={d} onChange={() => qc.invalidateQueries({ queryKey: ["quote-request", id] })} />
 
           {staff && (
             <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-reminders">
