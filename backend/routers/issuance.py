@@ -15,7 +15,7 @@ from lib.auth import current_user, require_roles
 from lib.db import db
 from lib.notify import notify
 from lib.storage import get_object, object_path, put_object
-from models.issuance import (ConfirmIn, CustomerIn, InspChooseIn, InspDecideIn, InspectionRule, InspectionRuleIn, IssuanceRequest, IssuanceRow, LinkIn, OutcomeIn, Payment,
+from models.issuance import (DEFAULT_VIEWS, ConfirmIn, CustomerIn, InspChooseIn, InspDecideIn, InspectionRule, InspectionRuleIn, IssuanceRequest, IssuanceRow, LinkIn, OutcomeIn, Payment,
                              RemarksIn, VendorIn)
 from models.common import now_utc
 from models.user import User
@@ -83,12 +83,20 @@ def allowed_options(rule, agent_id: str) -> list:
     return [o for o in (rule.get("options") or DEFAULT_OPTIONS) if not users.get(o) or agent_id in users[o]]
 
 
+PHOTO_DEFAULTS = {"rule_id": None, "min_photos": 6, "max_photos": 14, "views": DEFAULT_VIEWS}
+
+
+def _with_limits(i: dict) -> dict:
+    """Older inspections saved without an inspection rule had no photo limits — fall back to the standard 6–14 photos / views."""
+    return {**PHOTO_DEFAULTS, **{k: v for k, v in i.items() if v is not None or k not in PHOTO_DEFAULTS}}
+
+
 async def decide_inspection(insurer: str, vehicle: dict) -> dict:
     pt = vehicle.get("product_type") or "All"
     rule = await _rule_for(insurer, vehicle)
     base = {"photos": [], "link": None}
     if vehicle.get("policy_expired") is not None and vehicle.get("vehicle_status") != "New":  # Quick Quote Request: the Policy Expired answer decides
-        keep = {"rule_id": rule["id"], "min_photos": rule["min_photos"], "max_photos": rule["max_photos"], "views": rule["views"]} if rule else {}
+        keep = {"rule_id": rule["id"], "min_photos": rule["min_photos"], "max_photos": rule["max_photos"], "views": rule["views"]} if rule else dict(PHOTO_DEFAULTS)
         if not vehicle["policy_expired"]:
             return {**base, **keep, "method": None, "status": "not_required", "reason": "Previous policy not expired — no inspection needed"}
         return {**base, **keep, "method": None, "status": "choose", "reason": "Previous policy expired — partner to choose the inspection type"}
@@ -235,7 +243,7 @@ async def edit_payment(id: str, body: Payment, user: User = Depends(workers)):
 async def decide(id: str, body: InspDecideIn, user: User = Depends(staff)):
     """Backoffice sets the inspection after confirming with the insurer (only while undecided / not yet done)."""
     d = await _load(id, user)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i["status"] in ("photos_submitted", "link_sent", "completed") or d["status"] != "confirmed":
         raise HTTPException(status_code=409, detail="Inspection is already under way — it cannot be changed now")
     st = "not_required" if not body.method else "photos_pending" if body.method == "self" else "link_requested"
@@ -250,7 +258,7 @@ async def decide(id: str, body: InspDecideIn, user: User = Depends(staff)):
 async def add_photo(id: str, view: str = Form(...), file: UploadFile = File(...), user: User = Depends(workers)):
     d = await _load(id, user)
     _editable(d)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i.get("method") != "self":
         raise HTTPException(status_code=400, detail="This insurer does not allow self-inspection photos")
     if i["status"] != "photos_pending":
@@ -298,7 +306,7 @@ async def photo(id: str, pid: str, user: User = Depends(current_user)):
 @router.post("/issuance/{id}/photos/submit", response_model=IssuanceRequest)
 async def submit_photos(id: str, user: User = Depends(workers)):
     d = await _load(id, user)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i.get("method") != "self" or i["status"] != "photos_pending":
         raise HTTPException(status_code=409, detail="No self-inspection photos are pending")
     n = len(i["photos"])
@@ -315,7 +323,7 @@ async def submit_photos(id: str, user: User = Depends(workers)):
 async def record_link(id: str, body: LinkIn, user: User = Depends(staff)):
     """Backoffice records the inspection link / reference obtained FROM THE INSURER and how it reached the customer (no link is generated here)."""
     d = await _load(id, user)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i.get("method") != "app" or i["status"] not in ("link_requested", "link_sent"):
         raise HTTPException(status_code=409, detail="This request does not need an insurer inspection link")
     if not (body.link_url or body.reference):
@@ -352,7 +360,7 @@ async def inspection_options(id: str, user: User = Depends(current_user)):
 async def choose_inspection(id: str, body: InspChooseIn, user: User = Depends(workers)):
     d = await _load(id, user)
     _editable(d)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i["status"] not in ("choose", "not_recommended"):
         raise HTTPException(status_code=409, detail="The inspection type is already chosen")
     rule = await _rule_for(d["quote"]["insurer"], d["vehicle"])
@@ -378,7 +386,7 @@ async def choose_inspection(id: str, body: InspChooseIn, user: User = Depends(wo
 @router.post("/issuance/{id}/inspection/vendor", response_model=IssuanceRequest)
 async def vendor_update(id: str, body: VendorIn, user: User = Depends(staff)):
     d = await _load(id, user)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i.get("method") != "vendor" or i["status"] not in ("vendor_pending", "vendor_arranged"):
         raise HTTPException(status_code=409, detail="This request is not waiting for a vendor inspection")
     now = now_utc()
@@ -393,7 +401,7 @@ async def vendor_update(id: str, body: VendorIn, user: User = Depends(staff)):
 @router.post("/issuance/{id}/inspection/outcome", response_model=IssuanceRequest)
 async def inspection_outcome(id: str, body: OutcomeIn, user: User = Depends(staff)):
     d = await _load(id, user)
-    i = d["inspection"]
+    i = _with_limits(d["inspection"])
     if i["status"] not in ("photos_submitted", "link_sent", "vendor_arranged", "vendor_pending"):
         raise HTTPException(status_code=409, detail="The inspection is not done yet — nothing to recommend")
     why = (body.reason or "").strip()
