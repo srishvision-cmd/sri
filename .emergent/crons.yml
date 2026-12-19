@@ -31,3 +31,11 @@ crons:
     method: POST
     # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
     enabled: true
+  - name: qr-pending-reminder
+    description: "Hourly bell reminder to Backoffice for unfinished Quote Request work (approvals pending, no quote yet, quotes not shared); Admins get approvals pending"
+    cron: "15 * * * *"
+    timezone: "Asia/Kolkata"
+    endpoint: "{{BASE_URL}}/api/cron/qr-pending"
+    method: POST
+    # Cron endpoints must ack 2xx immediately; enqueue/background the actual work.
+    enabled: true

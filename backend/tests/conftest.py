@@ -161,3 +161,91 @@ def _legacy_test_accounts():
     mp.setattr(httpx.AsyncClient, "post", apost)
     yield
     mp.undo()
+
+
+# --- Quote Request (Quotation Processing) helpers -----------------------------------------------------------
+import random
+
+
+def admin_client() -> httpx.Client:
+    return login("qaadmin", "QaAdmin@123")
+
+
+def agent_client() -> httpx.Client:
+    return login("qaagent", "QaAgent@123")
+
+
+def agent_user_id(_unused_admin_client=None) -> str:
+    """The QA agent's own user id (fetched via its own login, never the admin's)."""
+    ac = agent_client()
+    try:
+        r = ac.get("/auth/me")
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+    finally:
+        ac.close()
+
+
+def make_png(path: str) -> str:
+    import struct
+    import zlib
+    if os.path.exists(path):
+        return path
+    w, h = 1, 1
+
+    def chunk(tag, data):
+        c = tag + data
+        return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c))
+
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    raw = b"\x00" + b"\xff\x00\x00"
+    idat = zlib.compress(raw)
+    png = sig + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+    open(path, "wb").write(png)
+    return path
+
+
+def make_pdf(path: str) -> str:
+    if not os.path.exists(path):
+        open(path, "wb").write(b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF")
+    return path
+
+
+def new_qr(c: httpx.Client, agent_id: str, reg_suffix: str, preferred_insurers=None, remarks="tscheck fixture") -> dict:
+    """Create a fresh TEST_ quote request with an rc_front doc, product Private Car, source quick."""
+    png = make_png("/tmp/tscheck_qr_fixture.png")
+    b = c.post("/quote-docs", json={"agent_id": agent_id})
+    assert b.status_code == 200, b.text
+    bid = b.json()["id"]
+    with open(png, "rb") as fh:
+        f = c.post(f"/quote-docs/{bid}/files", data={"slot": "rc_front"}, files={"file": ("rc.png", fh, "image/png")})
+    assert f.status_code == 200, f.text
+    reg = f"TN09TS{reg_suffix}"
+    body = {
+        "agent_id": agent_id, "bundle_id": bid,
+        "customer": {"name": f"TEST_WS QR {reg_suffix}", "mobile": "9000000099", "email": "testws@example.com"},
+        "vehicle": {"source": "quick", "product_type": "Private Car", "product_code": "Private Car Package", "reg_no": reg,
+                    "make": "Maruti", "model": "Swift", "fuel": "Petrol", "cc": 1197, "manufacture_year": 2022,
+                    "registration_date": "2022-05-01", "seating": 5, "idv": 500000, "previous_ncb": 20,
+                    "claim_last_year": False, "policy_type": "Package"},
+        "preferred_insurers": preferred_insurers if preferred_insurers is not None else ["ICICI Lombard", "HDFC ERGO"],
+        "remarks": remarks,
+    }
+    r = c.post("/quote-requests", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def verify_vehicle(c: httpx.Client, qr_id: str, vehicle: dict) -> dict:
+    r = c.put(f"/quote-requests/{qr_id}/vehicle", json={"vehicle": vehicle})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def calc_internal(c: httpx.Client, qr_id: str, insurers: list) -> httpx.Response:
+    return c.post(f"/quote-requests/{qr_id}/calculations", json={"insurers": insurers})
+
+
+def unique_suffix() -> str:
+    return str(random.randint(100000, 999999))

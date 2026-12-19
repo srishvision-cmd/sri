@@ -285,7 +285,26 @@ async def _number() -> str:
     return f"QR-{now_utc().strftime('%y%m%d')}-{c['seq']:05d}"
 
 
-def _qr_out(d: dict) -> QuoteRequest:
+PARTNER_SEES_INTERNAL = {"approved", "ready_to_share", "shared", "partner_selected"}
+
+
+def _qr_out(d: dict, user: Optional[User] = None) -> QuoteRequest:
+    """Per-insurer status: a quote past its validity reads Expired. Partners never see internal notes, Backoffice-only history, or
+    internal calculations that are not insurer-approved yet (external insurer quotations are visible as soon as they are added)."""
+    today = today_iso()
+    quotes = []
+    for q in d.get("quotes", []):
+        q = dict(q)
+        q.setdefault("method", "external")
+        q.setdefault("qstatus", "external_received")
+        if q.get("valid_until") and q["valid_until"] < today and q["qstatus"] != "partner_selected":
+            q["qstatus"] = "expired"
+        quotes.append(q)
+    d = {**d, "quotes": quotes}
+    if user is not None and user.role == "agent":
+        d["quotes"] = [q for q in quotes if (q["method"] == "external" and q["qstatus"] != "rejected") or q["qstatus"] in PARTNER_SEES_INTERNAL]
+        d["messages"] = [m for m in d.get("messages", []) if m.get("kind") != "internal"]
+        d["vehicle_history"], d["doc_checks"] = [], {}
     return QuoteRequest(**d)
 
 
@@ -362,7 +381,7 @@ async def create_qr(body: QuoteRequestIn, user: User = Depends(workers)):
     await notify(await _backoffice_for(doc), "qr_submitted", doc["id"], f"New quote request {doc['number']}",
                  f"{agent['full_name']} · {body.customer.name} · {v.get('reg_no') or v.get('rto_code')}{' · HIGH priority' if body.priority == 'High' else ''}",
                  f"/quote-requests/{doc['id']}", skip=user.id)
-    return _qr_out(doc)
+    return _qr_out(doc, user)
 
 
 @router.get("/quote-requests", response_model=QRPage)
@@ -414,7 +433,7 @@ async def get_qr(id: str, user: User = Depends(current_user)):
         if res.modified_count:
             await notify([d["agent_id"], d["created_by_id"]], "qr_working", id, f"{d['number']}: Backoffice is working on it", user.full_name, f"/quote-requests/{id}")
             d = await _load_qr(id, user)
-    return _qr_out(d)
+    return _qr_out(d, user)
 
 
 @router.put("/quote-requests/{id}", response_model=QuoteRequest)
@@ -428,10 +447,10 @@ async def edit_qr(id: str, body: QRDetailsIn, user: User = Depends(workers)):
     if "vehicle" in upd:
         upd["vehicle"] = {**d["vehicle"], **upd["vehicle"]}
     if not upd:
-        return _qr_out(d)
+        return _qr_out(d, user)
     changed = ", ".join(k.replace("_", " ") for k in upd)
     await db.quote_requests.update_one({"id": id}, {"$set": {**upd, "updated_at": _now()}, "$push": {"timeline": _ev(user, "Details updated", remarks=changed)}})
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 DOC_LABEL = {"rc_front": "RC Front", "rc_back": "RC Back", "previous_policy": "Previous Insurance Policy", "kyc": "KYC", "invoice": "Vehicle Invoice", "fitness": "Fitness Certificate",
@@ -459,7 +478,7 @@ async def request_docs(id: str, body: DocsRequestIn, user: User = Depends(staff)
     await db.quote_requests.update_one({"id": id}, {"$set": {"status": new, "updated_at": msg["at"], "requested_docs": list(dict.fromkeys([*(d.get("requested_docs") or []), *slots]))},
                                                    "$push": {"messages": msg, "timeline": _ev(user, "Documents requested from partner", st if new != st else None, new if new != st else None, names)}})
     await notify([d["agent_id"], d["created_by_id"]], "qr_docs_requested", id, f"{d['number']}: Backoffice needs documents", names, f"/quote-requests/{id}", skip=user.id)
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 async def _requested_doc_arrived(bundle_id: str, slot: str, file_name: str, user: User) -> None:
@@ -482,11 +501,14 @@ async def add_message(id: str, body: QRMessageIn, user: User = Depends(workers))
     d = await _load_qr(id, user)
     if d["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="This request is cancelled")
-    if body.kind == "query" and user.role == "agent":
-        raise HTTPException(status_code=403, detail="Only Backoffice can ask the partner for information")
+    if body.kind in ("query", "internal") and user.role == "agent":
+        raise HTTPException(status_code=403, detail="Only Backoffice can ask the partner for information or add internal notes")
     msg = {"id": str(uuid.uuid4()), "at": _now(), "by_id": user.id, "by_name": user.full_name, "role": user.role, "kind": body.kind, "text": body.text.strip()}
     st = d["status"]
     new = "info_needed" if body.kind == "query" and st in ("open", "working") else "working" if body.kind == "reply" and st == "info_needed" else st
+    if body.kind == "internal":
+        await db.quote_requests.update_one({"id": id}, {"$set": {"updated_at": msg["at"]}, "$push": {"messages": msg, "timeline": _ev(user, "Internal note added", remarks=body.text.strip()[:300])}})
+        return _qr_out(await _load_qr(id, user), user)
     sets = {"updated_at": msg["at"], "status": new}
     if body.kind == "query" and not d.get("assigned_to_id"):
         sets.update(assigned_to_id=user.id, assigned_to_name=user.full_name, assigned_at=msg["at"])
@@ -500,7 +522,7 @@ async def add_message(id: str, body: QRMessageIn, user: User = Depends(workers))
         if user.role != "agent":
             to = [d["agent_id"], d["created_by_id"]]
         await notify(to, f"qr_{body.kind}", id, f"{d['number']}: new message from {user.full_name}", body.text[:140], f"/quote-requests/{id}", skip=user.id)
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 def _num(v) -> Optional[float]:
@@ -543,6 +565,7 @@ def _safe(v) -> Optional[float]:
 @router.post("/quote-requests/{id}/quotes", response_model=QuoteRequest)
 async def add_quote(id: str, insurer: str = Form(...), total_premium: str = Form(...), idv: str = Form(""), od_premium: str = Form(""), tp_premium: str = Form(""),
                     addon_premium: str = Form(""), gst: str = Form(""), covers: str = Form(""), policy_type: str = Form(""), valid_until: str = Form(""),
+                    insurer_ref: str = Form(""), quote_date: str = Form(""), remarks: str = Form(""),
                     file: Optional[UploadFile] = File(None), user: User = Depends(staff)):
     d = await _load_qr(id, user)
     if d["status"] in ("completed", "cancelled"):
@@ -555,7 +578,9 @@ async def add_quote(id: str, insurer: str = Form(...), total_premium: str = Form
     qid = str(uuid.uuid4())
     row = {"id": qid, "insurer": insurer.strip()[:80], "idv": _num(idv), "od_premium": _num(od_premium), "tp_premium": _num(tp_premium), "addon_premium": _num(addon_premium),
            "gst": _num(gst), "total_premium": total, "covers": [c.strip() for c in covers.split(",") if c.strip()][:20], "policy_type": policy_type.strip() or None,
-           "valid_until": valid_until.strip() or None, "file_name": None, "has_file": False, "uploaded_by_name": user.full_name, "uploaded_at": _now()}
+           "valid_until": valid_until.strip() or None, "file_name": None, "has_file": False, "uploaded_by_name": user.full_name, "uploaded_at": _now(),
+           "method": "external", "qstatus": "external_received", "product": d["vehicle"].get("product_code") or d["vehicle"].get("product_type"),
+           "insurer_ref": insurer_ref.strip()[:60] or None, "quote_date": quote_date.strip() or None, "remarks": remarks.strip()[:500] or None}
     if file and file.filename:
         data, mime = await _read_upload(file)
         path = object_path(d["agent_id"], f"quote-requests/{qid}", MIME[mime])
@@ -566,11 +591,11 @@ async def add_quote(id: str, insurer: str = Form(...), total_premium: str = Form
         sets.update(assigned_to_id=user.id, assigned_to_name=user.full_name, assigned_at=row["uploaded_at"])
     if d["status"] == "open":
         sets["status"] = "working"
-    await db.quote_requests.update_one({"id": id}, {"$set": sets, "$push": {"quotes": row, "timeline": _ev(user, f"Insurer quotation added · {row['insurer']}",
+    await db.quote_requests.update_one({"id": id}, {"$set": sets, "$push": {"quotes": row, "timeline": _ev(user, f"External insurer quotation uploaded · {row['insurer']}",
                                                                                                           remarks=f"Total ₹{total:,.0f}", ref=row["file_name"])}})
     await notify([d["agent_id"], d["created_by_id"]], "qr_quote_added", f"{id}:{qid}", f"{d['number']}: {row['insurer']} quotation ₹{total:,.0f}",
                  f"For {d['customer']['name']} — open to compare and finalise", f"/quote-requests/{id}", skip=user.id)
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 @router.delete("/quote-requests/{id}/quotes/{qid}", response_model=QuoteRequest)
@@ -583,7 +608,7 @@ async def remove_quote(id: str, qid: str, user: User = Depends(staff)):
         raise HTTPException(status_code=404, detail="Quotation not found")
     await db.quote_requests.update_one({"id": id}, {"$pull": {"quotes": {"id": qid}}, "$set": {"updated_at": _now()},
                                                     "$push": {"timeline": _ev(user, f"Insurer quotation removed · {q['insurer']}")}})
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 @router.get("/quote-requests/{id}/quotes/{qid}/file")
@@ -607,14 +632,14 @@ async def complete_qr(id: str, body: QRStatusIn, user: User = Depends(staff)):
                                                     "$push": {"timeline": _ev(user, "Quotations ready — request completed", d["status"], "completed", body.remarks)}})
     await notify([d["agent_id"], d["created_by_id"]], "qr_completed", id, f"{d['number']}: quotations are ready",
                  f"{len(d['quotes'])} insurer quotation(s) for {d['customer']['name']} — open to compare and select", f"/quote-requests/{id}", skip=user.id)
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 @router.post("/quote-requests/{id}/cancel", response_model=QuoteRequest)
 async def cancel_qr(id: str, body: QRStatusIn, user: User = Depends(workers)):
     d = await _load_qr(id, user)
     if d["status"] == "cancelled":
-        return _qr_out(d)
+        return _qr_out(d, user)
     if d.get("selected_quote_id"):
         raise HTTPException(status_code=409, detail="A quotation is already selected — this request can no longer be cancelled")
     if not (body.remarks or "").strip():
@@ -623,7 +648,7 @@ async def cancel_qr(id: str, body: QRStatusIn, user: User = Depends(workers)):
                                                     "$push": {"timeline": _ev(user, "Request cancelled", d["status"], "cancelled", body.remarks)}})
     to = [d["agent_id"], d["created_by_id"], d.get("assigned_to_id")]
     await notify(to, "qr_cancelled", id, f"{d['number']} cancelled", body.remarks or "", f"/quote-requests/{id}", skip=user.id)
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 @router.post("/quote-requests/{id}/select", response_model=QuoteRequest)
@@ -634,15 +659,24 @@ async def select_quote(id: str, body: QRSelectIn, user: User = Depends(workers))
         raise HTTPException(status_code=403, detail="Only the requesting partner can select the quotation")
     if d["status"] == "cancelled":
         raise HTTPException(status_code=409, detail="This request is cancelled")
-    q = next((x for x in d.get("quotes", []) if x["id"] == body.quote_id), None)
+    q = next((x for x in _qr_out(d, user).quotes if x.id == body.quote_id), None)
     if not q:
         raise HTTPException(status_code=404, detail="Quotation not found")
+    if q.qstatus in ("expired", "rejected"):
+        raise HTTPException(status_code=409, detail=f"This {q.insurer} quotation is {q.qstatus} — it cannot be selected")
+    if q.method == "internal" and q.qstatus not in PARTNER_SEES_INTERNAL:
+        raise HTTPException(status_code=409, detail="An internal calculation can be selected only after the insurer approves it")
+    q = q.model_dump()
     now = _now()
+    prev = d.get("selected_quote_id")
+    if prev and prev != q["id"]:  # the previously selected quote goes back to Shared
+        await db.quote_requests.update_one({"id": id, "quotes.id": prev, "quotes.qstatus": "partner_selected"}, {"$set": {"quotes.$.qstatus": "shared"}})
+    await db.quote_requests.update_one({"id": id, "quotes.id": q["id"]}, {"$set": {"quotes.$.qstatus": "partner_selected"}})
     await db.quote_requests.update_one({"id": id}, {"$set": {"selected_quote_id": q["id"], "selected_at": now, "selected_by_name": user.full_name, "updated_at": now},
-                                                    "$push": {"timeline": _ev(user, f"Preferred quotation selected · {q['insurer']}", remarks=f"Total ₹{q['total_premium']:,.0f}")}})
+                                                    "$push": {"timeline": _ev(user, f"Partner selected quotation · {q['insurer']}", remarks=f"Total ₹{q['total_premium']:,.0f}")}})
     to = [d.get("assigned_to_id")] if d.get("assigned_to_id") else await _backoffice_for(d)
     await notify(to, "qr_selected", id, f"{d['number']}: partner selected {q['insurer']}", f"₹{q['total_premium']:,.0f}", f"/quote-requests/{id}", skip=user.id)
-    return _qr_out(await _load_qr(id, user))
+    return _qr_out(await _load_qr(id, user), user)
 
 
 # ---------------- notifications ----------------

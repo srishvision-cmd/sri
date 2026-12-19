@@ -10,10 +10,10 @@ import type { QRPage, QRStatus, User } from "@/lib/types";
 
 export const QR_STATUS: Record<QRStatus, { label: string; cls: string }> = {
   open: { label: "Open", cls: "bg-blue-100 text-blue-700" },
-  working: { label: "Working on it", cls: "bg-violet-100 text-violet-700" },
-  info_needed: { label: "Waiting for partner", cls: "bg-amber-100 text-amber-800" },
+  working: { label: "Working on it", cls: "bg-[#EDE9FE] text-[#6D28D9]" },
+  info_needed: { label: "Waiting for partner", cls: "bg-[#FEF3C7] text-amber-800" },
   completed: { label: "Quotes ready", cls: "bg-green-100 text-green-700" },
-  cancelled: { label: "Cancelled", cls: "bg-slate-200 text-slate-600" },
+  cancelled: { label: "Cancelled", cls: "bg-[#E2E8F0] text-[#475569]" },
 };
 
 export default function QuoteRequests() {
@@ -87,14 +87,14 @@ export default function QuoteRequests() {
             {list.data?.items.map((r) => (
               <tr key={r.id} className="border-t border-border/60" data-testid={`qr-row-${r.id}`}>
                 <td className="px-3 py-2 font-mono text-xs font-semibold">{r.number}
-                  {r.duplicate && <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 font-sans text-[10px] font-semibold text-amber-800" data-testid={`qr-row-duplicate-${r.id}`}><AlertTriangle className="size-3" />Duplicate</span>}
+                  {r.duplicate && <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-[#FEF3C7] px-1 font-sans text-[10px] font-semibold text-amber-800" data-testid={`qr-row-duplicate-${r.id}`}><AlertTriangle className="size-3" />Duplicate</span>}
                   {r.docs_pending > 0 && <div className="font-sans text-[10px] text-amber-700">{r.docs_pending} doc(s) requested</div>}</td>
                 <td className="px-3 py-2">{r.customer_name}</td>
                 <td className="px-3 py-2 font-mono text-xs">{r.reg_no ?? "—"}</td>
                 <td className="px-3 py-2 text-xs">{r.product ?? "—"}</td>
                 <td className="px-3 py-2 text-xs">{r.agent_name ?? "—"}</td>
                 <td className="px-3 py-2 text-xs">{r.assigned_to_name ?? "—"}</td>
-                <td className="px-3 py-2"><span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", r.priority === "High" ? "bg-[#FEE2E2] text-[#B91C1C]" : "bg-slate-100 text-slate-600")}>{r.priority}</span></td>
+                <td className="px-3 py-2"><span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", r.priority === "High" ? "bg-[#FEE2E2] text-[#B91C1C]" : "bg-[#F1F5F9] text-[#475569]")}>{r.priority}</span></td>
                 <td className="px-3 py-2"><span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold", QR_STATUS[r.status].cls)}>{QR_STATUS[r.status].label}</span>{r.selected_insurer && <div className="text-[10px] text-green-700">Selected: {r.selected_insurer}</div>}</td>
                 <td className="px-3 py-2 text-center">{r.quotes}</td>
                 <td className="px-3 py-2 text-xs text-muted-foreground">{new Date(r.updated_at).toLocaleString("en-IN")}</td>

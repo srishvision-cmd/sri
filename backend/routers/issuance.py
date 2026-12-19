@@ -169,7 +169,7 @@ async def confirm_quote(body: ConfirmIn, user: User = Depends(workers)):
         locked["policy_type"] = locked["policy_type"] or qr["vehicle"].get("policy_type")
         agent_id, ref, extra = qr["agent_id"], qr["number"], {"quote_request_id": qr["id"]}
         customer = {**{"address": None}, **qr["customer"]}
-        vehicle, bundle_id = qr["vehicle"], qr.get("bundle_id")
+        vehicle, bundle_id = qr.get("vehicle_verified") or qr["vehicle"], qr.get("bundle_id")  # Backoffice-verified vehicle data wins
         dup = {"quote_request_id": qr["id"], "quote.insurer": q["insurer"]}
     if user.role == "agent" and agent_id != user.id:
         raise HTTPException(status_code=404, detail="Quotation not found")

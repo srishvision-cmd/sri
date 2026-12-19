@@ -2,12 +2,12 @@ import { useState } from "react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, FileUp, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { apiGet, apiGetOpen, apiPost, apiDelete, apiUpload } from "@/lib/api";
+import { apiGet, apiPost, apiDelete } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import { QR_STATUS } from "@/pages/QuoteRequests";
@@ -16,10 +16,12 @@ import { ConfirmQuoteDialog } from "@/components/ConfirmQuoteDialog";
 import { SLOT_LABEL } from "@/components/QuoteDocsPanel";
 import { QRDocsRequest } from "@/components/QRDocsRequest";
 import { DocViewer } from "@/components/DocViewer";
-import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteReadOut, QuoteRequest, User } from "@/lib/types";
+import { QRWorkspace, type WsTab } from "@/components/qr/QRWorkspace";
+import { openQuoteDoc } from "@/components/qr/CompareTable";
+import { QBadge } from "@/components/qr/qrMeta";
+import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
-const BLANK_Q = { insurer: "", idv: "", od_premium: "", tp_premium: "", addon_premium: "", gst: "", total_premium: "", covers: "", policy_type: "", valid_until: "" };
 
 export default function QuoteRequestDetail() {
   const { id = "" } = useParams();
@@ -31,41 +33,25 @@ export default function QuoteRequestDetail() {
   const docs = useQuery({ queryKey: ["quote-docs", d?.bundle_id], queryFn: () => apiGet<DocBundle>(`/quote-docs/${d?.bundle_id}`), enabled: !!d?.bundle_id });
   const done = (r: QuoteRequest) => { qc.setQueryData(["quote-request", id], r); qc.invalidateQueries({ queryKey: ["quote-requests"] }); qc.invalidateQueries({ queryKey: ["notifications"] }); };
   const [msg, setMsg] = useState("");
-  const [nq, setNq] = useState(BLANK_Q);
-  const [file, setFile] = useState<File | null>(null);
-  const [reading, setReading] = useState(false);
   const [cancelWhy, setCancelWhy] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [viewId, setViewId] = useState<string | null>(null);
+  const [tab, setTab] = useState<WsTab>("details");
+  const [msgTab, setMsgTab] = useState<"partner" | "internal">("partner");
   const staff = me.role === "admin" || me.role === "backoffice";
   const post = useMutation({ mutationFn: (b: QRMessageIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/messages`, b), onSuccess: (r) => { done(r); setMsg(""); }, onError: (e) => toast.error(errorMessage(e)) });
-  const complete = useMutation({ mutationFn: (b: QRStatusIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/complete`, b), onSuccess: (r) => { done(r); toast.success("Marked completed — partner notified"); }, onError: (e) => toast.error(errorMessage(e)) });
   const cancel = useMutation({ mutationFn: (b: QRStatusIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/cancel`, b), onSuccess: (r) => { done(r); toast.success("Request cancelled"); }, onError: (e) => toast.error(errorMessage(e)) });
   const select = useMutation({ mutationFn: (b: QRSelectIn) => apiPost<QuoteRequest>(`/quote-requests/${id}/select`, b), onSuccess: (r) => { done(r); toast.success("Preferred quotation selected — Backoffice notified"); }, onError: (e) => toast.error(errorMessage(e)) });
   const remove = useMutation({ mutationFn: (qid: string) => apiDelete<QuoteRequest>(`/quote-requests/${id}/quotes/${qid}`), onSuccess: done, onError: (e) => toast.error(errorMessage(e)) });
-  const add = useMutation({
-    mutationFn: () => { const fd = new FormData(); Object.entries(nq).forEach(([k, v]) => fd.append(k, v)); if (file) fd.append("file", file); return apiUpload<QuoteRequest>(`/quote-requests/${id}/quotes`, fd); },
-    onSuccess: (r) => { done(r); setNq(BLANK_Q); setFile(null); toast.success("Insurer quotation added"); }, onError: (e) => toast.error(errorMessage(e)),
-  });
-  const readPdf = async (f: File) => {
-    setFile(f); setReading(true);
-    try {
-      const fd = new FormData(); fd.append("file", f);
-      const r = await apiUpload<QuoteReadOut>(`/quote-requests/${id}/quotes/read`, fd);
-      const s = (n: number | null) => (n == null ? "" : String(n));
-      setNq((p) => ({ ...p, insurer: r.insurer ?? p.insurer, idv: s(r.idv), od_premium: s(r.od_premium), tp_premium: s(r.tp_premium), addon_premium: s(r.addon_premium), gst: s(r.gst),
-        total_premium: s(r.total_premium), covers: r.covers.join(", "), policy_type: r.policy_type ?? "" }));
-      toast.success("AI filled the premiums — check them before adding");
-    } catch (e) { toast.error(errorMessage(e)); } finally { setReading(false); }
-  };
-
   if (qr.isLoading) return <p className="py-10 text-center text-muted-foreground">Loading…</p>;
   if (!d) return <p className="py-10 text-center text-red-600">{errorMessage(qr.error)}</p>;
   const closed = d.status === "completed" || d.status === "cancelled";
-  const v = d.vehicle as Record<string, string | number | boolean | null>;
+  const v = (d.vehicle_verified ?? d.vehicle) as Record<string, string | number | boolean | null>;
+  const pendingAppr = d.quotes.filter((q) => ["submitted_to_insurer", "response_pending", "approval_pending"].includes(q.qstatus));
+  const shownMsgs = d.messages.filter((m) => (msgTab === "internal") === (m.kind === "internal"));
   const isRequester = me.role === "agent" || me.id === d.created_by_id || me.role === "admin";
   const vrows: [string, unknown][] = [["Product", v.product_code ?? v.product_type], ["Vehicle type", v.vehicle_status], ["Reg. No. / RTO", v.reg_no || v.rto_code], ["Registration date", v.registration_date],
-    ["Mfg year", v.manufacture_year], ["Make / Model", [v.make, v.model, v.variant].filter(Boolean).join(" ")], ["Fuel", v.fuel], ["CC / Seats / GVW", [v.cc, v.seating, v.gvw].filter(Boolean).join(" / ")],
+    ["Mfg year", v.manufacture_year], ["Engine / Chassis", [v.engine_no, v.chassis_no].filter(Boolean).join(" / ")], ["Make / Model", [v.make, v.model, v.variant].filter(Boolean).join(" ")], ["Fuel", v.fuel], ["CC / Seats / GVW", [v.cc, v.seating, v.gvw].filter(Boolean).join(" / ")],
     ["Policy type", v.policy_type], ["Previous NCB", v.previous_ncb != null ? `${v.previous_ncb}%` : null], ["Claim last year", v.claim_last_year ? "Yes" : "No"], ["Previous expiry", v.previous_policy_expiry]];
 
   return (
@@ -74,7 +60,7 @@ export default function QuoteRequestDetail() {
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="font-heading text-2xl font-bold text-[#0F2747]" data-testid="qr-number">{d.number}</h2>
         <span data-testid="qr-status" className={cn("rounded px-2 py-0.5 text-xs font-semibold", QR_STATUS[d.status].cls)}>{QR_STATUS[d.status].label}</span>
-        <span className={cn("rounded px-2 py-0.5 text-xs font-semibold", d.priority === "High" ? "bg-[#FEE2E2] text-[#B91C1C]" : "bg-slate-100 text-slate-600")}>{d.priority} priority</span>
+        <span className={cn("rounded px-2 py-0.5 text-xs font-semibold", d.priority === "High" ? "bg-[#FEE2E2] text-[#B91C1C]" : "bg-[#F1F5F9] text-[#475569]")}>{d.priority} priority</span>
         <span className="text-xs text-muted-foreground">Partner {d.agent_name} · raised by {d.created_by_name} · {new Date(d.created_at).toLocaleString("en-IN")}{d.assigned_to_name ? ` · Backoffice: ${d.assigned_to_name}` : ""}</span>
       </div>
 
@@ -85,7 +71,10 @@ export default function QuoteRequestDetail() {
         <div className="space-y-4" data-testid="qr-panel-left">
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-details">
             <h3 className="mb-2 font-semibold">Customer & vehicle</h3>
-            <p className="mb-2 text-sm"><b>{d.customer.name}</b> · {d.customer.customer_type}{d.customer.mobile ? ` · ${d.customer.mobile}` : ""}{d.customer.email ? ` · ${d.customer.email}` : ""}</p>
+            <p className="mb-1 text-sm"><b>{d.customer.name}</b> · {d.customer.customer_type}{d.customer.mobile ? ` · ${d.customer.mobile}` : ""}{d.customer.email ? ` · ${d.customer.email}` : ""}</p>
+            <p className="mb-2 text-[12px] text-muted-foreground" data-testid="qr-partner-line">Partner: <b className="text-[#334155]">{d.agent_name ?? "—"}</b>{d.branch ? ` · ${d.branch}` : ""}</p>
+            <p className="mb-2" data-testid="qr-left-vehicle-state">{d.vehicle_verified ? <span className="rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-semibold text-green-800">Vehicle data verified · {d.vehicle_verified_by_name}</span>
+              : <span className="rounded bg-[#FEF3C7] px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Vehicle data as submitted (not verified)</span>}</p>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[13px]">
               {vrows.filter(([, x]) => x !== null && x !== undefined && x !== "").map(([k, x]) => <div key={k}><dt className="text-[11px] text-muted-foreground">{k}</dt><dd className="font-medium">{String(x)}</dd></div>)}
             </dl>
@@ -105,8 +94,10 @@ export default function QuoteRequestDetail() {
                   const on = (viewId ?? docs.data?.files[0]?.id) === f.id;
                   return (
                     <li key={f.id} className={cn("flex items-start gap-2 rounded-lg border px-2 py-1.5 transition-colors duration-150", on ? "border-[#93C5FD] bg-[#EFF6FF]" : "border-transparent hover:bg-[#F8FAFC]")}>
-                      <button type="button" className="min-w-0 flex-1 text-left" data-testid={`qr-doc-view-${f.id}`} onClick={() => setViewId(f.id)}>
+                      <button type="button" className="min-w-0 flex-1 text-left" data-testid={`qr-doc-view-${f.id}`} onClick={() => { setViewId(f.id); if (staff) setTab("documents"); }}>
                         <span className="rounded bg-[#EFF6FF] px-1.5 text-[10px] font-semibold text-[#1D4ED8]">{SLOT_LABEL[f.slot]}</span>
+                        {staff && <span data-testid={`qr-doc-check-${f.id}`} className={cn("ml-1 rounded px-1.5 text-[10px] font-semibold", d.doc_checks[f.id]?.status === "verified" ? "bg-green-100 text-green-800" : d.doc_checks[f.id]?.status === "rejected" ? "bg-[#FEE2E2] text-red-700" : "bg-[#F1F5F9] text-[#475569]")}>
+                          {d.doc_checks[f.id]?.status === "verified" ? "Verified" : d.doc_checks[f.id]?.status === "rejected" ? "Rejected" : "Not verified"}</span>}
                         <span className="block truncate" data-testid={`qr-doc-name-${f.id}`} title={f.file_name}>{f.file_name}</span>
                         <span className="block text-[11px] text-muted-foreground">{new Date(f.uploaded_at).toLocaleString("en-IN")} · {f.uploaded_by_name ?? "—"}</span>
                       </button>
@@ -123,9 +114,10 @@ export default function QuoteRequestDetail() {
         </div>
 
         <div className="min-w-0 space-y-4" data-testid="qr-panel-center">
-          {d.bundle_id && <DocViewer bundle={docs.data ?? null} fileId={viewId ?? docs.data?.files[0]?.id ?? null} onPick={setViewId} />}
+          {staff && <QRWorkspace qr={d} bundle={docs.data ?? null} tab={tab} setTab={setTab} viewId={viewId} setViewId={setViewId} onChange={done} />}
+          {!staff && d.bundle_id && <DocViewer bundle={docs.data ?? null} fileId={viewId ?? docs.data?.files[0]?.id ?? null} onPick={setViewId} />}
 
-          <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-quotes">
+          {(!staff || me.role === "admin") && <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-quotes">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <h3 className="font-semibold">Insurer quotations ({d.quotes.length})</h3>
               {d.quotes.length > 0 && <div className="ml-auto flex overflow-hidden rounded-md border border-input text-[12px]" data-testid="qr-view-toggle">
@@ -135,7 +127,7 @@ export default function QuoteRequestDetail() {
             </div>
             {d.quotes.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">No quotations uploaded yet.</p> : view === "compare" ? (
               <QuoteCompare quotes={d.quotes} selectedId={d.selected_quote_id} canSelect={isRequester && d.status !== "cancelled"} pending={select.isPending}
-                onSelect={(qid) => select.mutate({ quote_id: qid })} onView={(q) => apiGetOpen(`/quote-requests/${id}/quotes/${q.id}/file`, q.file_name ?? "quote.pdf").catch((e) => toast.error(errorMessage(e)))} />
+                onSelect={(qid) => select.mutate({ quote_id: qid })} onView={(q) => openQuoteDoc(d, q)} />
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-[13px]" data-testid="qr-quotes-table">
@@ -144,13 +136,13 @@ export default function QuoteRequestDetail() {
                     {[...d.quotes].sort((a, b) => a.total_premium - b.total_premium).map((q, i) => (
                       <tr key={q.id} className={cn("border-t border-border/60", d.selected_quote_id === q.id && "bg-green-50")} data-testid={`qr-quote-${q.id}`}>
                         <td className="px-2 py-1.5">{d.selected_quote_id === q.id ? <CheckCircle2 className="size-4 text-green-600" /> : i === 0 ? <span className="rounded bg-green-100 px-1 text-[10px] font-semibold text-green-700">Lowest</span> : null}</td>
-                        <td className="px-2 py-1.5 font-medium">{q.insurer}{q.valid_until && <div className="text-[10px] text-muted-foreground">valid until {q.valid_until}</div>}</td>
+                        <td className="px-2 py-1.5 font-medium">{q.insurer} <QBadge s={q.qstatus} />{q.valid_until && <div className="text-[10px] text-muted-foreground">valid until {q.valid_until}</div>}</td>
                         <td className="px-2 py-1.5 font-mono">{inr(q.idv)}</td><td className="px-2 py-1.5 font-mono">{inr(q.od_premium)}</td><td className="px-2 py-1.5 font-mono">{inr(q.tp_premium)}</td>
                         <td className="px-2 py-1.5 font-mono">{inr(q.addon_premium)}</td><td className="px-2 py-1.5 font-mono">{inr(q.gst)}</td>
                         <td className="px-2 py-1.5 font-mono font-bold">{inr(q.total_premium)}</td>
                         <td className="px-2 py-1.5 text-[11px]">{q.covers.join(", ") || "—"}</td>
                         <td className="whitespace-nowrap px-2 py-1.5">
-                          {q.has_file && <button type="button" className="mr-2 text-[#1D4ED8]" aria-label="View PDF" data-testid={`qr-quote-file-${q.id}`} onClick={() => apiGetOpen(`/quote-requests/${id}/quotes/${q.id}/file`, q.file_name ?? "quote.pdf").catch((e) => toast.error(errorMessage(e)))}><Eye className="inline size-4" /></button>}
+                          {(q.has_file || q.calc_id) && <button type="button" className="mr-2 text-[#1D4ED8]" aria-label="View PDF" data-testid={`qr-quote-file-${q.id}`} onClick={() => openQuoteDoc(d, q)}><Eye className="inline size-4" /></button>}
                           {staff && !closed && <button type="button" className="text-red-600" aria-label="Remove" data-testid={`qr-quote-remove-${q.id}`} onClick={() => remove.mutate(q.id)}><Trash2 className="inline size-4" /></button>}
                           {isRequester && d.status !== "cancelled" && d.selected_quote_id !== q.id && <Button size="sm" className="h-7 bg-[#16A34A] text-white hover:bg-[#15803D]" data-testid={`qr-select-${q.id}`} disabled={select.isPending} onClick={() => select.mutate({ quote_id: q.id })}>Select</Button>}
                         </td>
@@ -168,49 +160,50 @@ export default function QuoteRequestDetail() {
                   s={{ customer: d.customer.name, mobile: d.customer.mobile, email: d.customer.email, reg: String(v.reg_no ?? v.rto_code ?? ""), insurer: sq.insurer, policyType: sq.policy_type ?? String(v.policy_type ?? ""), idv: sq.idv, total: sq.total_premium, covers: sq.covers, validUntil: sq.valid_until }} />}
               </div>); })()}
 
-            {staff && !closed && (
-              <div className="mt-3 rounded-lg border border-dashed border-[#BFD3F2] bg-[#F8FAFF] p-3" data-testid="qr-add-quote">
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <b className="text-sm">Add insurer quotation</b>
-                  <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#BFD3F2] bg-white px-2 py-1 text-xs font-medium text-[#1D4ED8]" data-testid="qr-quote-file-label">
-                    <FileUp className="size-3.5" /> {reading ? "AI reading…" : file ? file.name : "Upload quotation PDF (AI fills the premiums)"}
-                    <input type="file" hidden accept=".pdf,image/*" data-testid="qr-quote-file-input" onChange={(e) => { const f = e.target.files?.[0]; if (f) readPdf(f); e.target.value = ""; }} />
-                  </label>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-5">
-                  {([["insurer", "Insurance company *"], ["total_premium", "Total premium *"], ["idv", "IDV"], ["od_premium", "OD premium"], ["tp_premium", "TP premium"], ["addon_premium", "Add-on premium"],
-                    ["gst", "GST"], ["covers", "Covers (comma separated)"], ["policy_type", "Policy type"], ["valid_until", "Valid until"]] as [keyof typeof BLANK_Q, string][]).map(([k, l]) => (
-                    <div key={k} className="space-y-0.5"><Label className="text-[11px]">{l}</Label>
-                      <Input data-testid={`qr-quote-${k}`} type={k === "valid_until" ? "date" : "text"} className="h-8 text-[13px]" value={nq[k]} onChange={(e) => setNq((p) => ({ ...p, [k]: e.target.value }))} /></div>
-                  ))}
-                </div>
-                <div className="mt-2 flex justify-end"><Button size="sm" data-testid="qr-quote-add" disabled={add.isPending || reading || !nq.insurer.trim() || !nq.total_premium.trim()} onClick={() => add.mutate()}>Add quotation</Button></div>
-              </div>
-            )}
-            {staff && !closed && (
-              <div className="mt-3 flex justify-end"><Button data-testid="qr-complete" disabled={!d.quotes.length || complete.isPending} onClick={() => complete.mutate({})} className="bg-[#16A34A] text-white hover:bg-[#15803D]"><CheckCircle2 className="size-4" /> Mark completed & notify partner</Button></div>
-            )}
-          </section>
+          </section>}
         </div>
 
         <div className="space-y-4 lg:col-span-2 xl:col-span-1" data-testid="qr-panel-right">
+          <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-status-card">
+            <div className="flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Request status</span><span data-testid="qr-status-card-status" className={cn("rounded px-2 py-0.5 text-xs font-semibold", QR_STATUS[d.status].cls)}>{QR_STATUS[d.status].label}</span></div>
+            <div className="mt-1.5 flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Assigned Backoffice</span><b data-testid="qr-status-card-assigned">{d.assigned_to_name ?? "Unassigned"}</b></div>
+            <div className="mt-1.5 flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Quotations</span><b>{d.quotes.length}{d.selected_quote_id ? " · partner selected" : ""}</b></div>
+          </section>
+
+          {staff && (
+            <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-reminders">
+              <h3 className="mb-1 font-semibold">Approval reminders</h3>
+              {pendingAppr.length === 0 ? <p className="text-[12px] text-muted-foreground">No insurer approval pending.</p> : (
+                <ul className="space-y-1 text-[12px]">{pendingAppr.map((q) => (
+                  <li key={q.id} className="flex items-center gap-2" data-testid={`qr-reminder-${q.id}`}><b>{q.insurer}</b><QBadge s={q.qstatus} />
+                    <span className="ml-auto text-amber-700">{q.approval_requested_at ? `${Math.floor((Date.now() - new Date(q.approval_requested_at).getTime()) / 3.6e6)} h` : ""}</span></li>
+                ))}</ul>
+              )}
+              <p className="mt-1.5 text-[11px] text-muted-foreground">Hourly bell reminder to the assigned Backoffice user while work is pending; Admins are reminded of pending insurer approvals.</p>
+            </section>
+          )}
+
           <section className="rounded-xl border border-border bg-white p-4" data-testid="qr-messages">
-            <h3 className="mb-2 flex items-center gap-2 font-semibold"><MessageSquare className="size-4" /> Messages</h3>
+            <div className="mb-2 flex items-center gap-2"><h3 className="flex items-center gap-2 font-semibold"><MessageSquare className="size-4" /> Messages</h3>
+              {staff && <div className="ml-auto flex overflow-hidden rounded-md border border-input text-[11px]" data-testid="qr-msg-tabs">
+                {([["partner", "Partner messages"], ["internal", "Internal notes"]] as const).map(([k, l]) => <button key={k} type="button" data-testid={`qr-msg-tab-${k}`} onClick={() => setMsgTab(k)}
+                  className={cn("px-2 py-1 transition-colors duration-150", msgTab === k ? "bg-[#1D4ED8] font-semibold text-white" : "bg-white hover:bg-[#F1F5F9]")}>{l}</button>)}</div>}</div>
             <ul className="mb-2 max-h-72 space-y-2 overflow-y-auto">
-              {d.messages.length === 0 && <li className="text-sm text-muted-foreground">No messages.</li>}
-              {d.messages.map((m) => (
-                <li key={m.id} className={cn("rounded-lg px-2 py-1.5 text-[13px]", m.kind === "query" ? "bg-amber-50" : m.role === "agent" ? "bg-blue-50" : "bg-slate-50")} data-testid={`qr-message-${m.id}`}>
+              {shownMsgs.length === 0 && <li className="text-sm text-muted-foreground">{msgTab === "internal" ? "No internal notes." : "No messages."}</li>}
+              {shownMsgs.map((m) => (
+                <li key={m.id} className={cn("rounded-lg px-2 py-1.5 text-[13px]", m.kind === "query" ? "bg-amber-50" : m.kind === "internal" ? "bg-violet-50" : m.role === "agent" ? "bg-blue-50" : "bg-slate-50")} data-testid={`qr-message-${m.id}`}>
                   <div className="text-[11px] text-muted-foreground">{m.by_name} · {m.kind === "query" ? "needs information" : m.kind} · {new Date(m.at).toLocaleString("en-IN")}</div>{m.text}
                 </li>
               ))}
             </ul>
             {d.status !== "cancelled" && (
               <div className="space-y-2">
-                <Textarea data-testid="qr-message-text" rows={2} placeholder={staff ? "Ask the partner / add a note" : "Reply to Backoffice"} value={msg} onChange={(e) => setMsg(e.target.value)} />
+                <Textarea data-testid="qr-message-text" rows={2} placeholder={msgTab === "internal" ? "Internal note — Backoffice / Admin only" : staff ? "Ask the partner / add a note" : "Reply to Backoffice"} value={msg} onChange={(e) => setMsg(e.target.value)} />
+                {staff && msgTab === "internal" ? <div className="flex justify-end"><Button size="sm" data-testid="qr-add-internal-note" disabled={!msg.trim() || post.isPending} onClick={() => post.mutate({ kind: "internal", text: msg })}>Add internal note</Button></div> :
                 <div className="flex flex-wrap justify-end gap-2">
                   {staff && !closed && <Button size="sm" variant="outline" data-testid="qr-ask-partner" disabled={!msg.trim() || post.isPending} onClick={() => post.mutate({ kind: "query", text: msg })}>Ask partner for information</Button>}
                   <Button size="sm" data-testid="qr-send-message" disabled={!msg.trim() || post.isPending} onClick={() => post.mutate({ kind: staff ? "note" : "reply", text: msg })}>{staff ? "Add note" : "Send reply"}</Button>
-                </div>
+                </div>}
               </div>
             )}
           </section>

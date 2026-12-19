@@ -2628,12 +2628,31 @@ export interface DocBundle { id: string; owner_id: string; agent_id: string | nu
 export interface BundleIn { agent_id?: string | null }
 export interface FieldsIn { values: Record<string, string | null> }
 export interface TimelineEvent { at: string; by_name: string; role: string; event: string; from_status: string | null; to_status: string | null; remarks: string | null; ref: string | null }
-export interface QRMessage { id: string; at: string; by_id: string; by_name: string; role: string; kind: "query" | "reply" | "note"; text: string }
-export interface InsurerQuoteFile { id: string; insurer: string; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number; covers: string[]; policy_type: string | null; valid_until: string | null; file_name: string | null; has_file: boolean; uploaded_by_name: string; uploaded_at: string }
+export interface QRMessage { id: string; at: string; by_id: string; by_name: string; role: string; kind: "query" | "reply" | "note" | "internal"; text: string }
+export interface EvidenceFile { id: string; file_name: string; mime: string; uploaded_at: string; uploaded_by_name: string }
+export type InspReason = "policy_expired" | "name_transfer" | "addon_unavailable" | "vehicle_age" | "underwriting" | "other";
+export type QInspMode = "self" | "insurer_app" | "vendor" | "waiver";
+export type QInspStatus = "not_required" | "pending" | "in_progress" | "completed" | "recommended" | "not_recommended" | "waived";
+export interface QInspection { required: boolean; reasons: InspReason[]; other_reason: string | null; mode: QInspMode | null; status: QInspStatus; remarks: string | null; evidence: EvidenceFile[]; updated_at: string | null; updated_by_name: string | null }
+export type QQuoteStatus = "calculated" | "submitted_to_insurer" | "response_pending" | "external_received" | "approval_pending" | "approved" | "rejected" | "ready_to_share" | "shared" | "partner_selected" | "expired";
+export interface InsurerQuoteFile { id: string; insurer: string; idv: number | null; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; total_premium: number; covers: string[]; policy_type: string | null; valid_until: string | null; file_name: string | null; has_file: boolean; uploaded_by_name: string; uploaded_at: string;
+  method: "external" | "internal"; qstatus: QQuoteStatus; product: string | null; calc_id: string | null; calc_number: string | null; breakdown: Record<string, unknown> | null;
+  vehicle_snapshot: Record<string, unknown> | null; settings_version: number | null; insurer_ref: string | null; quote_date: string | null; remarks: string | null;
+  inspection: QInspection; approval_requested_at: string | null; shared_at: string | null; shared_by_name: string | null }
 export interface QRCustomer { name: string; mobile?: string | null; email?: string | null; customer_type: "Individual" | "Corporate" }
 export interface QuoteRequestIn { agent_id?: string | null; bundle_id?: string | null; customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks?: string | null; priority: "Normal" | "High" }
 export interface QRDetailsIn { customer?: QRCustomer; vehicle?: Record<string, unknown>; preferred_insurers?: string[]; addons?: string[]; remarks?: string | null; priority?: "Normal" | "High" }
-export interface QRMessageIn { kind: "query" | "reply" | "note"; text: string }
+export interface QRMessageIn { kind: "query" | "reply" | "note" | "internal"; text: string }
+export interface DocCheck { status: "verified" | "rejected"; remarks: string | null; by_name: string; at: string }
+export interface QRShare { id: string; at: string; by_name: string; quote_ids: string[]; insurers: string[]; documents: string[]; message: string | null; delivery: string }
+export interface VehicleVerifyIn { vehicle: Record<string, unknown> }
+export interface DocCheckIn { status: "verified" | "rejected"; remarks?: string | null }
+export interface CalcSaveIn { insurers: Partial<InsurerInputs>[] }
+export interface CalcSkipped { insurer: string; status: string; reasons: string[] }
+export interface CalcSaveOut { request: QuoteRequest; calc_number: string; saved: string[]; skipped: CalcSkipped[] }
+export interface QStatusIn { status: "submitted_to_insurer" | "response_pending" | "approval_pending" | "approved" | "rejected" | "ready_to_share"; remarks?: string | null }
+export interface InspectionIn { required: boolean; reasons: InspReason[]; other_reason?: string | null; mode?: QInspMode | null; status: QInspStatus; remarks?: string | null }
+export interface ShareIn { quote_ids: string[]; message?: string | null }
 export interface QRSelectIn { quote_id: string }
 export interface QRStatusIn { remarks?: string | null }
 export interface DocsRequestIn { slots: DocSlot[]; note?: string | null }
@@ -2642,6 +2661,8 @@ export interface QuoteRequest {
   customer: QRCustomer; vehicle: Record<string, unknown>; preferred_insurers: string[]; addons: string[]; remarks: string | null; priority: "Normal" | "High"; status: QRStatus;
   assigned_to_id: string | null; assigned_to_name: string | null; assigned_at: string | null; quotes: InsurerQuoteFile[]; selected_quote_id: string | null; selected_at: string | null;
   selected_by_name: string | null; messages: QRMessage[]; timeline: TimelineEvent[]; created_at: string; updated_at: string;
+  vehicle_verified: Record<string, unknown> | null; vehicle_verified_by_name: string | null; vehicle_verified_at: string | null;
+  vehicle_history: { at: string; by_name: string; changes: Record<string, [unknown, unknown]> }[]; doc_checks: Record<string, DocCheck>; shares: QRShare[];
 }
 export interface QRRow { id: string; number: string; customer_name: string; reg_no: string | null; product: string | null; agent_name: string | null; assigned_to_name: string | null; priority: string; status: QRStatus; quotes: number; selected_insurer: string | null; docs_pending: number; duplicate: boolean; created_at: string; updated_at: string }
 export interface QRPage { items: QRRow[]; total: number; counts: Record<string, number>; extra: Record<string, number> }

@@ -71,8 +71,32 @@ class QRMessage(BaseModel):
     by_id: str
     by_name: str
     role: str
-    kind: Literal["query", "reply", "note"]
+    kind: Literal["query", "reply", "note", "internal"]  # internal = Backoffice-only note, never shown to the partner
     text: str
+
+
+class EvidenceFile(BaseModel):
+    id: str
+    file_name: str
+    mime: str
+    uploaded_at: str
+    uploaded_by_name: str
+
+
+class QInspection(BaseModel):
+    required: bool = False
+    reasons: List[str] = []  # policy_expired / name_transfer / addon_unavailable / vehicle_age / underwriting / other
+    other_reason: Optional[str] = None
+    mode: Optional[Literal["self", "insurer_app", "vendor", "waiver"]] = None
+    status: Literal["not_required", "pending", "in_progress", "completed", "recommended", "not_recommended", "waived"] = "not_required"
+    remarks: Optional[str] = None
+    evidence: List[EvidenceFile] = []
+    updated_at: Optional[str] = None
+    updated_by_name: Optional[str] = None
+
+
+QQuoteStatus = Literal["calculated", "submitted_to_insurer", "response_pending", "external_received", "approval_pending", "approved", "rejected",
+                       "ready_to_share", "shared", "partner_selected", "expired"]
 
 
 class InsurerQuoteFile(BaseModel):
@@ -91,6 +115,21 @@ class InsurerQuoteFile(BaseModel):
     has_file: bool = False
     uploaded_by_name: str
     uploaded_at: str
+    method: Literal["external", "internal"] = "external"  # internal = calculated with the GI-MIS calculator; external = insurer's own quotation
+    qstatus: QQuoteStatus = "external_received"  # per-insurer status (never one status for all insurers)
+    product: Optional[str] = None
+    calc_id: Optional[str] = None
+    calc_number: Optional[str] = None
+    breakdown: Optional[Dict[str, Any]] = None
+    vehicle_snapshot: Optional[Dict[str, Any]] = None
+    settings_version: Optional[int] = None
+    insurer_ref: Optional[str] = None
+    quote_date: Optional[str] = None
+    remarks: Optional[str] = None
+    inspection: QInspection = Field(default_factory=QInspection)
+    approval_requested_at: Optional[str] = None
+    shared_at: Optional[str] = None
+    shared_by_name: Optional[str] = None
 
 
 class QRCustomer(BaseModel):
@@ -121,7 +160,7 @@ class QRDetailsIn(BaseModel):
 
 
 class QRMessageIn(BaseModel):
-    kind: Literal["query", "reply", "note"]
+    kind: Literal["query", "reply", "note", "internal"]
     text: str = Field(min_length=1, max_length=2000)
 
 
@@ -144,6 +183,12 @@ class QuoteRequest(BaseModel):
     requested_docs: List[DocSlot] = []  # documents Backoffice asked the partner for (cleared as each is uploaded)
     missing_docs: List[str] = []  # optional documents for the product not uploaded at submission (shown to Backoffice)
     duplicate_of: List[str] = []  # open request numbers for the same Reg. No. when this one was submitted
+    vehicle_verified: Optional[Dict[str, Any]] = None  # Backoffice-verified vehicle data (the original submitted `vehicle` is never changed)
+    vehicle_verified_by_name: Optional[str] = None
+    vehicle_verified_at: Optional[str] = None
+    vehicle_history: List[Dict[str, Any]] = []  # [{at, by_name, changes: {field: [old, new]}}]
+    doc_checks: Dict[str, "DocCheck"] = {}  # file id → verification
+    shares: List["QRShare"] = []
     agent_id: str
     agent_name: Optional[str] = None
     branch: Optional[str] = None
@@ -248,3 +293,69 @@ class DocRules(BaseModel):
     rules: dict[str, DocRule]
     slots: dict[str, str] = {}
     max_upload_mb: int = Field(15, ge=1, le=50)
+
+
+class DocCheck(BaseModel):
+    status: Literal["verified", "rejected"]
+    remarks: Optional[str] = None
+    by_name: str
+    at: str
+
+
+class QRShare(BaseModel):
+    id: str
+    at: str
+    by_name: str
+    quote_ids: List[str]
+    insurers: List[str]
+    documents: List[str] = []
+    message: Optional[str] = None
+    delivery: str = "Delivered in-app"
+
+
+QuoteRequest.model_rebuild()
+
+
+class VehicleVerifyIn(BaseModel):
+    vehicle: Dict[str, Any]
+
+
+class DocCheckIn(BaseModel):
+    status: Literal["verified", "rejected"]
+    remarks: Optional[str] = None
+
+
+class CalcSaveIn(BaseModel):
+    insurers: List[Dict[str, Any]] = Field(min_length=1, max_length=20)  # calculator InsurerInputs (validated by the calculator itself)
+
+
+class CalcSkipped(BaseModel):
+    insurer: str
+    status: str
+    reasons: List[str] = []
+
+
+class CalcSaveOut(BaseModel):
+    request: QuoteRequest
+    calc_number: str
+    saved: List[str]
+    skipped: List[CalcSkipped]
+
+
+class QStatusIn(BaseModel):
+    status: Literal["submitted_to_insurer", "response_pending", "approval_pending", "approved", "rejected", "ready_to_share"]
+    remarks: Optional[str] = None
+
+
+class InspectionIn(BaseModel):
+    required: bool
+    reasons: List[Literal["policy_expired", "name_transfer", "addon_unavailable", "vehicle_age", "underwriting", "other"]] = []
+    other_reason: Optional[str] = None
+    mode: Optional[Literal["self", "insurer_app", "vendor", "waiver"]] = None
+    status: Literal["not_required", "pending", "in_progress", "completed", "recommended", "not_recommended", "waived"] = "not_required"
+    remarks: Optional[str] = None
+
+
+class ShareIn(BaseModel):
+    quote_ids: List[str] = Field(min_length=1)
+    message: Optional[str] = Field(default=None, max_length=2000)
