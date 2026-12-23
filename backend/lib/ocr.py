@@ -1,6 +1,7 @@
 """AI OCR: Gemini reads a policy PDF/image and returns structured PolicyFields + confidences."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -9,6 +10,8 @@ from emergentintegrations.llm.chat import FileContentWithMimeType, LlmChat, User
 
 OCR_TIMEOUT_S = 60  # a normal extraction takes ~10-20s; Gemini calls occasionally hang
 OCR_ATTEMPTS = 2
+HEDGE_AFTER_S = 30  # start a parallel second read when the first has not answered by then (median read ~20s)
+_OCR_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="ocr")  # own pool: abandoned stalled reads never block new ones
 
 from models.masters import norm_tw_segment
 from models.policy import DERIVED_FIELDS, LOBS, NUMERIC_FIELDS, PolicyFields, derive_fields
@@ -107,19 +110,31 @@ async def _extract_policy_raw(file_path: str, mime: str, session_id: str) -> tup
     freeze the server's event loop for the whole extraction — starving /health probes and every
     other request in production.
     """
-    last_error: Exception | None = None
-    for attempt in range(1, OCR_ATTEMPTS + 1):
-        try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(_extract_in_thread, file_path, mime, f"{session_id}-a{attempt}"), timeout=OCR_TIMEOUT_S + 15
-            )
-        except asyncio.TimeoutError:
-            last_error = RuntimeError(f"OCR timed out after {OCR_TIMEOUT_S}s")
-        except RuntimeError as exc:  # inner timeout surfaces as RuntimeError — retry once
-            if "timed out" not in str(exc):
-                raise
-            last_error = exc
-    raise RuntimeError(f"{last_error} ({OCR_ATTEMPTS} attempts)")
+    # Hedged request: a normal read takes ~20s, but the model occasionally stalls for 90s+ and a blocked
+    # SDK call cannot be cancelled. If attempt 1 has not answered after HEDGE_AFTER_S, attempt 2 starts in
+    # parallel and the first good answer wins (a stalled thread is simply abandoned and its result ignored).
+    loop = asyncio.get_running_loop()
+    start = lambda n: asyncio.ensure_future(loop.run_in_executor(_OCR_POOL, _extract_in_thread, file_path, mime, f"{session_id}-a{n}"))  # noqa: E731
+    tasks, started, last_error = {start(1)}, 1, None
+    deadline = loop.time() + HEDGE_AFTER_S + OCR_TIMEOUT_S + 15
+    while tasks:
+        wait = HEDGE_AFTER_S if started < OCR_ATTEMPTS else deadline - loop.time()
+        done, _ = await asyncio.wait(tasks, timeout=max(0.0, wait), return_when=asyncio.FIRST_COMPLETED)
+        if not done:
+            if started >= OCR_ATTEMPTS:
+                break  # every attempt still hanging past the deadline
+            started += 1
+            tasks.add(start(started))
+            continue
+        for t in done:
+            tasks.discard(t)
+            if t.exception() is None:
+                return t.result()
+            last_error = t.exception()
+        if not tasks and started < OCR_ATTEMPTS:  # attempt 1 failed fast → retry once
+            started += 1
+            tasks.add(start(started))
+    raise RuntimeError(f"{last_error or f'OCR timed out after {OCR_TIMEOUT_S}s'} ({started} attempts)")
 
 
 def _extract_in_thread(file_path: str, mime: str, session_id: str) -> tuple[dict, dict]:
