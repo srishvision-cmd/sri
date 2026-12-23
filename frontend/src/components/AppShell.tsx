@@ -3,7 +3,7 @@ import { ChangePasswordDialog } from "@/components/ChangePasswordDialog";
 import { NotificationBell } from "@/components/NotificationBell";
 import { MobileRequiredDialog } from "@/components/PasswordOtp";
 import { MonthExtBanner } from "@/components/MonthExtBanner";
-import { ArrowLeft, Boxes, Inbox, ListChecks, BadgePercent, Bot, CalendarClock, Database, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
+import { ArrowLeft, Boxes, Inbox, ListChecks, BadgePercent, Bot, CalendarClock, Database, Calculator as CalcIcon, ClipboardList, SlidersHorizontal, BarChart3, ChevronDown, FileSpreadsheet, FileText, FolderOpen, Landmark, Globe, FileStack, Gauge, KeyRound, LayoutDashboard, LayoutGrid, LogOut, Menu, Percent, ReceiptText, Scale, Search, Settings, ShieldCheck, UploadCloud, Users, Wallet, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Toaster } from "@/components/ui/sonner";
@@ -27,11 +27,11 @@ const GROUPS: { key: string; label: string; icon: typeof LayoutDashboard }[] = [
 const NAV_GROUP: Record<string, string> = {
   "nav-dashboard": "overview", "nav-upload": "policy", "nav-policies": "policy", "nav-portals": "policy",
   "nav-calculator": "quotes", "nav-calc-compare": "quotes", "nav-quote-requests": "quotes", "nav-policy-queue": "quotes", "nav-calc-quotes": "quotes", "nav-calc-analysis": "quotes", "nav-ai": "quotes",
-  "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-cheques": "commission", "nav-recon": "commission",
+  "nav-commission": "commission", "nav-agent-rate-card": "commission", "nav-my-rates": "commission", "nav-outstanding": "commission", "nav-cheques": "commission", "nav-recon": "commission", "nav-stmt-register": "commission",
   "nav-onspot": "commission", "nav-statements": "commission", "nav-partner-statements": "commission", "nav-calc-masters": "admin", "nav-inspection-rules": "admin", "nav-product-master": "admin", "nav-rate-memory": "admin", "nav-users": "admin", "nav-login-activity": "admin", "nav-month-ext": "admin", "nav-reports": "reports", "nav-usage": "reports",
 };
 const NAV_ORDER = ["nav-dashboard", "nav-upload", "nav-policies", "nav-portals", "nav-calculator", "nav-calc-compare", "nav-quote-requests", "nav-policy-queue", "nav-calc-quotes", "nav-calc-analysis", "nav-ai", "nav-commission", "nav-agent-rate-card",
-  "nav-my-rates", "nav-outstanding", "nav-cheques", "nav-recon", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-inspection-rules", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
+  "nav-my-rates", "nav-outstanding", "nav-cheques", "nav-recon", "nav-stmt-register", "nav-partner-statements", "nav-onspot", "nav-statements", "nav-calc-masters", "nav-inspection-rules", "nav-rate-memory", "nav-users", "nav-login-activity", "nav-month-ext", "nav-reports", "nav-usage"];
 const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, roles: ["admin", "agent", "backoffice"], testId: "nav-dashboard" },
   { to: "/upload", label: "Upload & OCR", icon: UploadCloud, roles: ["admin", "agent", "backoffice"], testId: "nav-upload" },
@@ -50,6 +50,7 @@ const NAV_RAW: Omit<NavItem, "group">[] = [
   { to: "/calculator/masters", label: "Calculator Masters", icon: SlidersHorizontal, roles: ["admin"], testId: "nav-calc-masters" },
   { to: "/calculator/memory", label: "Quote Memory Manager", icon: Database, roles: ["admin"], testId: "nav-calc-memory" },
   { to: "/recon", label: "Premium Recon", icon: Scale, roles: ["admin", "accounts"], testId: "nav-recon" },
+  { to: "/statement-register", label: "Statement Register", icon: FileSpreadsheet, roles: ["admin"], testId: "nav-stmt-register" },
   { to: "/partner-statements", label: "Partner Statements", icon: Wallet, roles: ["admin", "accounts"], testId: "nav-partner-statements" },
   { to: "/onspot", label: "On-Spot Bank Check", icon: Landmark, roles: ["admin"], testId: "nav-onspot" },
   { to: "/statements", label: "Commission Statements", icon: ReceiptText, roles: ["admin", "agent"], testId: "nav-statements" },
@@ -79,6 +80,7 @@ const TITLES: [RegExp, string][] = [
   [/^\/commission/, "Commission Grid"],
   [/^\/statements/, "Commission Statements"],
   [/^\/recon/, "Premium Recon"],
+  [/^\/statement-register/, "Statement Register"],
   [/^\/partner-statements/, "Partner Statements"],
   [/^\/portals/, "Insurer Portals & OTP"],
   [/^\/onspot/, "On-Spot Bank Check"],

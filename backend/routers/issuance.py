@@ -220,6 +220,17 @@ async def confirm_quote(body: ConfirmIn, user: User = Depends(workers)):
     return IssuanceRequest(**pir)
 
 
+@router.get("/issuance/by-quote-request/{qr_id}", response_model=Optional[IssuanceRow])
+async def pir_for_quote_request(qr_id: str, user: User = Depends(current_user)):
+    """The Policy Issuance Request (locked quotation) raised from a Quote Request — the latest one when re-initiated."""
+    d = await db.issuance_requests.find_one({"$and": [{"quote_request_id": qr_id}, pir_scope(user)]}, {"_id": 0, "timeline": 0}, sort=[("created_at", -1)])
+    if not d:
+        return None
+    return IssuanceRow(id=d["id"], number=d["number"], quote_ref=d["quote_ref"], customer_name=d["customer"].get("name"), reg_no=d["vehicle"].get("reg_no") or d["vehicle"].get("rto_code"),
+                       insurer=d["quote"]["insurer"], total_premium=d["quote"]["total_premium"], agent_name=d.get("agent_name"), inspection_status=d["inspection"]["status"],
+                       status=d["status"], updated_at=d["updated_at"])
+
+
 @router.get("/issuance", response_model=List[IssuanceRow])
 async def list_pir(user: User = Depends(current_user)):
     docs = await db.issuance_requests.find(pir_scope(user), {"_id": 0, "timeline": 0}).sort("updated_at", -1).limit(100).to_list(100)

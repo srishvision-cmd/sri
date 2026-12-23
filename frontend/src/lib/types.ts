@@ -2761,3 +2761,26 @@ export interface TrackStep { label: string; done: boolean; at: string | null }
 export interface TrackQuote { id: string; insurer: string; total_premium: number; od_premium: number | null; tp_premium: number | null; addon_premium: number | null; gst: number | null; idv: number | null; covers: string[]; policy_type: string | null; valid_until: string | null; selected: boolean }
 export interface TrackOut { number: string; customer_name: string; product: string | null; reg_no: string | null; status: string; cancelled: boolean; steps: TrackStep[]; quotes: TrackQuote[]; can_select: boolean; selected_by_customer: boolean; updated_at: string }
 export interface TrackSelectIn { quote_id: string; note?: string | null }
+
+// ---- Statement Register (backend/models/stmt_register.py) ----
+export type StmtPartyType = "insurer" | "broker";
+export type StmtLineResult = "matched" | "amount_differs" | "not_in_mis" | "duplicate_line" | "no_policy_no";
+export type StmtRegStatus = "needs_mapping" | "needs_period" | "matched" | "posted";
+export interface StmtMapping { policy_number: string; premium: string | null; commission: string | null }
+export interface StmtMapIn extends StmtMapping { accounting_month: string }
+export interface StmtLine {
+  row: number; policy_number: string | null; premium: number | null; commission: number | null; result: StmtLineResult; policy_id: string | null;
+  mis_premium: number | null; mis_commission: number | null; mis_month: string | null; note: string | null; posted: boolean;
+}
+export interface StmtMissing { policy_id: string; policy_number: string | null; agent_name: string | null; gross_premium: number | null; mis_commission: number | null }
+export interface StmtSummary {
+  lines: number; matched: number; amount_differs: number; not_in_mis: number; duplicate_line: number; no_policy_no: number; missing_from_statement: number;
+  statement_commission: number; mis_commission: number; posted_lines: number; received_total: number;
+}
+export interface StmtAudit { action: string; by_name: string; at: string }
+export interface StmtRow {
+  id: string; number: string; party_type: StmtPartyType; party_name: string; statement_no: string | null; statement_date: string | null; period_from: string | null; period_to: string | null;
+  accounting_month: string | null; status: StmtRegStatus; file_name: string; uploaded_at: string; uploaded_by_name: string; summary: StmtSummary;
+}
+export interface StmtRegister extends StmtRow { headers: string[]; mapping: StmtMapping | null; lines: StmtLine[]; missing: StmtMissing[]; history: StmtAudit[] }
+export interface StmtPostIn { rows: number[]; received_on: string }

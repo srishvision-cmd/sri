@@ -224,6 +224,9 @@ api_router.include_router(issuance_final_router.router)
 api_router.include_router(password_otp_router.router)
 
 # Include the router in the main app
+from routers import stmt_register as stmt_register_router  # noqa: E402
+api_router.include_router(stmt_register_router.router)
+
 app.include_router(api_router)
 
 # The UI calls /api on its own origin (same-origin needs no CORS). Only explicitly listed origins may call cross-origin;

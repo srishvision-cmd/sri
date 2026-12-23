@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, CheckCircle2, Clock, FileText, History, Info, Lock, LockOpen, RefreshCw, TriangleAlert, Undo2 } from "lucide-react";
+import { CalendarClock, CheckCircle2, Clock, Download, FileText, History, Info, Lock, LockOpen, RefreshCw, TriangleAlert, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { apiGet, apiGetDownload, apiPost, apiPut } from "@/lib/api";
 import { errorMessage } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 import type { IssueDateIn, ManualMoveIn, MonthExtActionIn, MonthExtActionOut, MonthExtConfigIn, MonthExtOverview, MonthExtRow, MonthExtStatus, MonthPeriod, MonthPeriodStatus, ReasonIn } from "@/lib/types";
@@ -90,6 +90,8 @@ function Periods({ periods, onDone }: { periods: MonthPeriod[]; onDone: () => vo
                   <td className="px-3 py-2 text-[12px] text-[#475569]">{p.configured_by_name ?? "—"}{p.configured_at && <div>{when(p.configured_at)}</div>}</td>
                   <td className="px-3 py-2 text-[12px] text-[#475569]">{p.closed ? <>{p.closed_by_name}{p.closed_at && <div>{when(p.closed_at)}</div>}</> : "—"}</td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
+                    <Button size="sm" variant="ghost" title="Month-close Excel" data-testid={`month-period-report-${p.accounting_month}`}
+                      onClick={() => apiGetDownload(`/month-extension/periods/${p.accounting_month}/report`, `Month-Close-${p.accounting_month}.xlsx`).catch((e) => toast.error(errorMessage(e)))}><Download className="size-3.5" /></Button>
                     <Button size="sm" variant="ghost" data-testid={`month-period-history-${p.accounting_month}`} onClick={() => setOpen(open === p.accounting_month ? null : p.accounting_month)}><History className="size-3.5" /></Button>
                     {p.closed
                       ? <Button size="sm" variant="outline" data-testid={`month-period-reopen-${p.accounting_month}`} disabled={reason.trim().length < 3 || act.isPending} onClick={() => act.mutate({ m: p.accounting_month, kind: "reopen" })}><LockOpen className="mr-1 size-3.5" />Reopen</Button>
@@ -233,6 +235,7 @@ export default function MonthExtension() {
               className={cn("rounded-full px-3 py-1 text-[12px] font-medium transition-colors duration-150", filter === f.k ? "bg-[#0B2A5B] text-white" : "bg-[#F1F5F9] text-[#334155] hover:bg-[#E2E8F0]")}>{f.label}</button>))}
           <div className="ml-auto flex gap-2">
             <Button size="sm" variant="outline" data-testid="month-ext-recheck" disabled={!m || recheck.isPending} onClick={() => recheck.mutate()}><RefreshCw className="mr-1 size-3.5" />Re-check uploads</Button>
+            <Button size="sm" variant="outline" data-testid="month-ext-report" disabled={!m} onClick={() => apiGetDownload(`/month-extension/periods/${m}/report`, `Month-Close-${m}.xlsx`).catch(onErr)}><Download className="mr-1 size-3.5" />Month-close Excel</Button>
             <Button size="sm" variant="outline" data-testid="month-ext-scan-history" disabled={scan.isPending} onClick={() => scan.mutate()}><History className="mr-1 size-3.5" />{scan.isPending ? "Scanning…" : "Review older uploads"}</Button>
           </div>
         </div>

@@ -404,6 +404,99 @@ async def move_manual(body: ManualMoveIn, user: User = Depends(admin_only)):
     return MonthExtActionOut(done=done, skipped=skipped)
 
 
+# ---------------- month-close report (Excel) ----------------
+def month_query(m: str) -> dict:
+    """Policies whose accounting month is m: Month Extension allocation (mis_at) wins over the upload time."""
+    f, t = month_bounds(m)
+    rng = {"$gte": datetime.combine(f, datetime.min.time(), IST), "$lt": datetime.combine(t + timedelta(days=1), datetime.min.time(), IST)}
+    return {**LIVE, "$or": [{"mis_at": rng}, {"mis_at": None, "created_at": rng}]}
+
+
+@router.get("/periods/{m}/report")
+async def month_report(m: str, _: User = Depends(admin_only)):
+    """One workbook: summary by insurer & product, summary by partner, full policy list with issued / upload / accounting month."""
+    import io
+    from fastapi.responses import Response
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from lib.commission import commissions_for
+    from lib.excel_safe import neutralise_formulas
+    try:
+        month_bounds(m)
+    except (ValueError, IndexError):
+        raise HTTPException(status_code=400, detail="Month must be YYYY-MM")
+    docs = await db.policies.find(month_query(m), {"_id": 0, "history": 0, "confidence": 0}).sort("created_at", 1).to_list(20000)
+    comm = await commissions_for(docs, lock=False) if docs else {}
+    p = await get_period(m) or {}
+    num = lambda v: float(v) if isinstance(v, (int, float)) else 0.0  # noqa: E731
+    rows = []
+    for d in docs:
+        f = d.get("fields") or {}
+        c = comm.get(d["id"])
+        rec = sum(num(r.get("amount")) for r in d.get("commission_receipts") or [])
+        rows.append({"insurer": f.get("insurer") or "—", "product": f.get("product_name") or f.get("lob") or "—", "partner": d.get("agent_name") or "—", "code": d.get("agent_code") or "",
+                     "policy_no": f.get("policy_number"), "reg": f.get("vehicle_reg_no"), "issue": f.get("issue_date"), "start": f.get("start_date"),
+                     "uploaded": _aware(d["created_at"]).astimezone(IST).strftime("%Y-%m-%d %H:%M") if isinstance(d.get("created_at"), datetime) else None,
+                     "upload_m": _ist_month(d["created_at"]) if isinstance(d.get("created_at"), datetime) else None, "acct_m": d.get("mis_month") or m,
+                     "via": "Month Extension" if d.get("mis_month") else "Upload month", "status": d.get("status"),
+                     "od": num(f.get("od_premium")), "tp": num(f.get("tp_premium")), "net": num(f.get("net_premium")), "gst": num(f.get("gst")), "gross": num(f.get("gross_premium")),
+                     "rec": num(c.receivable if c else None), "pay": num(c.payable if c else None), "margin": num(c.margin if c else None), "received": rec,
+                     "stmt": d.get("commission_statement_no"), "paid": "Yes" if d.get("commission_paid") else "No"})
+    wb = Workbook()
+    head_font, head_fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0B2A5B")
+
+    def sheet(ws, title: str, headers: list, data: list, money_from: int) -> None:
+        ws.title = title
+        ws.append(headers)
+        for c in ws[1]:
+            c.font, c.fill, c.alignment = head_font, head_fill, Alignment(vertical="center", wrap_text=True)
+        for r in data:
+            ws.append(list(r))
+        if data:
+            tot = ["TOTAL"] + [""] * (money_from - 1) + [sum(r[i] for r in data) for i in range(money_from, len(headers))]
+            ws.append(tot)
+            for c in ws[ws.max_row]:
+                c.font = Font(bold=True)
+        for row in ws.iter_rows(min_row=2, min_col=money_from + 1):
+            for c in row:
+                if isinstance(c.value, float):
+                    c.number_format = "#,##0.00"
+        for i, h in enumerate(headers, 1):
+            ws.column_dimensions[ws.cell(1, i).column_letter].width = max(12, min(34, len(h) + 4))
+        ws.freeze_panes = "A2"
+
+    def group(keys: tuple) -> list:
+        g: dict = {}
+        for r in rows:
+            k = tuple(r[x] for x in keys)
+            a = g.setdefault(k, [0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            for i, f in enumerate(["gross", "net", "rec", "pay", "margin", "received"], 1):
+                a[i] += r[f]
+            a[0] += 1
+        return [[*k, *v] for k, v in sorted(g.items())]
+
+    ws = wb.active
+    sheet(ws, "Insurer & Product", ["Insurer", "Product", "Policies", "Total Premium", "Net Premium", "Commission Receivable", "Commission Payable", "Margin", "Commission Received"], group(("insurer", "product")), 2)
+    ws.insert_rows(1, 3)
+    ws["A1"] = f"Month-close summary — {datetime.strptime(m, '%Y-%m').strftime('%B %Y')}"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A2"] = (f"Status: {_status(p).replace('_', ' ').title()} · Extension cutoff: {p.get('cutoff_date') or 'none'} · Policies: {len(rows)} · "
+                f"Generated {now_utc().astimezone(IST).strftime('%d %b %Y %H:%M')} IST")
+    ws.freeze_panes = "A5"
+    sheet(wb.create_sheet(), "By Partner", ["Partner", "Partner Code", "Policies", "Total Premium", "Net Premium", "Commission Receivable", "Commission Payable (Partner Payout)", "Margin", "Commission Received"],
+          group(("partner", "code")), 2)
+    sheet(wb.create_sheet(), "Policy List", ["Policy No", "Registration No", "Insurer", "Product", "Partner", "Partner Code", "Policy Issued Date", "Risk Start Date", "Uploaded At (IST)", "Upload Month",
+                                             "Accounting Month", "Allocated By", "Status", "Commission Statement", "Commission Paid", "OD Premium", "TP Premium", "Net Premium", "GST", "Total Premium",
+                                             "Commission Receivable", "Commission Payable", "Margin", "Commission Received"],
+          [[r["policy_no"], r["reg"], r["insurer"], r["product"], r["partner"], r["code"], r["issue"], r["start"], r["uploaded"], r["upload_m"], r["acct_m"], r["via"], r["status"], r["stmt"], r["paid"],
+            r["od"], r["tp"], r["net"], r["gst"], r["gross"], r["rec"], r["pay"], r["margin"], r["received"]] for r in rows], 15)
+    neutralise_formulas(wb)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="Month-Close-{m}.xlsx"'})
+
+
 # ---------------- month-end reminder (platform cron, daily 09:00 IST) ----------------
 cron_router = APIRouter(tags=["cron"])
 REMIND_DAYS = 2

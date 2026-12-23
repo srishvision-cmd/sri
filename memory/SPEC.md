@@ -895,3 +895,11 @@ Right panel: request status + assigned Backoffice, approval reminders, messages 
 - Closing a month: only after its cutoff and with no undecided uploads. Closed month: no approve/revoke/manual move/config change until Admin reopens with a reason (audited).
 - "Review older uploads" (POST /month-extension/scan-history) flags past policies issued before their upload month as late entries (historical=true); nothing moves until Admin approves. Policies in a commission statement are never moved.
 - Insurer / Broker statement upload: NOT built (user chose to skip for now).
+
+## Statement Register (Dec 2026) — Admin, Commission & Payments → Statement Register (/statement-register)
+- Upload Insurer or Broker statement (Excel .xlsx/.xls or CSV, ≤15 MB) with party name, statement no/date, declared period, optional accounting month. Original kept in object storage (GET /api/statement-register/{id}/file).
+- Accounting month = stated month, or the period when it falls in one month; otherwise status needs_period → Admin chooses (never the upload date). Columns auto-detected (policy no / premium / commission); Admin can re-map and re-match until receipts are recorded.
+- Line results: matched / amount_differs (₹1 tolerance vs net/gross/OD+TP premium and MIS commission receivable) / not_in_mis / duplicate_line / no_policy_no; plus list of MIS policies of that party + month missing from the statement.
+- "Record received" appends {statement_id, amount, received_on, accounting_month, by} to policies.commission_receipts (once per statement; blocked for a closed month). Calculated commission, premium and payments never change. Statements with recorded receipts cannot be re-matched or deleted (delete = soft delete).
+- Month-close Excel: GET /api/month-extension/periods/{YYYY-MM}/report — sheets Insurer & Product, By Partner, Policy List (issued date, upload time, upload month, accounting month, premiums, receivable/payable/margin, commission received).
+- Quote Request page shows a "Locked quotation · PIR-…" link (GET /api/issuance/by-quote-request/{qr_id}) once a policy issuance request exists.

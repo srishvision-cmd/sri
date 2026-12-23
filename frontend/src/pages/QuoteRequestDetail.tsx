@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, CheckCircle2, Download, Eye, Lock, MessageSquare, ScanText, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,7 +20,7 @@ import { QRWorkspace, type WsTab } from "@/components/qr/QRWorkspace";
 import { openQuoteDoc } from "@/components/qr/CompareTable";
 import { QBadge } from "@/components/qr/qrMeta";
 import { TrackLinkCard } from "@/components/qr/TrackLinkCard";
-import type { DocBundle, QRMessageIn, QRSelectIn, QRStatusIn, QuoteRequest, User } from "@/lib/types";
+import type { DocBundle, IssuanceRow, QRMessageIn, QRSelectIn, QRStatusIn, QuoteRequest, User } from "@/lib/types";
 
 const inr = (n: number | null | undefined) => (n == null ? "—" : `₹${Math.round(n).toLocaleString("en-IN")}`);
 
@@ -31,6 +31,7 @@ export default function QuoteRequestDetail() {
   const qc = useQueryClient();
   const qr = useQuery({ queryKey: ["quote-request", id], queryFn: () => apiGet<QuoteRequest>(`/quote-requests/${id}`), refetchInterval: 20_000 });  // new insurer quotes appear without a reload
   const d = qr.data;
+  const pir = useQuery({ queryKey: ["qr-pir", id, d?.status], queryFn: () => apiGet<IssuanceRow | null>(`/issuance/by-quote-request/${id}`), enabled: !!d?.selected_quote_id });
   const docs = useQuery({ queryKey: ["quote-docs", d?.bundle_id], queryFn: () => apiGet<DocBundle>(`/quote-docs/${d?.bundle_id}`), enabled: !!d?.bundle_id });
   const done = (r: QuoteRequest) => { qc.setQueryData(["quote-request", id], r); qc.invalidateQueries({ queryKey: ["quote-requests"] }); qc.invalidateQueries({ queryKey: ["notifications"] }); };
   const [msg, setMsg] = useState("");
@@ -169,6 +170,14 @@ export default function QuoteRequestDetail() {
             <div className="flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Request status</span><span data-testid="qr-status-card-status" className={cn("rounded px-2 py-0.5 text-xs font-semibold", QR_STATUS[d.status].cls)}>{QR_STATUS[d.status].label}</span></div>
             <div className="mt-1.5 flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Assigned Backoffice</span><b data-testid="qr-status-card-assigned">{d.assigned_to_name ?? "Unassigned"}</b></div>
             <div className="mt-1.5 flex items-center justify-between text-[13px]"><span className="text-muted-foreground">Quotations</span><b>{d.quotes.length}{d.selected_quote_id ? " · partner selected" : ""}</b></div>
+            {pir.data && (
+              <Link to={`/issuance/${pir.data.id}`} data-testid="qr-pir-link" className="mt-3 flex items-center gap-2 rounded-lg border border-[#BBF7D0] bg-[#F0FDF4] px-3 py-2 text-[13px] transition-colors duration-150 hover:bg-[#DCFCE7]">
+                <Lock className="size-4 shrink-0 text-[#15803D]" />
+                <span className="min-w-0 flex-1"><b className="block text-[#14532D]">Locked quotation · {pir.data.number}</b>
+                  <span className="block truncate text-[12px] text-[#166534]">{pir.data.insurer} · ₹{pir.data.total_premium.toLocaleString("en-IN")} · {pir.data.status.replace(/_/g, " ")}</span></span>
+                <span className="text-[12px] font-semibold text-[#15803D]">Open →</span>
+              </Link>
+            )}
           </section>
 
           <TrackLinkCard qr={d} onChange={() => qc.invalidateQueries({ queryKey: ["quote-request", id] })} />
