@@ -248,7 +248,7 @@ async def _statement(kind: ReconKind, party_id: str, date_from: Optional[str], d
     if date_to:
         rng["$lt"] = datetime.combine(date.fromisoformat(date_to), datetime.min.time(), IST) + timedelta(days=1)
     if rng:
-        q["created_at"] = rng
+        q["$or"] = [{"mis_at": rng}, {"mis_at": None, "created_at": rng}]  # accounting month (Month Extension allocation) wins over upload time
     docs = await db.policies.find(q, {"_id": 0, "history": 0}).sort("created_at", 1).to_list(20000)
     comm = await commissions_for(docs)
     rows: List[PartyStatementRow] = []

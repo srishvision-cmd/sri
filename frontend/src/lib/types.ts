@@ -2376,20 +2376,30 @@ export interface ExtractOut {
 }
 
 // ---- Month Extension (backend models/month_ext.py) ----
-export type MonthExtStatus = "pending" | "needs_verification" | "not_eligible" | "approved" | "rejected";
-export interface MonthExtConfigIn { accounting_month: string; deadline: string; active: boolean }
-export interface MonthExtConfig extends MonthExtConfigIn { updated_by_name: string | null; updated_at: string | null }
+export type MonthExtStatus = "pending" | "late_entry" | "needs_verification" | "not_eligible" | "approved" | "rejected";
+export type MonthPeriodStatus = "open" | "extension_active" | "closed";
+export interface MonthExtConfigIn { accounting_month: string; cutoff_day: 1 | 2 | 3; active: boolean }
+export interface MonthExtConfig { accounting_month: string; deadline: string; active: boolean; cutoff_day: number | null; updated_by_name: string | null; updated_at: string | null }
 export interface MonthExtAudit { action: string; by_name: string; at: string; reason: string | null }
+export interface MonthPeriod {
+  accounting_month: string; cutoff_day: number | null; cutoff_date: string | null; deadline: string | null; extension_on: boolean; closed: boolean; status: MonthPeriodStatus;
+  configured_at: string | null; configured_by_id: string | null; configured_by_name: string | null; closed_at: string | null; closed_by_name: string | null; history: MonthExtAudit[];
+}
+export interface ReasonIn { reason: string }
+export interface IssueDateIn { policy_id: string; issue_date: string; reason: string }
 export interface MonthExtInfo {
-  accounting_month: string; issue_date: string | null; issue_source?: string | null; uploaded_at: string; original_month: string; status: MonthExtStatus;
+  accounting_month: string; issue_date: string | null; issue_source?: string | null; uploaded_at: string; original_month: string; status: MonthExtStatus; historical?: boolean;
   approved_month: string | null; approved_by_name: string | null; approved_at: string | null; reason: string | null; history: MonthExtAudit[];
 }
 export interface MonthExtRow {
   policy_id: string; policy_number: string | null; vehicle_reg_no: string | null; agent_name: string | null; agent_code: string | null;
   issue_date: string | null; uploaded_at: string; mis_month: string | null; in_statement: boolean; ext: MonthExtInfo;
 }
-export interface MonthExtStats { uploaded: number; approved: number; pending: number; needs_verification: number; not_eligible: number; rejected: number }
-export interface MonthExtOverview { config: MonthExtConfig | null; window_open: boolean; issue_from: string | null; issue_to: string | null; stats: MonthExtStats; rows: MonthExtRow[] }
+export interface MonthExtStats { uploaded: number; approved: number; pending: number; late_entry: number; needs_verification: number; not_eligible: number; rejected: number }
+export interface MonthExtOverview {
+  month: string | null; period: MonthPeriod | null; periods: MonthPeriod[]; undecided_by_month: Record<string, number>; config: MonthExtConfig | null; window_open: boolean;
+  issue_from: string | null; issue_to: string | null; stats: MonthExtStats; rows: MonthExtRow[];
+}
 export interface MonthExtActionIn { policy_ids: string[]; reason: string }
 export interface MonthExtActionOut { done: number; skipped: string[] }
 export interface MonthExtBanner { open: boolean; accounting_month: string | null; deadline: string | null; deadline_at: string | null; issue_from: string | null; issue_to: string | null }

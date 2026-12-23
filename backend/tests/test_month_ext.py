@@ -1,31 +1,29 @@
-"""Month Extension: issue date in the FULL accounting month AND upload inside (month-end, deadline]."""
-from datetime import datetime
+"""Month Extension: accounting month = Policy Issued Date month; uploads up to the 1st/2nd/3rd cutoff are extension, after it late entry."""
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import pytest
-
-from models.month_ext import MonthExtConfig
-from routers.month_ext import classify, mis_instant, window
+from routers.month_ext import _in_month, deadline_end, mis_instant, next_month, prev_month, window_start
 
 IST = ZoneInfo("Asia/Kolkata")
-CFG = MonthExtConfig(accounting_month="2026-10", deadline="2026-11-05T23:59", active=True)
 
 
-@pytest.mark.parametrize("issue,up,ok", [("2026-10-05", "2026-11-01T00:15", True), ("2026-10-15", "2026-11-02T10:30", True), ("2026-10-25", "2026-11-03T16:10", True),
-                                         ("2026-10-31", "2026-11-04T09:00", True), ("2026-11-01", "2026-11-02T11:05", False),
-                                         ("2026-10-15", "2026-11-06T00:00", False), ("2026-10-15", "2026-10-31T23:59", False)])
-def test_both_checks(issue, up, ok):
-    s, e = window(CFG)
-    in_window = s <= datetime.fromisoformat(up).replace(tzinfo=IST) <= e
-    assert (in_window and classify(issue, "2026-10") == "pending") is ok
+def test_cutoff_window():
+    p = {"deadline": "2026-12-02T23:59"}  # November, cutoff 2nd
+    end = deadline_end(p)
+    assert window_start("2026-11") == datetime(2026, 12, 1, tzinfo=IST)
+    assert datetime(2026, 12, 2, 23, 59, 30, tzinfo=IST) <= end  # on the cutoff day → extension
+    assert datetime(2026, 12, 3, 0, 0, tzinfo=IST) > end  # after the cutoff → late entry
 
 
-def test_missing_issue_date_needs_verification():
-    assert classify(None, "2026-10") == "needs_verification"
-    assert classify("2026-09-30", "2026-10") == "not_eligible"
+def test_issue_month():
+    assert _in_month("2026-11-30", "2026-11") and not _in_month("2026-12-01", "2026-11") and not _in_month(None, "2026-11")
+
+
+def test_month_math():
+    assert next_month("2026-12") == "2027-01" and prev_month("2027-01") == "2026-12"
 
 
 def test_mis_instant_in_month():
     t = mis_instant("2026-10").astimezone(IST)
     assert (t.year, t.month, t.day, t.hour, t.minute) == (2026, 10, 31, 23, 59)
-    assert mis_instant("2026-10").astimezone(ZoneInfo("UTC")).month == 10  # UTC bounds also see October
+    assert (mis_instant("2026-10") + timedelta(seconds=0)).astimezone(ZoneInfo("UTC")).month == 10

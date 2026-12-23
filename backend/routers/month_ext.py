@@ -1,6 +1,11 @@
-"""Month Extension: policies ISSUED in the accounting month (full month) and UPLOADED after month-end up to the admin deadline
-can be approved into that month's MIS / commission cycle. Both checks must pass. Applies to every partner and back-office upload.
-Approval only sets policies.mis_at / mis_month — created_at (upload time), fields.start_date (issue date), premium and commission stay untouched."""
+"""Month Extension — accounting-month attribution by the Policy Issued Date.
+
+Per accounting month (collection month_periods) Admin sets the extension cutoff: 1st / 2nd / 3rd of the following month (23:59 IST).
+• Issued in month M, uploaded after month-end up to the cutoff → "pending" → Admin approves into M.
+• Issued in an earlier month, uploaded after the cutoff → "late_entry" (exception queue) → Admin approves into M or keeps the upload month.
+• No issued date printed → "needs_verification" → Admin enters the issued date first.
+Month status: Open · Extension Active · Closed. A closed month cannot gain or lose policies until Admin reopens it (audited).
+Approval only sets policies.mis_at / mis_month — created_at (upload time), issue date, premium and commission stay untouched."""
 import calendar
 from datetime import date, datetime, timedelta
 from typing import Optional
@@ -15,15 +20,17 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from lib.auth import current_user, require_roles
 from lib.db import db
 from models.common import now_utc
-from models.month_ext import (ManualMoveIn, MonthExtActionIn, MonthExtActionOut, MonthExtAudit, MonthExtBanner, MonthExtConfig, MonthExtConfigIn, MonthExtInfo,
-                              MonthExtOverview, MonthExtRow, MonthExtStats)
+from models.month_ext import (IssueDateIn, ManualMoveIn, MonthExtActionIn, MonthExtActionOut, MonthExtAudit, MonthExtBanner, MonthExtConfig, MonthExtConfigIn,
+                              MonthExtInfo, MonthExtOverview, MonthExtRow, MonthExtStats, MonthPeriod, ReasonIn)
 from models.user import User
 
 router = APIRouter(prefix="/month-extension", tags=["month-extension"])
 admin_only = require_roles("admin")
 IST = ZoneInfo("Asia/Kolkata")
-KEY = "month_extension"
+UTC = ZoneInfo("UTC")
+KEY = "month_extension"  # legacy single config (app_settings) — imported once into month_periods
 LIVE = {"is_deleted": {"$ne": True}, "status": {"$nin": ["duplicate", "failed"]}}
+UNDECIDED = ["pending", "late_entry", "needs_verification"]
 
 
 def month_bounds(m: str) -> tuple[date, date]:
@@ -31,76 +38,153 @@ def month_bounds(m: str) -> tuple[date, date]:
     return date(y, mo, 1), date(y, mo, calendar.monthrange(y, mo)[1])
 
 
-def window(cfg: MonthExtConfig) -> tuple[datetime, datetime]:
-    """Upload window: from 00:00 IST on the day after month-end until the deadline (inclusive, to the minute)."""
-    _, last = month_bounds(cfg.accounting_month)
-    start = datetime.combine(last + timedelta(days=1), datetime.min.time(), IST)
-    end = datetime.fromisoformat(cfg.deadline).replace(tzinfo=IST) + timedelta(seconds=59)
-    return start, end
+def next_month(m: str) -> str:
+    _, last = month_bounds(m)
+    return (last + timedelta(days=1)).strftime("%Y-%m")
+
+
+def prev_month(m: str) -> str:
+    f, _ = month_bounds(m)
+    return (f - timedelta(days=1)).strftime("%Y-%m")
 
 
 def mis_instant(m: str) -> datetime:
     """Last second of the accounting month in IST — every month / period report (UTC or IST bounds) puts it in that month."""
     _, last = month_bounds(m)
-    return datetime.combine(last, datetime.max.time().replace(microsecond=0), IST).astimezone(ZoneInfo("UTC"))
+    return datetime.combine(last, datetime.max.time().replace(microsecond=0), IST).astimezone(UTC)
 
 
 def _aware(d: datetime) -> datetime:
-    return d if d.tzinfo else d.replace(tzinfo=ZoneInfo("UTC"))
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
+def _ist_month(d: datetime) -> str:
+    return _aware(d).astimezone(IST).strftime("%Y-%m")
+
+
+def deadline_end(p: dict) -> Optional[datetime]:
+    return datetime.fromisoformat(p["deadline"]).replace(tzinfo=IST) + timedelta(seconds=59) if p.get("deadline") else None
+
+
+def window_start(m: str) -> datetime:
+    _, last = month_bounds(m)
+    return datetime.combine(last + timedelta(days=1), datetime.min.time(), IST)
+
+
+def _status(p: dict) -> str:
+    if p.get("closed"):
+        return "closed"
+    end = deadline_end(p)
+    return "extension_active" if p.get("extension_on") and end and now_utc() <= end else "open"
+
+
+def _period_model(p: dict) -> MonthPeriod:
+    return MonthPeriod(**{**p, "status": _status(p)})
+
+
+async def _import_legacy() -> None:
+    """One-time, non-destructive: the old single config becomes that month's period row."""
+    if await db.month_periods.estimated_document_count():
+        return
+    d = await db.app_settings.find_one({"key": KEY}, {"_id": 0})
+    v = (d or {}).get("value")
+    if not v or not v.get("deadline"):
+        return
+    day = int(v["deadline"][8:10])
+    await db.month_periods.update_one({"accounting_month": v["accounting_month"]}, {"$setOnInsert": {
+        "accounting_month": v["accounting_month"], "cutoff_day": day if day in (1, 2, 3) and v["deadline"][:7] == next_month(v["accounting_month"]) else None,
+        "cutoff_date": v["deadline"][:10], "deadline": v["deadline"], "extension_on": bool(v.get("active")), "closed": False,
+        "configured_at": v.get("updated_at"), "configured_by_name": v.get("updated_by_name"),
+        "history": [MonthExtAudit(action="Imported from the earlier Month Extension setting", by_name="System", at=now_utc()).model_dump()]}}, upsert=True)
+
+
+async def get_period(m: str) -> Optional[dict]:
+    await _import_legacy()
+    return await db.month_periods.find_one({"accounting_month": m}, {"_id": 0})
+
+
+async def is_closed(m: Optional[str]) -> bool:
+    return bool(m and await db.month_periods.find_one({"accounting_month": m, "closed": True}, {"_id": 1}))
 
 
 async def get_config() -> Optional[MonthExtConfig]:
-    d = await db.app_settings.find_one({"key": KEY}, {"_id": 0})
-    return MonthExtConfig(**d["value"]) if d and d.get("value") else None
+    """The extension whose upload window is current (else the latest configured one)."""
+    await _import_legacy()
+    docs = await db.month_periods.find({"extension_on": True, "closed": {"$ne": True}}, {"_id": 0}).sort("accounting_month", -1).to_list(24)
+    now = now_utc()
+    cur = next((p for p in docs if window_start(p["accounting_month"]) <= now <= (deadline_end(p) or now)), docs[0] if docs else None)
+    if not cur or not cur.get("deadline"):
+        return None
+    return MonthExtConfig(accounting_month=cur["accounting_month"], deadline=cur["deadline"], active=True, cutoff_day=cur.get("cutoff_day"),
+                          updated_by_name=cur.get("configured_by_name"), updated_at=cur.get("configured_at"))
 
 
 def issue_of(fields: dict) -> tuple[Optional[str], Optional[str]]:
-    """Policy issued date when the policy has one; otherwise the risk start date."""
-    if fields.get("issue_date"):
-        return fields["issue_date"], "Policy issued date"
-    if fields.get("start_date"):
-        return fields["start_date"], "Risk start date"
-    return None, None
+    """Only the Policy Issued Date counts — when none is printed, Admin verifies it."""
+    return (fields["issue_date"], "Policy issued date") if fields.get("issue_date") else (None, None)
 
 
-def classify(issue: Optional[str], m: str) -> str:
-    if not issue:
-        return "needs_verification"
+def _in_month(issue: Optional[str], m: str) -> bool:
     try:
         f, t = month_bounds(m)
-        return "pending" if f <= date.fromisoformat(issue[:10]) <= t else "not_eligible"
+        return bool(issue) and f <= date.fromisoformat(issue[:10]) <= t  # type: ignore[index]
     except ValueError:
-        return "needs_verification"
+        return False
 
 
-async def evaluate(policy_id: str) -> None:
-    """Called once the policy's fields are known (OCR done / manual edit). Idempotent; approved / rejected decisions are never touched."""
-    cfg = await get_config()
-    if not cfg or not cfg.active:
-        return
-    d = await db.policies.find_one({"id": policy_id, **LIVE}, {"_id": 0, "created_at": 1, "fields.start_date": 1, "fields.issue_date": 1, "month_ext": 1})
-    if not d:
-        return
-    up = _aware(d["created_at"])
-    start, end = window(cfg)
+async def evaluate(policy_id: str, historical: bool = False) -> Optional[str]:
+    """Called once the policy's fields are known (OCR done / edit / verification). Idempotent; approved / rejected decisions are never touched.
+    Returns the status set (or None when the policy belongs to its upload month)."""
+    d = await db.policies.find_one({"id": policy_id, **LIVE}, {"_id": 0, "created_at": 1, "fields.issue_date": 1, "month_ext": 1, "mis_month": 1})
+    if not d or not isinstance(d.get("created_at"), datetime):
+        return None
     old = d.get("month_ext") or {}
-    if not (start <= up <= end) or (old.get("accounting_month") == cfg.accounting_month and old.get("status") in ("approved", "rejected")):
-        return
+    if old.get("status") in ("approved", "rejected"):
+        return None
+    up = _aware(d["created_at"])
+    up_m = _ist_month(up)
     issue, src = issue_of(d.get("fields") or {})
-    info = MonthExtInfo(accounting_month=cfg.accounting_month, issue_date=issue, issue_source=src, uploaded_at=up, original_month=up.astimezone(IST).strftime("%Y-%m"),
-                        status=classify(issue, cfg.accounting_month), history=old.get("history") or [])
+    if not issue:
+        pm = prev_month(up_m)
+        p = await get_period(pm)
+        end = deadline_end(p) if p and p.get("extension_on") else None
+        if not end or up > end:
+            return None
+        m, status = pm, "needs_verification"
+    else:
+        try:
+            im = date.fromisoformat(issue[:10]).strftime("%Y-%m")
+        except ValueError:
+            return None
+        if im >= up_m or d.get("mis_month") == im:
+            if old and old.get("status") in UNDECIDED:  # issued date corrected into the upload month — nothing to move
+                await db.policies.update_one({"id": policy_id, "month_ext.status": {"$in": UNDECIDED}}, {"$set": {"month_ext.status": "not_eligible", "month_ext.issue_date": issue},
+                                             "$push": {"month_ext.history": MonthExtAudit(action="Issued date is in the upload month — no move needed", by_name="System", at=now_utc()).model_dump()}})
+            return None
+        p = await get_period(im)
+        end = deadline_end(p) if p and p.get("extension_on") else None
+        m, status = im, ("pending" if end and up <= end else "late_entry")
+    info = MonthExtInfo(accounting_month=m, issue_date=issue, issue_source=src, uploaded_at=up, original_month=up_m, status=status,  # type: ignore[arg-type]
+                        historical=historical or bool(old.get("historical")), history=old.get("history") or [])
     await db.policies.update_one({"id": policy_id, "month_ext.status": {"$nin": ["approved", "rejected"]}}, {"$set": {"month_ext": info.model_dump()}})
+    return status
+
+
+def _audit(user: User, action: str, reason: str) -> dict:
+    return MonthExtAudit(action=action, by_name=user.full_name, at=now_utc(), reason=reason.strip()).model_dump()
 
 
 @router.get("", response_model=MonthExtOverview)
-async def overview(_: User = Depends(admin_only)):
+async def overview(month: Optional[str] = None, _: User = Depends(admin_only)):
+    await _import_legacy()
+    periods = [_period_model(p) for p in await db.month_periods.find({}, {"_id": 0}).sort("accounting_month", -1).to_list(60)]
     cfg = await get_config()
-    if not cfg:
-        return MonthExtOverview()
-    start, end = window(cfg)
-    f, t = month_bounds(cfg.accounting_month)
-    uploaded = await db.policies.count_documents({**LIVE, "created_at": {"$gte": start, "$lte": end}})
-    docs = await db.policies.find({**LIVE, "month_ext.accounting_month": cfg.accounting_month},
+    m = month or (cfg.accounting_month if cfg else periods[0].accounting_month if periods else prev_month(now_utc().astimezone(IST).strftime("%Y-%m")))
+    p = next((x for x in periods if x.accounting_month == m), None)
+    f, t = month_bounds(m)
+    end = deadline_end(p.model_dump()) if p else None
+    uploaded = await db.policies.count_documents({**LIVE, "created_at": {"$gte": window_start(m), "$lte": end}}) if end else 0
+    docs = await db.policies.find({**LIVE, "month_ext.accounting_month": m},
                                   {"_id": 0, "id": 1, "fields.policy_number": 1, "fields.vehicle_reg_no": 1, "agent_name": 1, "agent_code": 1,
                                    "month_ext": 1, "mis_month": 1, "commission_statement_id": 1}).sort("created_at", -1).to_list(5000)
     rows = [MonthExtRow(policy_id=d["id"], policy_number=d["fields"].get("policy_number"), vehicle_reg_no=d["fields"].get("vehicle_reg_no"),
@@ -110,76 +194,141 @@ async def overview(_: User = Depends(admin_only)):
     st = MonthExtStats(uploaded=uploaded)
     for r in rows:
         setattr(st, r.ext.status, getattr(st, r.ext.status) + 1)
-    now = now_utc()
-    return MonthExtOverview(config=cfg, window_open=cfg.active and start <= now <= end, issue_from=f.isoformat(), issue_to=t.isoformat(), stats=st, rows=rows)
+    queue = {x["_id"]: x["n"] async for x in db.policies.aggregate([{"$match": {**LIVE, "month_ext.status": {"$in": UNDECIDED}}},
+                                                                     {"$group": {"_id": "$month_ext.accounting_month", "n": {"$sum": 1}}}])}
+    return MonthExtOverview(month=m, period=p, periods=periods, config=cfg, undecided_by_month=dict(sorted(queue.items(), reverse=True)), window_open=bool(p and p.status == "extension_active" and now_utc() >= window_start(m)),
+                            issue_from=f.isoformat(), issue_to=t.isoformat(), stats=st, rows=rows)
 
 
 @router.get("/banner", response_model=MonthExtBanner)
 async def banner(_: User = Depends(current_user)):
     cfg = await get_config()
-    if not cfg or not cfg.active:
+    if not cfg:
         return MonthExtBanner()
-    start, end = window(cfg)
-    if not (start <= now_utc() <= end):
+    end = datetime.fromisoformat(cfg.deadline).replace(tzinfo=IST) + timedelta(seconds=59)
+    if not (window_start(cfg.accounting_month) <= now_utc() <= end):
         return MonthExtBanner()
     f, t = month_bounds(cfg.accounting_month)
     return MonthExtBanner(open=True, accounting_month=cfg.accounting_month, deadline=cfg.deadline, deadline_at=end, issue_from=f.isoformat(), issue_to=t.isoformat())
 
 
-@router.put("/config", response_model=MonthExtConfig)
+async def _recheck_month(m: str) -> int:
+    """Re-classify the undecided policies of month m and every upload inside its extension window."""
+    p = await get_period(m)
+    ids = {d["id"] async for d in db.policies.find({**LIVE, "month_ext.accounting_month": m, "month_ext.status": {"$in": UNDECIDED}}, {"_id": 0, "id": 1})}
+    end = deadline_end(p) if p and p.get("extension_on") else None
+    if end:
+        ids |= {d["id"] async for d in db.policies.find({**LIVE, "created_at": {"$gte": window_start(m), "$lte": end}}, {"_id": 0, "id": 1})}
+    for i in ids:
+        await evaluate(i)
+    return len(ids)
+
+
+@router.put("/config", response_model=MonthPeriod)
 async def save_config(body: MonthExtConfigIn, user: User = Depends(admin_only)):
-    cfg = MonthExtConfig(**body.model_dump(), updated_by_name=user.full_name, updated_at=now_utc())
-    start, end = window(cfg)
-    if end <= start:
-        raise HTTPException(status_code=422, detail="Extension deadline must be after the end of the accounting month")
-    if end > start + timedelta(days=31):
-        raise HTTPException(status_code=422, detail="Extension deadline must be within the following month")
-    await db.app_settings.update_one({"key": KEY}, {"$set": {"value": cfg.model_dump()}}, upsert=True)
-    return cfg
+    m = body.accounting_month
+    old = await get_period(m) or {}
+    if old.get("closed"):
+        raise HTTPException(status_code=409, detail=f"{m} is closed — reopen it before changing the extension")
+    cut = f"{next_month(m)}-{body.cutoff_day:02d}"
+    p = {"accounting_month": m, "cutoff_day": body.cutoff_day, "cutoff_date": cut, "deadline": f"{cut}T23:59", "extension_on": body.active, "closed": False,
+         "configured_at": now_utc(), "configured_by_id": user.id, "configured_by_name": user.full_name}
+    what = f"Extension cutoff set to {date.fromisoformat(cut).strftime('%d %b %Y')}" if body.active else "Extension switched off"
+    await db.month_periods.update_one({"accounting_month": m}, {"$set": p, "$push": {"history": _audit(user, what, what)}}, upsert=True)
+    await _recheck_month(m)  # a changed cutoff can turn pending ↔ late entry for undecided uploads
+    return _period_model(await get_period(m) or p)
+
+
+@router.post("/periods/{m}/close", response_model=MonthPeriod)
+async def close_month(m: str, body: ReasonIn, user: User = Depends(admin_only)):
+    f, last = month_bounds(m)
+    p = await get_period(m) or {}
+    if p.get("closed"):
+        raise HTTPException(status_code=409, detail=f"{m} is already closed")
+    end = deadline_end(p) if p.get("extension_on") else None
+    if now_utc() <= (end or datetime.combine(last, datetime.max.time(), IST)):
+        raise HTTPException(status_code=409, detail=f"{m} can be closed only after {'its extension cutoff' if end else 'month-end'}")
+    n = await db.policies.count_documents({**LIVE, "month_ext.accounting_month": m, "month_ext.status": {"$in": UNDECIDED}})
+    if n:
+        raise HTTPException(status_code=409, detail=f"{n} upload(s) for {m} still await a decision — approve or reject them first")
+    await db.month_periods.update_one({"accounting_month": m}, {"$set": {"accounting_month": m, "closed": True, "closed_at": now_utc(), "closed_by_name": user.full_name},
+                                                               "$setOnInsert": {"extension_on": False}, "$push": {"history": _audit(user, "Month closed", body.reason)}}, upsert=True)
+    return _period_model(await get_period(m) or {})
+
+
+@router.post("/periods/{m}/reopen", response_model=MonthPeriod)
+async def reopen_month(m: str, body: ReasonIn, user: User = Depends(admin_only)):
+    res = await db.month_periods.update_one({"accounting_month": m, "closed": True}, {"$set": {"closed": False, "closed_at": None, "closed_by_name": None},
+                                                                                     "$push": {"history": _audit(user, "Month reopened for an authorised correction", body.reason)}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail=f"{m} is not closed")
+    return _period_model(await get_period(m) or {})
 
 
 @router.post("/recheck", response_model=MonthExtActionOut)
-async def recheck(_: User = Depends(admin_only)):
-    """Classify every upload already inside the window (e.g. uploads made before the extension was switched on)."""
+async def recheck(month: Optional[str] = None, _: User = Depends(admin_only)):
+    """Classify uploads already inside the window (e.g. made before the extension was configured)."""
     cfg = await get_config()
-    if not cfg or not cfg.active:
-        raise HTTPException(status_code=400, detail="Month Extension is not active")
-    start, end = window(cfg)
-    ids = [d["id"] async for d in db.policies.find({**LIVE, "created_at": {"$gte": start, "$lte": end}}, {"_id": 0, "id": 1})]
-    for i in ids:
-        await evaluate(i)
-    return MonthExtActionOut(done=len(ids))
+    m = month or (cfg.accounting_month if cfg else None)
+    if not m:
+        raise HTTPException(status_code=400, detail="Configure the month's extension cutoff first")
+    return MonthExtActionOut(done=await _recheck_month(m))
 
 
-def _audit(user: User, action: str, reason: str) -> dict:
-    return MonthExtAudit(action=action, by_name=user.full_name, at=now_utc(), reason=reason.strip()).model_dump()
+@router.post("/scan-history", response_model=MonthExtActionOut)
+async def scan_history(_: User = Depends(admin_only)):
+    """Review list: older policies counted in their upload month although issued earlier. Nothing moves until Admin approves."""
+    n = 0
+    async for d in db.policies.find({**LIVE, "month_ext": None, "fields.issue_date": {"$nin": [None, ""]}}, {"_id": 0, "id": 1, "created_at": 1, "fields.issue_date": 1}):
+        try:
+            if isinstance(d.get("created_at"), datetime) and d["fields"]["issue_date"][:7] < _ist_month(d["created_at"]) and await evaluate(d["id"], historical=True):
+                n += 1
+        except (TypeError, KeyError):
+            continue
+    return MonthExtActionOut(done=n)
+
+
+@router.post("/issue-date", response_model=MonthExtActionOut)
+async def verify_issue_date(body: IssueDateIn, user: User = Depends(admin_only)):
+    res = await db.policies.update_one({"id": body.policy_id, "month_ext.status": "needs_verification"},
+                                       {"$set": {"fields.issue_date": body.issue_date},
+                                        "$push": {"month_ext.history": _audit(user, f"Issued date verified as {body.issue_date}", body.reason)}})
+    if not res.modified_count:
+        raise HTTPException(status_code=409, detail="This policy is not waiting for issued-date verification")
+    st = await evaluate(body.policy_id)
+    return MonthExtActionOut(done=1, skipped=[] if st else ["Issued in the upload month — it stays there"])
 
 
 @router.post("/approve", response_model=MonthExtActionOut)
 async def approve(body: MonthExtActionIn, user: User = Depends(admin_only)):
-    cfg = await get_config()
-    if not cfg:
-        raise HTTPException(status_code=400, detail="Month Extension is not configured")
-    m, done, skipped = cfg.accounting_month, 0, []
+    done, skipped = 0, []
     for pid in body.policy_ids:
-        d = await db.policies.find_one({"id": pid, **LIVE}, {"_id": 0, "fields.start_date": 1, "fields.issue_date": 1, "fields.policy_number": 1, "month_ext": 1, "commission_statement_id": 1})
+        d = await db.policies.find_one({"id": pid, **LIVE}, {"_id": 0, "fields.issue_date": 1, "fields.policy_number": 1, "month_ext": 1, "commission_statement_id": 1, "created_at": 1})
         ext = (d or {}).get("month_ext") or {}
         num = ((d or {}).get("fields") or {}).get("policy_number") or pid
-        if not d or ext.get("accounting_month") != m or ext.get("status") not in ("pending", "needs_verification"):
-            skipped.append(f"{num}: not pending for {m}")
+        m = ext.get("accounting_month")
+        if not d or ext.get("status") not in ("pending", "late_entry"):
+            skipped.append(f"{num}: {'verify the issued date first' if ext.get('status') == 'needs_verification' else 'not awaiting approval'}")
             continue
         issue, src = issue_of(d["fields"])
-        if classify(issue, m) != "pending":  # issue date must be inside the full accounting month
-            skipped.append(f"{num}: policy issue date is not in {m}")
+        if not _in_month(issue, m):
+            skipped.append(f"{num}: policy issued date is not in {m}")
+            continue
+        if await is_closed(m):
+            skipped.append(f"{num}: {m} is closed — reopen it first")
+            continue
+        if await is_closed(_ist_month(d["created_at"])):
+            skipped.append(f"{num}: its upload month is closed — reopen it first")
             continue
         if d.get("commission_statement_id"):  # already in a commission statement — never moved automatically
             skipped.append(f"{num}: already included in a commission statement")
             continue
+        label = "late entry approved" if ext["status"] == "late_entry" else "approved"
         res = await db.policies.update_one(  # atomic: only one approval can win; one policy → one MIS month
-            {"id": pid, "month_ext.status": {"$in": ["pending", "needs_verification"]}, "commission_statement_id": {"$in": [None]}},
+            {"id": pid, "month_ext.status": {"$in": ["pending", "late_entry"]}, "commission_statement_id": {"$in": [None]}},
             {"$set": {"mis_at": mis_instant(m), "mis_month": m, "month_ext.status": "approved", "month_ext.issue_date": issue, "month_ext.issue_source": src,
                       "month_ext.approved_month": m, "month_ext.approved_by_name": user.full_name, "month_ext.approved_at": now_utc(), "month_ext.reason": body.reason.strip()},
-             "$push": {"month_ext.history": _audit(user, f"Approved for {m} MIS", body.reason)}})
+             "$push": {"month_ext.history": _audit(user, f"{m} MIS — {label}", body.reason)}})
         done += res.modified_count
     return MonthExtActionOut(done=done, skipped=skipped)
 
@@ -187,7 +336,7 @@ async def approve(body: MonthExtActionIn, user: User = Depends(admin_only)):
 @router.post("/reject", response_model=MonthExtActionOut)
 async def reject(body: MonthExtActionIn, user: User = Depends(admin_only)):
     """Keep the existing (upload-month) allocation."""
-    res = await db.policies.update_many({"id": {"$in": body.policy_ids}, "month_ext.status": {"$in": ["pending", "needs_verification", "not_eligible"]}},
+    res = await db.policies.update_many({"id": {"$in": body.policy_ids}, "month_ext.status": {"$in": [*UNDECIDED, "not_eligible"]}},
                                         {"$set": {"month_ext.status": "rejected", "month_ext.reason": body.reason.strip()},
                                          "$push": {"month_ext.history": _audit(user, "Rejected — stays in upload month", body.reason)}})
     return MonthExtActionOut(done=res.modified_count)
@@ -195,17 +344,35 @@ async def reject(body: MonthExtActionIn, user: User = Depends(admin_only)):
 
 @router.post("/revoke", response_model=MonthExtActionOut)
 async def revoke(body: MonthExtActionIn, user: User = Depends(admin_only)):
-    """Correction: an approved allocation back to the upload month — only while the policy is not in a commission statement."""
-    res = await db.policies.update_many({"id": {"$in": body.policy_ids}, "month_ext.status": "approved", "commission_statement_id": {"$in": [None]}},
-                                        {"$set": {"mis_at": None, "mis_month": None, "month_ext.status": "pending", "month_ext.approved_month": None},
-                                         "$push": {"month_ext.history": _audit(user, "Approval revoked — back to upload month", body.reason)}})
-    return MonthExtActionOut(done=res.modified_count, skipped=[] if res.modified_count == len(body.policy_ids) else ["Some policies were not approved or are already in a commission statement"])
+    """Correction: an approved allocation back to the upload month — only while neither month is closed and the policy is not in a commission statement."""
+    done, skipped = 0, []
+    for pid in body.policy_ids:
+        d = await db.policies.find_one({"id": pid, "month_ext.status": "approved"}, {"_id": 0, "mis_month": 1, "created_at": 1, "commission_statement_id": 1, "fields.policy_number": 1})
+        if not d:
+            skipped.append(f"{pid}: not approved")
+            continue
+        num = (d.get("fields") or {}).get("policy_number") or pid
+        if d.get("commission_statement_id"):
+            skipped.append(f"{num}: already included in a commission statement")
+            continue
+        if await is_closed(d.get("mis_month")) or await is_closed(_ist_month(d["created_at"])):
+            skipped.append(f"{num}: a closed month is involved — reopen it first")
+            continue
+        res = await db.policies.update_one({"id": pid, "month_ext.status": "approved", "commission_statement_id": {"$in": [None]}},
+                                           {"$set": {"mis_at": None, "mis_month": None, "month_ext.status": "pending", "month_ext.approved_month": None},
+                                            "$push": {"month_ext.history": _audit(user, "Approval revoked — back to upload month", body.reason)}})
+        done += res.modified_count
+        if res.modified_count:
+            await evaluate(pid)  # back to pending or late entry by its cutoff
+    return MonthExtActionOut(done=done, skipped=skipped)
 
 
 @router.post("/move-manual", response_model=MonthExtActionOut)
 async def move_manual(body: ManualMoveIn, user: User = Depends(admin_only)):
-    """Admin: move named policies into an accounting month (audited). Never touches a policy already in a commission statement."""
+    """Admin: move named policies into an accounting month (audited). Never touches a policy already in a commission statement or a closed month."""
     m, done, skipped = body.month, 0, []
+    if await is_closed(m):
+        raise HTTPException(status_code=409, detail=f"{m} is closed — reopen it first")
     for raw in dict.fromkeys(x.strip() for x in body.policy_numbers if x.strip()):
         docs = await db.policies.find({**LIVE, "fields.policy_number": raw}, {"_id": 0, "id": 1, "mis_month": 1, "created_at": 1, "commission_statement_id": 1, "month_ext": 1}).to_list(5)
         if not docs:
@@ -215,20 +382,24 @@ async def move_manual(body: ManualMoveIn, user: User = Depends(admin_only)):
             skipped.append(f"{raw}: {len(docs)} records share this policy number — fix the duplicate first")
             continue
         d = docs[0]
-        upload_m = _aware(d["created_at"]).astimezone(IST).strftime("%Y-%m") if isinstance(d.get("created_at"), datetime) else None
-        if (d.get("mis_month") or upload_m) == m:
+        upload_m = _ist_month(d["created_at"]) if isinstance(d.get("created_at"), datetime) else None
+        cur = d.get("mis_month") or upload_m
+        if cur == m:
             skipped.append(f"{raw}: already in {m}")
             continue
         if d.get("commission_statement_id"):
             skipped.append(f"{raw}: already included in a commission statement — not moved")
             continue
+        if await is_closed(cur):
+            skipped.append(f"{raw}: its current month {cur} is closed — reopen it first")
+            continue
         ext = d.get("month_ext") or {}
         res = await db.policies.update_one(
             {"id": d["id"], "commission_statement_id": {"$in": [None]}},
             {"$set": {"mis_at": mis_instant(m), "mis_month": m, "month_ext.status": "approved", "month_ext.accounting_month": m, "month_ext.approved_month": m,
-                      "month_ext.original_month": ext.get("original_month") or upload_m, "month_ext.manual": True, "month_ext.approved_by_name": user.full_name,
-                      "month_ext.approved_at": now_utc(), "month_ext.reason": body.reason.strip()},
-             "$push": {"month_ext.history": _audit(user, f"Manually moved to {m} MIS (was {d.get('mis_month') or upload_m})", body.reason)}})
+                      "month_ext.original_month": ext.get("original_month") or upload_m, "month_ext.uploaded_at": ext.get("uploaded_at") or d.get("created_at"),
+                      "month_ext.manual": True, "month_ext.approved_by_name": user.full_name, "month_ext.approved_at": now_utc(), "month_ext.reason": body.reason.strip()},
+             "$push": {"month_ext.history": _audit(user, f"Manually moved to {m} MIS (was {cur})", body.reason)}})
         done += res.modified_count
     return MonthExtActionOut(done=done, skipped=skipped)
 
@@ -239,12 +410,13 @@ REMIND_DAYS = 2
 
 
 async def remind_due() -> dict:
-    """Bell to every active Admin once per accounting month, from 2 days before the deadline, when uploads still await approval."""
+    """Bell to every active Admin once per accounting month, from 2 days before the cutoff, when uploads still await approval."""
     from lib.notify import notify
     cfg = await get_config()
-    if not cfg or not cfg.active:
+    if not cfg:
         return {"sent": False, "why": "inactive"}
-    start, end = window(cfg)
+    start = window_start(cfg.accounting_month)
+    end = datetime.fromisoformat(cfg.deadline).replace(tzinfo=IST) + timedelta(seconds=59)
     now = now_utc()
     days_left = (end.astimezone(IST).date() - now.astimezone(IST).date()).days
     if now > end or days_left > REMIND_DAYS:
@@ -254,13 +426,13 @@ async def remind_due() -> dict:
         return {"sent": False, "why": "already sent"}
     async for d in db.policies.find({**LIVE, "created_at": {"$gte": start, "$lte": end}, "month_ext": None}, {"_id": 0, "id": 1}):
         await evaluate(d["id"])  # uploads never classified (e.g. made before the extension was switched on)
-    n = await db.policies.count_documents({**LIVE, "month_ext.accounting_month": cfg.accounting_month, "month_ext.status": {"$in": ["pending", "needs_verification"]}})
+    n = await db.policies.count_documents({**LIVE, "month_ext.accounting_month": cfg.accounting_month, "month_ext.status": {"$in": UNDECIDED}})
     if not n:
         return {"sent": False, "why": "nothing pending"}
     admins = [u["id"] async for u in db.users.find({"role": "admin", "active": {"$ne": False}}, {"_id": 0, "id": 1})]
     dl = datetime.fromisoformat(cfg.deadline).strftime("%d %b %Y %H:%M")
     await notify(admins, "month_ext_deadline", cfg.accounting_month, f"Month Extension {cfg.accounting_month}: {n} upload(s) awaiting approval",
-                 f"Approve or reject before the deadline {dl} IST ({'today' if days_left == 0 else f'{days_left} day(s) left'})", "/month-extension")
+                 f"Approve or reject before the cutoff {dl} IST ({'today' if days_left == 0 else f'{days_left} day(s) left'})", "/month-extension")
     await db.app_settings.update_one({"key": "month_extension_reminder"}, {"$set": {"value": {"sent_for": key, "sent_at": now.isoformat(), "pending": n}}}, upsert=True)
     return {"sent": True, "pending": n, "admins": len(admins)}
 
